@@ -72,3 +72,13 @@ a.tile:hover { border-color: var(--naranja); }
 .chip-mixta .btn { min-height: 28px; }
 .etiqueta.mixta { display: inline-block; margin-top: 3px; background: #fff8ee; color: var(--amarillo); border: 1px dashed var(--naranja); }
 .totales small { display: block; font-size: 11.5px; margin-top: 2px; }
+
+/* Fase 6.2 — modal ancho en PC, encabezado de documento, lista de caja mixta */
+@media (min-width: 900px) {
+  .modal.extra-ancho { max-width: min(1280px, 96vw); }
+}
+.doc-cabeza { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; margin-bottom: 12px; border-left: 4px solid var(--naranja); border-radius: 8px; background: #f6f7fb; }
+.doc-cabeza b { color: var(--azul); font-size: 15px; }
+.doc-cabeza span { color: var(--suave); font-size: 13px; }
+.mx-lista { max-height: 40vh; }
+.mx-lista .check { min-height: 0; padding: 8px 12px; }
