@@ -200,7 +200,9 @@
     cantidad: ['cantidad', 'cantidad a ingresar', 'cantidad comprada'],
     presentacion: ['presentacion'],
     costoPres: ['costo por presentacion', 'costo'],
-    observacion: ['observacion']
+    observacion: ['observacion'],
+    cajas: ['cajas', 'cajas para el transporte'],
+    mixta: ['caja mixta']
   };
   /** Busca la fila de encabezados (la que tiene "Código") en las primeras 15 filas. */
   function encabezados(filas, campos) {
@@ -242,8 +244,8 @@
       desc: 'Ingresa mercadería en bloque (como una compra, sin transporte). Recalcula el precio de adquisición y marca "Nuevo stock".',
       campos: ['codigo', 'presentacion', 'cantidad', 'costoPres', 'costo'] },
     COMPRA: { titulo: 'Compra con transporte', icono: 'truck', porSucursal: true,
-      desc: 'Una compra a un proveedor con gasto de transporte repartido por cajas o por volumen → costo final por unidad.',
-      campos: ['codigo', 'presentacion', 'cantidad', 'costoPres', 'costo'] },
+      desc: 'Una compra a un proveedor con transporte (monto por caja, o total repartido por cajas, volumen o valor) → costo de la compra por unidad.',
+      campos: ['codigo', 'presentacion', 'cantidad', 'costoPres', 'costo', 'cajas', 'mixta'] },
     AJUSTE: { titulo: 'Ajustar stock (conteo físico)', icono: 'sliders', porSucursal: true,
       desc: 'Escriba lo que contó de cada producto; se registra un ajuste con la diferencia y el motivo.',
       campos: ['codigo', 'contado', 'observacion'] },
@@ -685,6 +687,9 @@
     return null;
   }
   function analizarEntrada(filas, ctx) {
+    const compra = ctx.tipoId === 'COMPRA';
+    const o = ctx.opciones;
+    const mixtas = new Map();   // código → { id, nombre, cajas, reparto }
     const items = filas.map(fila => {
       const g = campo => textoCelda(fila.get(campo));
       const item = { n: fila.n, codigo: g('codigo'), p: null, accion: 'ERROR', textos: [], errores: [], avisos: [] };
@@ -701,45 +706,73 @@
       if (pres === 'CAJA' && !(n0(p.unidades_por_caja) > 1)) { item.errores.push('El producto no tiene "unidades por caja" en el catálogo'); return item; }
       const cant = num(cantTxt);
       if (cant === null || cant < 0) { item.errores.push('Cantidad: «' + cantTxt + '» no es un número positivo'); return item; }
+      // Costo: "Costo por presentación" (de UNA caja/paquete) o "Costo por unidad"
+      const cPres = leerNum(fila.get('costoPres'), 'Costo por presentación', item.errores, { dec: 4 });
+      const cUni = leerNum(fila.get('costo'), 'Costo por unidad', item.errores, { dec: 4 });
       const fac = Catalogo.factor(p, pres);
-      let costoPres = leerNum(fila.get('costoPres'), 'Costo por presentación', item.errores, { dec: 4 });
-      if (costoPres === undefined || costoPres === '') {
-        const cu = leerNum(fila.get('costo'), 'Costo por unidad', item.errores, { dec: 4 });
-        costoPres = cu === undefined || cu === '' ? 0 : red(cu * fac, 4);
+      let costoPor = 'UNIDAD', costoIn = 0;
+      if (cPres !== undefined && cPres !== '') {
+        costoPor = pres === 'UNIDAD' ? 'UNIDAD' : 'PRES'; costoIn = cPres;
+        if (cUni !== undefined && cUni !== '' && Math.abs(cUni * fac - cPres) > 0.01) item.avisos.push('el costo por unidad y el costo por presentación no coinciden: se usa el de la presentación');
+      } else if (cUni !== undefined && cUni !== '') { costoPor = 'UNIDAD'; costoIn = cUni; }
+      // Cajas (para el transporte) y caja mixta
+      let cajas = '', mixta = '';
+      if (compra) {
+        const cajasTxt = g('cajas');
+        const codMixta = g('mixta').toUpperCase();
+        if (cajasTxt !== '' && (num(cajasTxt) === null || num(cajasTxt) < 0)) item.errores.push('Cajas: «' + cajasTxt + '» no es un número');
+        if (codMixta) {
+          if (!mixtas.has(codMixta)) mixtas.set(codMixta, { id: codMixta, nombre: 'Caja mixta ' + codMixta, cajas: num(cajasTxt) > 0 ? num(cajasTxt) : 1, reparto: o.mixtaReparto || 'UNIDADES', filas: [] });
+          mixta = codMixta;
+          mixtas.get(codMixta).filas.push(item);
+          if (o.metodo === 'VOLUMEN' && num(o.gasto) > 0) item.errores.push('Una caja mixta no se puede repartir por volumen desde Excel: use "monto por caja", "por cajas" o "por valor"');
+        } else if (cajasTxt !== '') cajas = num(cajasTxt);
       }
       if (item.errores.length) return item;
-      if (!(costoPres > 0)) item.avisos.push('sin costo: el precio de adquisición no cambia');
       const ps = ctx.ps.get(String(p.id));
       if (!ps || !activo(ps)) item.avisos.push(ps ? 'está desasignado: se vuelve a asignar' : 'no está asignado: se asigna a la sucursal');
       item.accion = 'NUEVO';
-      item.linea = { p: p, presentacion: pres, cantidad: red(cant, 3), costoPres: costoPres };
+      item.linea = { p: p, presentacion: pres, cantidad: red(cant, 3), costoPor: costoPor, costoIn: costoIn, cajas: cajas, mixta: mixta };
       return item;
     });
-    // Transporte y costo final por unidad (igual que en la pantalla de compras)
+    // Una caja mixta necesita al menos 2 productos
+    mixtas.forEach((m, cod) => {
+      const validos = m.filas.filter(i => i.accion === 'NUEVO');
+      if (validos.length < 2) { validos.forEach(i => { i.linea.mixta = ''; i.avisos.push('la caja mixta ' + cod + ' tiene un solo producto: se cuenta como caja normal'); }); mixtas.delete(cod); }
+    });
+    // Transporte y costo de esta compra por unidad (igual que en la pantalla de compras)
     const validos = items.filter(i => i.accion === 'NUEVO');
-    const calc = window.F6.calcularCompra(validos.map(i => i.linea), ctx.tipoId === 'COMPRA' ? { gasto: ctx.opciones.gasto, metodo: ctx.opciones.metodo } : null);
+    const tr = compra ? { metodo: o.metodo, monto: o.gasto, mixtas: Array.from(mixtas.values()) } : null;
+    const calc = window.F6.calcularCompra(validos.map(i => i.linea), tr);
     ctx.calc = calc;
+    ctx.tr = tr;
     calc.lineas.forEach((x, k) => {
       const i = validos[k];
       const st = ctx.stock.get(String(x.p.id)) || 0;
       i.textos.push('Entran ' + fmt(x.unidades) + ' ' + (x.p.unidad || 'UND') + ' (' + fmt(x.cant) + ' ' + (x.presentacion === 'UNIDAD' ? (x.p.unidad || 'UND') : x.presentacion.toLowerCase() + '(s)') +
-        ') · stock ' + fmt(st) + ' → ' + fmt(red(st + x.unidades, 3)));
-      if (x.costoPres > 0) i.textos.push('Costo ' + bs(x.costoPres) + (x.fac > 1 ? ' por ' + x.presentacion.toLowerCase() : '') + (x.transporte ? ' + transporte ' + bs(x.transporte) : '') +
-        ' → costo final ' + bs(x.costoFinal) + ' c/u');
+        ') · stock ' + fmt(st) + ' → ' + fmt(red(st + x.unidades, 3)) + (compra && calc.metodo !== 'NINGUNO' ? ' · ' + fmt(x.cajas, 3) + ' caja(s)' + (x.mixta ? ' de la caja mixta ' + x.mixta : '') : ''));
+      if (x.costoPres > 0) i.textos.push('Costo ' + bs(x.costoUnidad) + ' c/u' + (x.fac > 1 ? ' (' + bs(x.costoPres) + ' por ' + x.presentacion.toLowerCase() + ')' : '') +
+        (x.transporte ? ' + transporte ' + bs(red(x.transporte / x.unidades, 4)) + ' c/u' : '') + ' → costo de esta compra ' + bs(x.costoFinal) + ' c/u');
+      else i.avisos.push('sin costo: el precio de adquisición no cambia');
     });
-    calc.faltanMedidas.forEach(p => { const i = validos.find(v => mismo(v.p.id, p.id)); if (i) { i.accion = 'ERROR'; i.errores.push('Faltan las medidas de la caja en el catálogo (para repartir por volumen)'); } });
+    calc.lineas.forEach((x, k) => {
+      if (calc.metodo === 'VOLUMEN' && x.cant > 0 && !x.vol) { validos[k].accion = 'ERROR'; validos[k].errores.push('Faltan las medidas de la caja en el catálogo (para repartir por volumen)'); }
+    });
     return items;
   }
   async function registrosEntrada(items, ctx) {
     const validos = items.filter(i => i.accion === 'NUEVO');
     const o = ctx.opciones;
-    const calc = window.F6.calcularCompra(validos.map(i => i.linea), ctx.tipoId === 'COMPRA' ? { gasto: o.gasto, metodo: o.metodo } : null);
+    const compra = ctx.tipoId === 'COMPRA';
+    const tr = compra ? { metodo: o.metodo, monto: o.gasto, mixtas: (ctx.tr && ctx.tr.mixtas) || [] } : null;
+    const calc = window.F6.calcularCompra(validos.map(i => i.linea), tr);
     const prov = o.proveedor ? await Datos.obtener('PROVEEDORES', o.proveedor) : null;
-    const tipoPago = ctx.tipoId === 'COMPRA' ? (o.tipoPago || 'CONTADO') : 'CONTADO';
+    const tipoPago = compra ? (o.tipoPago || 'CONTADO') : 'CONTADO';
     const r = await window.F6.registrosCompra({ suc: ctx.suc, proveedor: prov, fecha: F.fechaISO(o.fecha || hoy()), nroDoc: o.nroDoc || '', tipoPago: tipoPago,
-      vence: o.vence || '', observacion: (ctx.tipoId === 'COMPRA' ? 'Compra importada' : 'Entrada de stock importada') + (o.archivo ? ' · ' + o.archivo : ''),
-      calc: calc, enDeuda: ctx.tipoId === 'COMPRA' && !!o.enDeuda && calc.gasto > 0, origen: 'IMPORTACION' });
-    return { regs: r.regs, documento_id: r.id, numero: r.numero };
+      vence: o.vence || '', observacion: (compra ? 'Compra importada' : 'Entrada de stock importada') + (o.archivo ? ' · ' + o.archivo : ''),
+      calc: calc, enDeuda: compra && !!o.enDeuda && calc.gasto > 0, origen: 'IMPORTACION' });
+    const cambios = window.F6.cambiosPorCompra(calc, ctx.stock, ctx.ps, r.id, r.numero);
+    return { regs: r.regs, documento_id: r.id, numero: r.numero, cambios: cambios };
   }
 
   const ANALIZAR = {
@@ -773,12 +806,15 @@
       'Opcional: ubicación, stock mínimo, producto especial (SI/NO), precio de adquisición y precios.',
       'Caja cerrada (por unidad): precio de UNA unidad cuando se vende la caja completa (el total se calcula solo).'],
     ENTRADA: ['ENTRADA DE STOCK: escriba la Cantidad que ingresa (las filas sin cantidad se ignoran).',
-      'Presentación: UNIDAD, PAQUETE o CAJA. "Costo por presentación": lo que costó UNA de esa presentación (ej. una caja).',
+      'Presentación: UNIDAD, PAQUETE o CAJA. Costo: llene UNA de las dos columnas: "Costo por unidad" o "Costo por presentación" (lo que costó UNA caja o UN paquete).',
+      'Ejemplo: 2 CAJAS de 15 unidades a 20 Bs la unidad → Cantidad 2, Costo por unidad 20 (o Costo por presentación 300).',
       'Se registra como una compra (sin transporte): suma stock, recalcula el precio de adquisición (promedio ponderado) y marca "Nuevo stock".'],
     COMPRA: ['COMPRA CON TRANSPORTE: escriba la Cantidad comprada (las filas sin cantidad se ignoran).',
-      'Presentación: UNIDAD, PAQUETE o CAJA. "Costo por presentación": lo que costó UNA de esa presentación (ej. una caja).',
-      'El proveedor, la factura, el pago y el gasto de transporte se eligen en la app antes de subir el archivo.',
-      'El transporte se reparte por cajas o por volumen (medidas de la caja del catálogo) y da el costo final por unidad.'],
+      'Presentación: UNIDAD, PAQUETE o CAJA. Costo: llene UNA de las dos columnas: "Costo por unidad" o "Costo por presentación" (lo que costó UNA caja o UN paquete).',
+      'El proveedor, la factura, el pago y el transporte se eligen en la app antes de subir el archivo. Formas: monto fijo por caja, o monto total repartido por cajas, por volumen o por valor.',
+      'Cajas (opcional): cuántas cajas ocupa ese producto. Vacío = se calcula solo (unidades ÷ unidades por caja).',
+      'Caja mixta (opcional): si varios productos llegaron en la MISMA caja, escriba la misma letra en todos (ej. M1). En la primera fila de esa caja, la columna Cajas = cuántas cajas así llegaron (vacío = 1).',
+      'Ejemplo: en una caja vienen 20 tornillos, 5 taladros y 10 brocas → escriba M1 en las 3 filas. La caja se reparte entre ellos por unidades o por valor (se elige en la app).'],
     AJUSTE: ['AJUSTAR STOCK (CONTEO): escriba en "Stock contado" lo que contó, en UNIDADES (las filas vacías se ignoran).',
       'Se compara con el stock del sistema al momento de importar y se registra un ajuste con la diferencia.',
       'También sirve el Excel exportado de Productos de la sucursal: corrija la columna "Stock (unidades)".'],
@@ -822,11 +858,13 @@
         filas: lista2.map(p => [txt(p.codigo), txt(p.nombre), c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id), txt(p.unidad), nx(p.unidades_por_caja), '', '', '', '']
           .concat(costos ? ['', '', '', '', ''] : [])) };
     } else if (tipoId === 'ENTRADA' || tipoId === 'COMPRA') {
+      const conCajas = tipoId === 'COMPRA';
       hoja = { columnas: [{ t: 'Código', w: 12 }, { t: 'Nombre', w: 42 }, { t: 'Marca', w: 16 }, { t: 'Unidad', w: 9 }, { t: 'Unid. por paquete', w: 10, tipo: 'num' },
         { t: 'Unid. por caja', w: 10, tipo: 'num' }, { t: 'Stock en el sistema', w: 11, tipo: 'num' }, { t: 'Adquisición actual (c/u)', w: 13, tipo: 'bs' },
-        { t: 'Presentación', w: 12 }, { t: 'Cantidad', w: 10, tipo: 'num' }, { t: 'Costo por presentación (Bs)', w: 15, tipo: 'bs' }],
+        { t: 'Presentación', w: 12 }, { t: 'Cantidad', w: 10, tipo: 'num' }, { t: 'Costo por unidad (Bs)', w: 13, tipo: 'bs' }, { t: 'Costo por presentación (Bs)', w: 15, tipo: 'bs' }]
+        .concat(conCajas ? [{ t: 'Cajas', w: 9, tipo: 'num' }, { t: 'Caja mixta', w: 10 }] : []),
         filas: asignados().map(x => [txt(x.p.codigo), txt(x.p.nombre), c.nombreMarca(x.p.marca_id), txt(x.p.unidad), nx(x.p.unidades_por_paquete), nx(x.p.unidades_por_caja),
-          ctx.stock.get(String(x.p.id)) || 0, nx(red(n0(x.ps.costo_promedio), 4)), n0(x.p.unidades_por_caja) > 1 ? 'CAJA' : 'UNIDAD', '', '']) };
+          ctx.stock.get(String(x.p.id)) || 0, nx(red(n0(x.ps.costo_promedio), 4)), n0(x.p.unidades_por_caja) > 1 ? 'CAJA' : 'UNIDAD', '', '', ''].concat(conCajas ? ['', ''] : [])) };
     } else if (tipoId === 'AJUSTE') {
       hoja = { columnas: [{ t: 'Código', w: 12 }, { t: 'Nombre', w: 42 }, { t: 'Marca', w: 16 }, { t: 'Unidad', w: 9 }, { t: 'Ubicación', w: 16 }, { t: 'Unid. por caja', w: 10, tipo: 'num' },
         { t: 'Stock en el sistema', w: 12, tipo: 'num' }, { t: 'Stock contado', w: 12, tipo: 'num' }, { t: 'Observación', w: 30 }],
@@ -859,7 +897,7 @@
   //  PANTALLA: IMPORTACIONES MASIVAS
   // ============================================================
   const imp = { tipo: '', empresaId: '', sucursalId: '', libro: null, archivo: '', hoja: 0, filtro: 'TODOS', limite: 200, confirmaErrores: false,
-    opciones: { motivo: 'CONTEO', observacion: '', proveedor: '', fecha: '', nroDoc: '', tipoPago: 'CONTADO', vence: '', gasto: '', metodo: 'CAJAS', enDeuda: false, asignarSuc: '' } };
+    opciones: { motivo: 'CONTEO', observacion: '', proveedor: '', fecha: '', nroDoc: '', tipoPago: 'CONTADO', vence: '', gasto: '', metodo: 'POR_CAJA', enDeuda: false, asignarSuc: '', mixtaReparto: 'UNIDADES' } };
   const ETQ_ACCION = { NUEVO: '<span class="etiqueta verde">Nuevo</span>', CAMBIA: '<span class="etiqueta naranja">Cambia</span>',
     IGUAL: '<span class="etiqueta">Sin cambios</span>', ERROR: '<span class="etiqueta roja">Error</span>', OMITE: '<span class="etiqueta">Se ignora</span>' };
 
@@ -960,7 +998,8 @@
           imp.opciones[i.dataset.op] = i.type === 'checkbox' ? i.checked : i.value;
           if (i.dataset.op === 'tipoPago' || i.dataset.op === 'gasto') ponerVisibles(raiz);
           if (i.dataset.op === 'proveedor' || i.dataset.op === 'fecha') ponerVence(raiz, a, suc);
-          if (['gasto', 'metodo'].indexOf(i.dataset.op) >= 0 && imp.libro) { clearTimeout(i._t); i._t = setTimeout(() => pintarPrevia(raiz, suc, a), 250); }
+          if (i.dataset.op === 'metodo') { const l = $('#oGastoCampo label', raiz); if (l) l.textContent = i.value === 'POR_CAJA' ? 'Transporte por caja (Bs)' : 'Transporte total (Bs)'; }
+          if (['gasto', 'metodo', 'mixtaReparto'].indexOf(i.dataset.op) >= 0 && imp.libro) { clearTimeout(i._t); i._t = setTimeout(() => pintarPrevia(raiz, suc, a), 250); }
         };
         i.addEventListener('input', fn);
         i.addEventListener('change', fn);
@@ -1001,8 +1040,10 @@
         F.campo('oDoc', 'N.º de factura o nota', o.nroDoc, { attrs: ' data-op="nroDoc" maxlength="30"' }) +
         (compra ? F.campoLista('oPago', 'Pago', [['CONTADO', 'Contado'], ['CREDITO', 'Crédito (queda como deuda)']], o.tipoPago, { attrs: ' data-op="tipoPago"' }) +
           F.campo('oVence', 'Vence el', o.vence, { tipo: 'date', attrs: ' data-op="vence"', idCampo: 'oVenceCampo' }) +
-          F.campoNum('oGasto', 'Gasto de transporte (Bs)', o.gasto, { attrs: ' data-op="gasto"' }) +
-          F.campoLista('oMetodo', 'Repartir el transporte', [['CAJAS', 'Por cantidad de cajas'], ['VOLUMEN', 'Por volumen (m³)']], o.metodo, { attrs: ' data-op="metodo"' }) +
+          F.campoLista('oMetodo', 'Cómo se cobra el transporte', window.F6.METODOS.filter(x => x[0] !== 'NINGUNO'), o.metodo, { attrs: ' data-op="metodo"' }) +
+          F.campoNum('oGasto', o.metodo === 'POR_CAJA' ? 'Transporte por caja (Bs)' : 'Transporte total (Bs)', o.gasto, { attrs: ' data-op="gasto"', ayuda: 'Vacío o 0 = sin transporte.', idCampo: 'oGastoCampo' }) +
+          F.campoLista('oMixta', 'Cajas mixtas: repartir cada caja', [['UNIDADES', 'Por unidades'], ['VALOR', 'Por valor (Bs) de cada producto']], o.mixtaReparto,
+            { attrs: ' data-op="mixtaReparto"', ayuda: 'Para las filas con la misma letra en la columna "Caja mixta" (ej. M1).' }) +
           '<div class="campo todo" id="oEnDeudaCampo"><label class="check"><input type="checkbox" data-op="enDeuda"' + (o.enDeuda ? ' checked' : '') + '><span><b>El proveedor cobra el transporte</b>' +
           '<small>Se suma al monto a pagar al proveedor.</small></span></label></div>' : '') + '</div>';
     }
@@ -1076,7 +1117,8 @@
       (n.OMITE ? '<button class="tarjeta tile' + (imp.filtro === 'OMITE' ? ' elegida' : '') + '" data-filtro="OMITE"><span>Se ignoran (vacías)</span><b class="cifra">' + n.OMITE + '</b></button>' : '') +
       '</div>' +
       (esCompra && calc && calc.lineas.length ? '<div class="totales" style="margin-bottom:12px"><div><span>Mercadería</span><b>' + bs(calc.subtotal) + '</b></div>' +
-        '<div><span>Transporte</span><b>' + bs(calc.gasto) + '</b></div><div class="grande"><span>Costo total que entra al inventario</span><b>' + bs(calc.total) + '</b></div></div>' : '') +
+        '<div><span>Cajas</span><b>' + fmt(calc.totalCajas, 2) + '</b></div>' +
+        '<div><span>Transporte</span><b>' + bs(calc.gasto) + '</b><small class="suave">' + esc(calc.gasto ? window.F6.explicarTransporte(calc) : '') + '</small></div><div class="grande"><span>Costo total que entra al inventario</span><b>' + bs(calc.total) + '</b></div></div>' : '') +
       '<div class="filtros"><div class="campo corto"><label for="iFiltro">Mostrar</label>' + F.lista('iFiltro', [['TODOS', 'Todas las filas'], ['VALIDOS', 'Las que se guardan'],
         ['NUEVO', etqNuevo], ['CAMBIA', 'Cambian'], ['IGUAL', 'Sin cambios'], ['ERROR', 'Con error'], ['OMITE', 'Ignoradas']], imp.filtro) + '</div></div>' +
       (!vista.length ? '<p class="vacio">No hay filas en esta vista.</p>' :
@@ -1143,6 +1185,10 @@
           : c.pendientes ? '<div class="msg msg-aviso">Quedan ' + c.pendientes + ' registro(s) por enviar: se enviarán solos en unos minutos.</div>'
           : '<div class="msg msg-info">Todo quedó enviado al servidor ✔</div>') });
       await App.refrescarContexto();
+      if (r.cambios && r.cambios.length) {
+        if (window.F6.editaPrecios()) window.F6.revisarPrecios(r.cambios, { aprox: true, titulo: 'Importación ' + (r.numero || '') + ': ¿actualizar precios de venta?' });
+        else App.aviso('Cambió el precio de adquisición de ' + r.cambios.length + ' producto(s). Un administrador revisará los precios de venta.', 'info', 7);
+      }
     } catch (e) {
       App.cargando(null);
       console.error(e);
