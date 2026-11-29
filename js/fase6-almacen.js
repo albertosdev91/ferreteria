@@ -602,16 +602,20 @@
       const varias = new Set(cambios.map(x => String(x.ps.sucursal_id))).size > 1;
       const f = modalAncho({
         titulo: op.titulo || 'Actualizar precios de venta',
-        html: '<p class="nota">El precio de adquisición cambió' + (op.aprox ? ' (valor aproximado: el exacto lo calcula el servidor al sincronizar)' : '') + '. ' +
-          'Los precios nuevos <b>mantienen el mismo % de ganancia</b> que tenía cada precio y se redondean <b>hacia arriba</b>. Marque los productos que quiere actualizar.</p>' +
+        html: (op.subtitulo ? '<div class="doc-cabeza">' + op.subtitulo + '</div>' : '') +
+          '<p class="nota">El precio de adquisición cambió' + (op.aprox ? ' (valor aproximado: el exacto lo calcula el servidor al sincronizar)' : '') + '. ' +
+          '<b>Marque los productos a los que desea actualizar el precio.</b> Los precios nuevos mantienen el mismo % de ganancia y se redondean hacia arriba. ' +
+          'Los que no marque <b>conservan su precio</b>.</p>' +
           '<div class="filtros"><div class="campo corto"><label for="rpPaso">Redondeo</label>' + lista('rpPaso', PASOS_REDONDEO, pasoGuardado()) + '</div>' +
           '<div class="acciones-fila" style="align-self:flex-end"><button type="button" class="btn btn-chico btn-borde" data-todos="1">Marcar todos</button>' +
           '<button type="button" class="btn btn-chico btn-borde" data-todos="0">Quitar marcas</button></div></div>' +
           '<div id="rpLista"></div>' +
-          '<label class="check" style="margin-top:12px"><input type="checkbox" id="rpRevisados"' + (op.marcarRevisados ? ' checked' : '') + '><span><b>Los que NO marque, dejarlos como revisados</b>' +
-          '<small>Si no marca esta casilla, quedan en "Precios por revisar" (en Compras y en el producto).</small></span></label><div class="f-msg"></div>',
-        botones: [{ t: 'Ahora no', accion: () => { listo(false); } }, { t: 'Guardar precios', clase: 'btn-principal', accion: m => guardar(m) }]
+          '<p class="nota" style="margin:12px 0 0"><b>Ahora no:</b> no cambia ningún precio y estos productos quedan en <b>"Precios por revisar"</b> (tarjeta en Compras y aviso en el producto) para hacerlo después.</p>' +
+          '<div class="f-msg"></div>',
+        botones: [{ t: 'Ahora no', accion: () => { listo(false); } }, { t: 'Actualizar marcados', clase: 'btn-principal', accion: m => guardar(m) }]
       });
+      const botonOk = $$('footer .btn', f).pop();
+      const ponerBoton = () => { botonOk.textContent = marcados.size ? 'Actualizar ' + marcados.size + ' precio(s)' : 'Mantener los precios'; };
       const marcados = new Set();
       cambios.forEach((x, i) => { if (x.antes > 0) marcados.add(i); });
       const calcular = (x, paso) => {
@@ -625,13 +629,14 @@
         ? bs(actual) + (sufijo || '') + ' → <b>' + bs(nuevo) + '</b><span class="sub">' + pct(nuevo, costoNuevo) + ' de ganancia</span>' : '<span class="suave">—</span>';
       const pintar = () => {
         const paso = Number($('#rpPaso', f).value);
-        $('#rpLista', f).innerHTML = '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th></th><th>Producto</th>' +
+        ponerBoton();
+        $('#rpLista', f).innerHTML = '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Actualizar</th><th>Producto</th>' +
           '<th class="num">P. adquisición</th><th class="num">Precio unidad</th><th class="num">Precio mayor</th><th class="num">Caja cerrada (c/u)</th></tr></thead><tbody>' +
           cambios.map((x, i) => {
             const n = calcular(x, paso);
             const ok = x.antes > 0;
             return '<tr><td><input type="checkbox" data-i="' + i + '"' + (marcados.has(i) ? ' checked' : '') + (ok ? '' : ' disabled') + ' style="width:19px;height:19px"></td>' +
-              '<td><b>' + esc(x.p.nombre) + '</b><span class="sub">' + esc(x.p.codigo) + (varias && x.sucNombre ? ' · ' + esc(x.sucNombre) : '') + (x.numero ? ' · ' + esc(x.numero) : '') + '</span></td>' +
+              '<td><b>' + esc(x.p.nombre) + '</b><span class="sub">' + esc(x.p.codigo) + (varias && x.sucNombre ? ' · ' + esc(x.sucNombre) : '') + '</span></td>' +
               '<td class="num">' + (x.antes > 0 ? bs(red(x.antes, 2)) : '—') + ' → <b>' + bs(red(x.nuevo, 2)) + '</b>' + (op.aprox ? '<span class="sub">aprox.</span>' : '') + '</td>' +
               (ok ? '<td class="num">' + celda(x.ps.precio_unidad, n.pu, x.nuevo) + '</td><td class="num">' + celda(x.ps.precio_mayor, n.pm, x.nuevo) + '</td>' +
                 '<td class="num">' + (n0(x.ps.precio_caja) > 0 ? bs(red(n0(x.ps.precio_caja) / n.upc, 2)) + ' → <b>' + bs(n.pcU) + '</b><span class="sub">Caja: ' + bs(n.pc) + ' · ' + pct(n.pcU, x.nuevo) + '</span>' : '<span class="suave">—</span>') + '</td>'
@@ -640,7 +645,7 @@
       };
       f.addEventListener('change', ev => {
         const i = ev.target.dataset && ev.target.dataset.i;
-        if (i != null) { if (ev.target.checked) marcados.add(Number(i)); else marcados.delete(Number(i)); }
+        if (i != null) { if (ev.target.checked) marcados.add(Number(i)); else marcados.delete(Number(i)); ponerBoton(); }
         if (ev.target.id === 'rpPaso') pintar();
       });
       f.addEventListener('click', ev => {
@@ -655,7 +660,6 @@
       async function guardar(m) {
         try {
           const paso = Number($('#rpPaso', m).value);
-          const revisados = $('#rpRevisados', m).checked;
           const regs = [];
           cambios.forEach((x, i) => {
             if (marcados.has(i) && x.antes > 0) {
@@ -666,14 +670,16 @@
               if (n.pm !== '') fila.precio_mayor = n.pm;
               if (n.pc !== '') fila.precio_caja = n.pc;
               regs.push({ tabla: 'PRODUCTOS_SUCURSAL', fila: fila });
-            } else if (revisados) {
+            } else {
+              // No marcado = el usuario decidió conservar el precio: deja de estar "por revisar"
               regs.push({ tabla: 'PRODUCTOS_SUCURSAL', fila: { id: x.ps.id, revisar_precios: 'NO' } });
             }
           });
           try { localStorage.setItem('ferreteria_redondeo', String($('#rpPaso', m).value)); } catch (e) { /* sin almacenamiento */ }
           if (!regs.length) { listo(false); return true; }
           await Datos.guardarVarios(regs);
-          App.aviso(regs.filter(r => r.fila.precio_unidad != null || r.fila.precio_mayor != null || r.fila.precio_caja != null).length + ' producto(s) con precios nuevos', 'ok');
+          const n = regs.filter(r => r.fila.precio_unidad != null || r.fila.precio_mayor != null || r.fila.precio_caja != null).length;
+          App.aviso(n ? n + ' producto(s) con precios nuevos' : 'Se mantienen los precios', 'ok');
           listo(true);
           await App.refrescarContexto();
           return true;
@@ -879,7 +885,7 @@
     const opcProv = () => [['', '— Sin proveedor —']].concat(est.provs.map(p => [p.id, p.razon_social]));
 
     const f = modalAncho({
-      titulo: 'Nueva compra / ingreso',
+      titulo: 'Nueva compra / ingreso · ' + nombreSuc(suc),
       cerrable: false,
       html: '<div class="form-2">' +
         '<div class="seccion-form">Datos de la compra</div>' +
@@ -888,7 +894,8 @@
         '<button type="button" class="btn btn-borde" id="cNuevoProv" title="Nuevo proveedor" aria-label="Nuevo proveedor">' + icoX('mas') + '</button></div></div>' +
         campo('cFecha', 'Fecha de la compra', hoy(), { tipo: 'date', req: true }) +
         campo('cDoc', 'N.º de factura o nota del proveedor', '', { attrs: ' maxlength="30" autocomplete="off"' }) +
-        campoLista('cTipo', 'Pago', [['CONTADO', 'Contado (ya pagado)'], ['CREDITO', 'Crédito (queda como deuda)']], 'CONTADO') +
+        campoLista('cTipo', 'Pago', [['CONTADO', 'Contado (ya pagado)'], ['CREDITO', 'Crédito (queda como deuda)']], 'CONTADO',
+          { ayuda: 'Crédito: la deuda queda en <b>Almacén → Cuentas por pagar</b>; ahí se registran los pagos.' }) +
         campo('cVence', 'Vence el', sumarDias(hoy(), diasCredito), { tipo: 'date', idCampo: 'cVenceCampo', ayuda: 'Fecha límite para pagar al proveedor.' }) +
         campo('cObs', 'Observación', '', { clase: 'todo', attrs: ' maxlength="200"' }) +
         '<div class="seccion-form">Productos</div>' +
@@ -906,6 +913,7 @@
       botones: [{ t: 'Cancelar', accion: async () => !est.lineas.length || await App.confirmar('Salir sin guardar', 'Se perderán los productos cargados en esta compra.', 'Salir', 'btn-peligro') },
         { t: 'Guardar compra', clase: 'btn-principal', accion: m => guardar(m) }]
     });
+    $('.modal', f).classList.add('extra-ancho');
 
     const transporte = () => ({ metodo: $('#cMetodo', f).value, monto: num($('#cMonto', f).value) || 0, mixtas: est.mixtas });
     const costoSugeridoUnidad = p => {
@@ -940,11 +948,10 @@
             '<td><div class="costo-in">' + (pres === 'UNIDAD' ? '<span class="suave">c/u</span>'
               : lista('', [['UNIDAD', 'c/u'], ['PRES', 'por ' + NOMBRE_PRES[pres]]], l.costoPor, ' data-campo="costoPor"')) +
             '<input class="entrada num-in" data-campo="costoIn" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.costoIn)) + '"></div><span class="sub" data-cu></span></td>' +
-            '<td class="num">' + (l.mixta ? '<span data-cajas-txt></span><span class="sub etiqueta mixta">' + esc(nombreMixta(l.mixta)) + '</span>'
-              : '<input class="entrada num-in chica" data-campo="cajas" inputmode="decimal" value="' + esc(fmtNum(l.cajas)) + '" title="Cajas para repartir el transporte. Vacío = automático">') + '</td>' +
+            '<td class="num"><span data-cajas-txt></span>' + (l.mixta ? '<span class="sub etiqueta mixta">' + esc(nombreMixta(l.mixta)) + '</span>' : '') + '</td>' +
             '<td class="num" data-sub></td><td class="num" data-tr></td><td class="num" data-cf></td>' +
             '<td class="acc"><button type="button" class="btn btn-icono" data-quitar="' + i + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button></td></tr>';
-        }).join('') + '</tbody></table></div><p class="nota" style="margin:6px 0 0">Columna <b>Cajas</b>: se calcula sola (unidades ÷ unidades por caja); puede cambiarla. ' +
+        }).join('') + '</tbody></table></div><p class="nota" style="margin:6px 0 0">Columna <b>Cajas</b>: la calcula el sistema (unidades ÷ unidades por caja del catálogo). Si varios productos vinieron en la misma caja, use <b>Caja mixta</b>. ' +
         '<b>Costo</b>: elija si escribe el precio por unidad (c/u) o por caja/paquete.</p>';
       pintarMixtas();
       recalcular();
@@ -971,10 +978,10 @@
           (calc.metodo === 'VOLUMEN' ? ' · ' + (x.vol ? fmt(x.vol, 4) + ' m³' : '<span class="txt-rojo">sin medidas de caja</span>') : '') +
           (nuevo ? '<br>Precio de adquisición (promedio con el stock que ya tenía): ' + (c0 ? bs(red(c0, 2)) : '—') + ' → <b>' + bs(red(nuevo, 2)) + '</b> aprox.' : '') : '';
         $('[data-cu]', tr).textContent = x.costoPres > 0 && x.fac > 1 ? (l => l.costoPor === 'UNIDAD' ? '= ' + bs(x.costoPres) + ' por ' + NOMBRE_PRES[x.presentacion] : '= ' + bs(x.costoUnidad) + ' c/u')(est.lineas[i]) : '';
-        const cajasIn = $('[data-campo="cajas"]', tr);
-        if (cajasIn) cajasIn.placeholder = fmt(x.cajasAuto, 2);
         const cajasTxt = $('[data-cajas-txt]', tr);
         if (cajasTxt) cajasTxt.textContent = fmt(x.cajas, 3);
+        const sinCaja = !x.mixta && !(n0(x.p.unidades_por_caja) > 1);
+        if (cajasTxt) cajasTxt.title = sinCaja ? 'El producto no tiene "unidades por caja" en el catálogo: cada ' + NOMBRE_PRES[x.presentacion] + ' cuenta como 1 caja' : '';
         $('[data-sub]', tr).textContent = bs(x.subtotal);
         $('[data-tr]', tr).innerHTML = x.transporte ? bs(x.transporte) + '<span class="sub">' + bs(red(x.transporte / x.unidades, 4)) + ' c/u</span>' : '—';
         $('[data-cf]', tr).innerHTML = x.costoFinal ? '<b>' + bs(x.costoFinal) + '</b>' : '—';
@@ -1020,8 +1027,11 @@
       App.modal({
         titulo: nueva ? 'Nueva caja mixta' : m.nombre,
         html: '<p class="nota">Marque los productos que llegaron juntos en la misma caja. La caja (y su transporte) se reparte entre ellos.</p>' +
-          '<div class="checks" style="grid-template-columns:1fr">' + libres.map(o => '<label class="check chico"><input type="checkbox" name="mxL" value="' + o.i + '"' + (o.l.mixta === m.id ? ' checked' : '') + '>' +
-            '<span><b>' + esc(o.l.p.nombre) + '</b><small>' + fmt(o.l.cantidad) + ' ' + esc(o.l.presentacion === 'UNIDAD' ? textoUnid(o.l.p) : NOMBRE_PRES[o.l.presentacion] + '(s)') + '</small></span></label>').join('') + '</div>' +
+          (libres.length > 6 ? '<input class="entrada" id="mxBuscar" placeholder="Buscar en la lista (' + libres.length + ' productos)" autocomplete="off" style="margin-bottom:8px">' : '') +
+          '<div class="barra-sel"><button type="button" class="btn btn-chico btn-borde" data-mx-todos="1">Marcar los visibles</button>' +
+          '<button type="button" class="btn btn-chico btn-borde" data-mx-todos="0">Quitar marcas</button><b id="mxCuenta"></b></div>' +
+          '<div class="lista-sel mx-lista">' + libres.map(o => '<label class="check fila-sel" data-texto="' + esc(norm(o.l.p.nombre + ' ' + o.l.p.codigo)) + '"><input type="checkbox" name="mxL" value="' + o.i + '"' + (o.l.mixta === m.id ? ' checked' : '') + '>' +
+            '<span><b>' + esc(o.l.p.nombre) + '</b><small>' + esc(o.l.p.codigo) + ' · ' + fmt(o.l.cantidad) + ' ' + esc(o.l.presentacion === 'UNIDAD' ? textoUnid(o.l.p) : NOMBRE_PRES[o.l.presentacion] + '(s)') + '</small></span></label>').join('') + '</div>' +
           '<div class="form-2" style="margin-top:12px">' + campoNum('mxCajas', 'Cuántas cajas así llegaron', m.cajas, { req: true }) +
           campoLista('mxReparto', 'Repartir la caja entre los productos', [['UNIDADES', 'Por unidades'], ['VALOR', 'Por valor (Bs) de cada producto']], m.reparto,
             { ayuda: 'Por valor es más justo si un producto es mucho más grande o caro que los otros.' }) +
@@ -1047,6 +1057,18 @@
           } catch (e) { return mensaje(mm, e.message || String(e)); }
         } }]
       });
+      const fm = $$('.modal-fondo').pop();
+      const cuenta = () => { $('#mxCuenta', fm).textContent = $$('input[name="mxL"]:checked', fm).length + ' marcado(s)'; };
+      fm.addEventListener('change', ev => { if (ev.target.name === 'mxL') cuenta(); });
+      fm.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-mx-todos]');
+        if (!b) return;
+        $$('.mx-lista .fila-sel', fm).filter(x => b.dataset.mxTodos === '0' || x.style.display !== 'none').forEach(x => { $('input', x).checked = b.dataset.mxTodos === '1'; });
+        cuenta();
+      });
+      const bus2 = $('#mxBuscar', fm);
+      if (bus2) bus2.oninput = () => { const q = norm(bus2.value); $$('.mx-lista .fila-sel', fm).forEach(x => { x.style.display = !q || x.dataset.texto.indexOf(q) >= 0 ? '' : 'none'; }); };
+      cuenta();
     };
     $('#cMixta', f).onclick = () => formMixta(null);
     $('#cMixtas', f).addEventListener('click', ev => {
@@ -1108,6 +1130,7 @@
       const nueva = a.sucursales.find(s => mismo(s.id, e.target.value));
       const cambiaEmpresa = !mismo(nueva.empresa_id, suc.empresa_id);
       suc = nueva;
+      $('header h2', f).textContent = 'Nueva compra / ingreso · ' + nombreSuc(suc);
       await cargarSucursal();
       if (cambiaEmpresa) { $('#cProv', f).innerHTML = opcProv().map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join(''); await cargarProveedorProductos(); }
       pintarLineas();
@@ -1148,7 +1171,6 @@
           const x = calc.lineas[i], l = est.lineas[i];
           if (num(l.cantidad) === null || !(x.cant > 0)) return mensaje(m, x.p.nombre + ': escriba una cantidad mayor que 0.');
           if (txt(l.costoIn) && (num(l.costoIn) === null || num(l.costoIn) < 0)) return mensaje(m, x.p.nombre + ': el costo debe ser un número (ej. 12,50).');
-          if (txt(l.cajas) && (num(l.cajas) === null || num(l.cajas) < 0)) return mensaje(m, x.p.nombre + ': las cajas deben ser un número (ej. 1 o 0,5).');
         }
         const metodo = $('#cMetodo', m).value;
         const monto = leerNumero(m, 'cMonto', 'el monto del transporte');
@@ -1175,10 +1197,12 @@
           vence: vence, observacion: txt($('#cObs', m).value), calc: calc, enDeuda: enDeuda, origen: 'MANUAL' });
         const cambios = cambiosPorCompra(calc, est.stock, est.ps, r.id, r.numero);
         await Datos.guardarVarios(r.regs);
-        App.aviso('Compra ' + r.numero + ' guardada.', 'ok', 5);
+        App.aviso('Compra ' + r.numero + ' guardada.' + (tipoPago === 'CREDITO' ? ' La deuda está en Cuentas por pagar.' : ''), 'ok', 6);
         await App.refrescarContexto();
         if (cambios.length) {
-          if (editaPrecios()) setTimeout(() => revisarPrecios(cambios, { aprox: true, titulo: 'Compra ' + r.numero + ': ¿actualizar precios de venta?' }), 50);
+          const emp = (a.empresas.find(e => mismo(e.id, suc.empresa_id)) || App.contexto.empresa || {}).nombre || '';
+          if (editaPrecios()) setTimeout(() => revisarPrecios(cambios, { aprox: true, titulo: '¿Actualizar precios de venta?',
+            subtitulo: '<b>' + esc(emp) + ' · ' + esc(suc.nombre) + '</b><span>Compra ' + esc(r.numero) + (prov ? ' · ' + esc(prov.razon_social) : '') + '</span>' }), 50);
           else App.aviso('Cambió el precio de adquisición de ' + cambios.length + ' producto(s). Un administrador revisará los precios de venta.', 'info', 7);
         }
         return true;
@@ -1198,8 +1222,12 @@
     const saldo = x.tipo_pago === 'CREDITO' && !anulado(x) ? red(n0(x.total) - pagado, 2) : 0;
     const prov = x.proveedor_id ? await Datos.obtener('PROVEEDORES', x.proveedor_id) : null;
     const suc = await Datos.obtener('SUCURSALES', x.sucursal_id) || {};
+    const emp = await Datos.obtener('EMPRESAS', x.empresa_id || suc.empresa_id) || {};
     const nomUsu = await nombresUsuarios();
-    const html = (anulado(x) ? '<div class="msg msg-error"><b>Anulada</b> el ' + fechaCorta(x.anulado_en) + ' por ' + esc(nomUsu(x.anulado_por)) + ': ' + esc(x.motivo_anulacion) + '</div>' : '') +
+    const html = '<div class="doc-cabeza"><b>' + esc(emp.nombre || '') + ' · ' + esc(suc.nombre || '') + '</b><span>' + (x.tipo_pago === 'CREDITO' ? 'Compra a crédito' : 'Compra al contado') +
+      (prov ? ' · ' + esc(prov.razon_social) : '') + '</span></div>' +
+      (x.tipo_pago === 'CREDITO' && !anulado(x) && saldo > 0.005 ? '<div class="msg msg-info">Saldo pendiente <b>' + bs(saldo) + '</b>. Se paga con el botón <b>Registrar pago</b> (abajo) ' +
+        'o en <b>Almacén → Cuentas por pagar</b>.</div>' : '') + (anulado(x) ? '<div class="msg msg-error"><b>Anulada</b> el ' + fechaCorta(x.anulado_en) + ' por ' + esc(nomUsu(x.anulado_por)) + ': ' + esc(x.motivo_anulacion) + '</div>' : '') +
       '<div class="rejilla" style="margin-bottom:14px"><div class="tarjeta">' +
       '<div class="dato"><span>Número</span><b class="mono">' + esc(x.numero) + '</b></div>' +
       '<div class="dato"><span>Fecha</span><b>' + fechaCorta(x.fecha) + '</b></div>' +
@@ -1619,6 +1647,7 @@
       botones: [{ t: 'Cancelar', accion: async () => !est.lineas.length || await App.confirmar('Salir sin guardar', 'Se perderán los productos cargados en este ajuste.', 'Salir', 'btn-peligro') },
         { t: 'Guardar ajuste', clase: 'btn-principal', accion: m => guardar(m) }]
     });
+    $('.modal', f).classList.add('extra-ancho');
 
     /** Unidades de una línea: cajas × upc + paquetes × upp + unidades. null si no escribió nada. */
     const unidadesLinea = l => {

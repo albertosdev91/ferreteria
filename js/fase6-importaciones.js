@@ -238,8 +238,8 @@
       desc: 'Crear productos nuevos o actualizar los existentes (por su código). Marcas, categorías y usos nuevos se crean solos.',
       campos: ['codigo', 'nombre', 'marca', 'categoria', 'usos', 'unidad', 'upp', 'upc', 'cbu', 'cbp', 'cbc', 'ancho', 'alto', 'prof', 'descripcion', 'caracteristicas', 'ficha', 'imagen', 'estado'] },
     ASIGNAR: { titulo: 'Asignar productos a la sucursal', icono: 'box', porSucursal: true,
-      desc: 'Elige del catálogo qué productos maneja la sucursal, con ubicación, mínimo, precio de adquisición y precios iniciales.',
-      campos: ['codigo', 'asignar', 'ubicacion', 'minimo', 'especial', 'costo', 'pu', 'pm', 'desde', 'pcu', 'pct'] },
+      desc: 'Solo Código y Nombre: los productos del archivo que existen en el catálogo general se asignan a la sucursal.',
+      campos: ['codigo', 'nombre', 'asignar', 'ubicacion', 'minimo', 'especial', 'costo', 'pu', 'pm', 'desde', 'pcu', 'pct'] },
     ENTRADA: { titulo: 'Entrada de stock (nuevas adquisiciones)', icono: 'download', porSucursal: true,
       desc: 'Ingresa mercadería en bloque (como una compra, sin transporte). Recalcula el precio de adquisición y marca "Nuevo stock".',
       campos: ['codigo', 'presentacion', 'cantidad', 'costoPres', 'costo'] },
@@ -515,18 +515,20 @@
   // ---------- Asignar productos ----------
   function analizarAsignar(filas, ctx, enc) {
     const c = ctx.c;
-    const conColumna = enc.mapa.asignar != null;
     const vistos = new Map();
     const precios = [AG, ADM].indexOf(rol()) >= 0;
     return filas.map(fila => {
       const g = campo => textoCelda(fila.get(campo));
       const item = { n: fila.n, codigo: g('codigo'), p: null, accion: 'ERROR', textos: [], errores: [], avisos: [] };
-      if (conColumna && !siNo(g('asignar'))) { item.accion = 'OMITE'; return item; }
+      if (esNo(g('asignar'))) { item.accion = 'OMITE'; return item; }   // columna opcional "Asignar" = NO → se ignora
       const p = buscarProducto(c, item.codigo);
       if (!item.codigo) { item.errores.push('Falta el código'); return item; }
       if (!p) { item.errores.push('El código no está en el catálogo general'); return item; }
       item.p = p;
       if (!activo(p)) { item.errores.push('Producto inactivo en el catálogo'); return item; }
+      // Si el archivo trae el nombre, debe coincidir con el del catálogo (evita asignar otro producto por un código mal escrito)
+      const nombre = g('nombre');
+      if (nombre && claveNombre(nombre) !== claveNombre(p.nombre)) { item.errores.push('El nombre no coincide con el catálogo: el código ' + p.codigo + ' es «' + p.nombre + '»'); return item; }
       if (vistos.has(String(p.id))) { item.errores.push('Repetido en el archivo (fila ' + vistos.get(String(p.id)) + ')'); return item; }
       vistos.set(String(p.id), fila.n);
       const ps = ctx.ps.get(String(p.id));
@@ -552,6 +554,8 @@
       return item;
     });
   }
+  /** Nombre para comparar: sin tildes, mayúsculas ni espacios de más. */
+  const claveNombre = s => norm(s).replace(/\s+/g, ' ');
   function registrosAsignar(items, ctx) {
     const suc = ctx.suc;
     return { regs: items.filter(i => i.accion === 'NUEVO' || i.accion === 'CAMBIA').map(i => ({ tabla: 'PRODUCTOS_SUCURSAL', fila: i.ps
@@ -720,13 +724,13 @@
       if (compra) {
         const cajasTxt = g('cajas');
         const codMixta = g('mixta').toUpperCase();
-        if (cajasTxt !== '' && (num(cajasTxt) === null || num(cajasTxt) < 0)) item.errores.push('Cajas: «' + cajasTxt + '» no es un número');
+        if (codMixta && cajasTxt !== '' && (num(cajasTxt) === null || num(cajasTxt) < 0)) item.errores.push('Cajas: «' + cajasTxt + '» no es un número');
         if (codMixta) {
           if (!mixtas.has(codMixta)) mixtas.set(codMixta, { id: codMixta, nombre: 'Caja mixta ' + codMixta, cajas: num(cajasTxt) > 0 ? num(cajasTxt) : 1, reparto: o.mixtaReparto || 'UNIDADES', filas: [] });
           mixta = codMixta;
           mixtas.get(codMixta).filas.push(item);
           if (o.metodo === 'VOLUMEN' && num(o.gasto) > 0) item.errores.push('Una caja mixta no se puede repartir por volumen desde Excel: use "monto por caja", "por cajas" o "por valor"');
-        } else if (cajasTxt !== '') cajas = num(cajasTxt);
+        }   // sin caja mixta, las cajas las calcula el sistema (unidades ÷ unidades por caja)
       }
       if (item.errores.length) return item;
       const ps = ctx.ps.get(String(p.id));
@@ -801,10 +805,11 @@
       'Usos / profesiones: varios separados por coma (ej. Electricista, Hogar). Unidad: una de la lista de Unidades.',
       'Estado: ACTIVO o INACTIVO. "Volumen caja" se calcula solo (no hace falta llenarlo).',
       'El catálogo es el mismo para todas las empresas: los cambios se aplican en todas las sucursales.'],
-    ASIGNAR: ['ASIGNAR PRODUCTOS: escriba SI en la columna "Asignar" de los productos que maneja esta sucursal.',
-      'Si borra la columna "Asignar", se asignan todas las filas del archivo.',
-      'Opcional: ubicación, stock mínimo, producto especial (SI/NO), precio de adquisición y precios.',
-      'Caja cerrada (por unidad): precio de UNA unidad cuando se vende la caja completa (el total se calcula solo).'],
+    ASIGNAR: ['ASIGNAR PRODUCTOS: la plantilla trae los productos del catálogo general que todavía NO están en esta sucursal.',
+      'BORRE las filas de los productos que esta sucursal NO maneja. Todas las filas que queden se asignan.',
+      'Solo se necesitan Código y Nombre. Si el nombre no coincide con el del catálogo para ese código, la fila sale con error (para no asignar otro producto por un código mal escrito).',
+      'También puede pegar su propia lista: columna Código (obligatoria) y Nombre (opcional).',
+      'Ubicaciones, precios y stock mínimo se cargan después con las importaciones de Ubicaciones y de Precios.'],
     ENTRADA: ['ENTRADA DE STOCK: escriba la Cantidad que ingresa (las filas sin cantidad se ignoran).',
       'Presentación: UNIDAD, PAQUETE o CAJA. Costo: llene UNA de las dos columnas: "Costo por unidad" o "Costo por presentación" (lo que costó UNA caja o UN paquete).',
       'Ejemplo: 2 CAJAS de 15 unidades a 20 Bs la unidad → Cantidad 2, Costo por unidad 20 (o Costo por presentación 300).',
@@ -812,8 +817,8 @@
     COMPRA: ['COMPRA CON TRANSPORTE: escriba la Cantidad comprada (las filas sin cantidad se ignoran).',
       'Presentación: UNIDAD, PAQUETE o CAJA. Costo: llene UNA de las dos columnas: "Costo por unidad" o "Costo por presentación" (lo que costó UNA caja o UN paquete).',
       'El proveedor, la factura, el pago y el transporte se eligen en la app antes de subir el archivo. Formas: monto fijo por caja, o monto total repartido por cajas, por volumen o por valor.',
-      'Cajas (opcional): cuántas cajas ocupa ese producto. Vacío = se calcula solo (unidades ÷ unidades por caja).',
-      'Caja mixta (opcional): si varios productos llegaron en la MISMA caja, escriba la misma letra en todos (ej. M1). En la primera fila de esa caja, la columna Cajas = cuántas cajas así llegaron (vacío = 1).',
+      'Las cajas de cada producto las calcula el sistema: unidades ÷ "unidades por caja" del catálogo (si el producto no tiene caja, cada unidad o paquete cuenta como 1 caja).',
+      'Caja mixta (opcional): si varios productos llegaron en la MISMA caja, escriba el mismo código en todos (ej. M1). En la primera fila de esa caja, "Cajas (solo caja mixta)" = cuántas cajas así llegaron (vacío = 1).',
       'Ejemplo: en una caja vienen 20 tornillos, 5 taladros y 10 brocas → escriba M1 en las 3 filas. La caja se reparte entre ellos por unidades o por valor (se elige en la app).'],
     AJUSTE: ['AJUSTAR STOCK (CONTEO): escriba en "Stock contado" lo que contó, en UNIDADES (las filas vacías se ignoran).',
       'Se compara con el stock del sistema al momento de importar y se registra un ajuste con la diferencia.',
@@ -851,18 +856,13 @@
       if (!lista2.length) hoja.filas = [['P00001', 'Martillo carpintero 16 oz', 'Truper', 'Herramientas › Martillos', 'Carpintería, Hogar', 'UNIDAD', '', 12, '7501206612345', '', '7501206699999', 40, 25, 30, 'Ejemplo: borre esta fila', '', '', '', 'ACTIVO']];
     } else if (tipoId === 'ASIGNAR') {
       const lista2 = c.productos.filter(p => activo(p) && !activo(ctx.ps.get(String(p.id)))).sort(porNombre);
-      hoja = { columnas: [{ t: 'Código', w: 12 }, { t: 'Nombre', w: 42 }, { t: 'Marca', w: 16 }, { t: 'Categoría', w: 26 }, { t: 'Unidad', w: 9 }, { t: 'Unid. por caja', w: 10, tipo: 'num' },
-        { t: 'Asignar', w: 9 }, { t: 'Ubicación', w: 16 }, { t: 'Stock mínimo', w: 10, tipo: 'num' }, { t: 'Producto especial', w: 10 }]
-        .concat(costos ? [{ t: 'Precio de adquisición', w: 13, tipo: 'bs' }, { t: 'Precio unidad', w: 12, tipo: 'bs' }, { t: 'Precio mayor', w: 12, tipo: 'bs' },
-          { t: 'Mayor desde (u)', w: 10, tipo: 'num' }, { t: 'Caja cerrada (por unidad)', w: 13, tipo: 'bs' }] : []),
-        filas: lista2.map(p => [txt(p.codigo), txt(p.nombre), c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id), txt(p.unidad), nx(p.unidades_por_caja), '', '', '', '']
-          .concat(costos ? ['', '', '', '', ''] : [])) };
+      hoja = { columnas: [{ t: 'Código', w: 14 }, { t: 'Nombre', w: 50 }], filas: lista2.map(p => [txt(p.codigo), txt(p.nombre)]) };
     } else if (tipoId === 'ENTRADA' || tipoId === 'COMPRA') {
       const conCajas = tipoId === 'COMPRA';
       hoja = { columnas: [{ t: 'Código', w: 12 }, { t: 'Nombre', w: 42 }, { t: 'Marca', w: 16 }, { t: 'Unidad', w: 9 }, { t: 'Unid. por paquete', w: 10, tipo: 'num' },
         { t: 'Unid. por caja', w: 10, tipo: 'num' }, { t: 'Stock en el sistema', w: 11, tipo: 'num' }, { t: 'Adquisición actual (c/u)', w: 13, tipo: 'bs' },
         { t: 'Presentación', w: 12 }, { t: 'Cantidad', w: 10, tipo: 'num' }, { t: 'Costo por unidad (Bs)', w: 13, tipo: 'bs' }, { t: 'Costo por presentación (Bs)', w: 15, tipo: 'bs' }]
-        .concat(conCajas ? [{ t: 'Cajas', w: 9, tipo: 'num' }, { t: 'Caja mixta', w: 10 }] : []),
+        .concat(conCajas ? [{ t: 'Caja mixta', w: 10 }, { t: 'Cajas (solo caja mixta)', w: 12, tipo: 'num' }] : []),
         filas: asignados().map(x => [txt(x.p.codigo), txt(x.p.nombre), c.nombreMarca(x.p.marca_id), txt(x.p.unidad), nx(x.p.unidades_por_paquete), nx(x.p.unidades_por_caja),
           ctx.stock.get(String(x.p.id)) || 0, nx(red(n0(x.ps.costo_promedio), 4)), n0(x.p.unidades_por_caja) > 1 ? 'CAJA' : 'UNIDAD', '', '', ''].concat(conCajas ? ['', ''] : [])) };
     } else if (tipoId === 'AJUSTE') {
