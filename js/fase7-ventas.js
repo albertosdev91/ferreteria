@@ -24,6 +24,15 @@
  *   - Descuento general con límite por rol (ROLES.descuento_max_pct).
  *  PDF tamaño carta con logo, colores y slogan de la empresa (con o sin imágenes).
  *
+ *  Fase 7.2:
+ *   - Rol CAJERO: abre y cierra la caja de su sucursal (la cierra quien la abrió o un
+ *     administrador), cobra las notas de venta y registra pagos de deudas.
+ *   - El VENDEDOR no cobra: su nota de venta se guarda "POR COBRAR" (sin pagos ni stock)
+ *     y aparece en Caja / Ventas para que el cajero la cobre. No abre la caja y en
+ *     Logística solo hace Pedidos. En Pagos y deudas solo mira.
+ *   - Un producto de otra sucursal trae los precios de esa sucursal y se ve resaltado.
+ *   - Stock más visible (etiqueta de color) en el buscador y en cada producto.
+ *
  *  Nada se borra: ventas, cotizaciones y pagos se ANULAN con motivo.
  * ============================================================
  */
@@ -31,7 +40,23 @@
   'use strict';
 
   const R = App.ROLES;
-  const AG = R.AG, ADM = R.ADM;
+  const AG = R.AG, ADM = R.ADM, VEN = R.VEN;
+  // ---------- Fase 7.2: rol CAJERO y menú por rol ----------
+  const CAJ = 'CAJERO';
+  if (!R.CAJ) R.CAJ = CAJ;
+  if (!App.NOMBRE_ROL[CAJ]) App.NOMBRE_ROL[CAJ] = 'Cajero';
+  (function ajustarMenu() {
+    const item = id => App.itemMenu(id);
+    ['inicio', 'buscar', 'sincronizacion', 'cuenta', 'clientes', 'cotizaciones', 'ventas', 'caja', 'pagos'].forEach(id => {
+      const it = item(id);
+      if (it && it.roles.indexOf(CAJ) < 0) it.roles.push(CAJ);
+    });
+    // El vendedor no abre caja; en Logística solo hace pedidos
+    ['caja', 'traspasos', 'devoluciones', 'listas'].forEach(id => {
+      const it = item(id);
+      if (it) it.roles = it.roles.filter(r => r !== VEN);
+    });
+  })();
   const esc = U.esc, ico = App.ico;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
@@ -47,6 +72,11 @@
   const rol = () => Sesion.actual.rol;
   const esAG = () => rol() === AG;
   const esAdmin = () => rol() === AG || rol() === ADM;
+  const esCajero = () => rol() === CAJ;
+  /** Cobrar ventas, registrar pagos y manejar la caja: cajero o administrador (Fase 7.2). */
+  const puedeCobrar = () => esAdmin() || esCajero();
+  const POR_COBRAR = 'POR_COBRAR';
+  const porCobrar = x => !!x && x.estado === POR_COBRAR;
   const anulado = x => !!x && x.estado === 'ANULADO';
   const bs = v => U.bs(v);
   const fmtNum = v => (v === '' || v == null ? '' : String(v));
@@ -178,12 +208,13 @@
 
   function abrirCaja(suc) {
     return new Promise(async listo => {
+      if (!puedeCobrar()) { App.aviso('La caja la abre el cajero de la sucursal.', 'error'); listo(null); return; }
       const ya = await cajaAbierta(suc.id);
       if (ya) { App.aviso('Ya hay una caja abierta: ' + ya.numero, 'info'); listo(ya); return; }
       App.modal({
         titulo: 'Abrir caja · ' + suc.nombre, cerrable: false,
-        html: '<p class="nota">Hay <b>una caja por sucursal</b>: todos los vendedores registran sus cobros en ella. ' +
-          'Al cerrarla se cuenta el efectivo y se ve cuánto cobró cada vendedor.</p>' +
+        html: '<p class="nota">Hay <b>una caja por sucursal</b>. La abre y la cierra el <b>cajero</b> (o un administrador); ' +
+          'en ella se cobran las notas de venta y las deudas. Al cerrarla se cuenta el efectivo.</p>' +
           campoNum('aMonto', 'Efectivo inicial en caja (Bs)', '', { req: true, ayuda: 'El cambio con el que empieza. Escriba 0 si no hay.' }) +
           campo('aObs', 'Observación', '', { attrs: ' maxlength="150"' }) + '<div class="f-msg"></div>',
         botones: [{ t: 'Cancelar', accion: () => listo(null) }, { t: 'Abrir caja', clase: 'btn-principal', accion: async m => {
@@ -249,10 +280,20 @@
     return [['UNIDAD', (p.unidad || 'Unidad')]].concat(upp > 1 ? [['PAQUETE', 'Paquete de ' + fmt(upp)]] : [], upc > 1 ? [['CAJA', 'Caja de ' + fmt(upc)]] : []);
   }
   /** Precios POR UNIDAD de la sucursal. precio_caja en la hoja es el total de la caja. */
+  const tienePrecio = x => !!x && (n0(x.precio_unidad) > 0 || n0(x.precio_mayor) > 0 || n0(x.precio_caja) > 0);
+  /** Fase 7.2: precios de la sucursal; si aquí no tiene, los de la otra sucursal de donde vino el producto. */
+  const fuentePrecio = l => tienePrecio(l.ps) ? l.ps : tienePrecio(l.psPrecios) ? l.psPrecios : null;
   function preciosUnidad(l) {
-    if (!l.ps || !l.p) return { UNIDAD: 0, MAYOR: 0, CAJA: 0, min: 0 };
+    const ps = fuentePrecio(l);
+    if (!ps || !l.p) return { UNIDAD: 0, MAYOR: 0, CAJA: 0, min: 0 };
     const upc = n0(l.p.unidades_por_caja) > 1 ? n0(l.p.unidades_por_caja) : 1;
-    return { UNIDAD: n0(l.ps.precio_unidad), MAYOR: n0(l.ps.precio_mayor), CAJA: n0(l.ps.precio_caja) > 0 ? n0(l.ps.precio_caja) / upc : 0, min: n0(l.ps.cantidad_min_mayor) };
+    return { UNIDAD: n0(ps.precio_unidad), MAYOR: n0(ps.precio_mayor), CAJA: n0(ps.precio_caja) > 0 ? n0(ps.precio_caja) / upc : 0, min: n0(ps.cantidad_min_mayor) };
+  }
+  /** Etiqueta de stock (verde / amarilla / roja). */
+  function etqStock(cant, unidad, extra) {
+    const c = n0(cant);
+    const cls = c <= 0 ? 'cero' : c < 5 ? 'poco' : 'ok';
+    return '<span class="stk ' + cls + '">' + (extra ? esc(extra) + ': ' : 'Stock ') + '<b>' + fmt(c) + '</b>' + (unidad ? ' ' + esc(String(unidad).toLowerCase()) : '') + '</span>';
   }
   /** Fase 7.1: el precio de la línea es SIEMPRE POR UNIDAD (unidad, mayor o caja cerrada c/u). La caja = c/u × unidades por caja. */
   function precioDeTipo(l, tipo) {
@@ -294,14 +335,15 @@
       ref: ref, pUnit: pUnit, bajo: !!ref && pUnit > 0 && pUnit < ref.v - 0.005 };
   }
   /** Línea a partir de una fila de detalle guardada (para editar o convertir). */
-  function lineaDeDetalle(d, c, psMap) {
+  function lineaDeDetalle(d, c, psMap, mejorOtra) {
     const p = d.producto_id ? c.porId.get(String(d.producto_id)) : null;
     const ps = p ? psMap.get(String(p.id)) || null : null;
+    const otra = p && !ps && mejorOtra ? mejorOtra(p.id) : null;
     let tipo = d.tipo_item || (p ? (ps ? 'SUCURSAL' : 'PEDIDO') : 'LIBRE');
     if (!p) tipo = 'LIBRE';
     else if (!ps) tipo = 'PEDIDO';
     const pres = p && opcionesPres(p).some(o => o[0] === d.presentacion) ? d.presentacion : 'UNIDAD';
-    return { uid: nuevoUid(), p: p, ps: ps, tipoItem: tipo, codigo: p ? p.codigo : txt(d.codigo), descripcion: p ? p.nombre : txt(d.descripcion),
+    return { uid: nuevoUid(), p: p, ps: ps, psPrecios: otra ? otra.ps : null, sucPrecios: otra ? otra.suc : null, tipoItem: tipo, codigo: p ? p.codigo : txt(d.codigo), descripcion: p ? p.nombre : txt(d.descripcion),
       unidad: p ? (p.unidad || 'UNIDAD') : (txt(d.unidad) || 'UNIDAD'), presentacion: pres, cantidad: n0(d.cantidad) || 1,
       tipoPrecio: d.tipo_precio || 'MANUAL', precio: red(n0(d.precio_unitario) / (n0(d.factor) > 0 ? n0(d.factor) : 1), 4), precioTocado: true,
       extraOn: n0(d.precio_extra) > 0, extra: n0(d.precio_extra) > 0 ? n0(d.precio_extra) : '', extraDesc: txt(d.extra_descripcion) };
@@ -317,23 +359,27 @@
   }
 
   // ---------- Producto que no está en la sucursal / en el catálogo ----------
-  async function asignarASucursal(p, suc) {
+  async function asignarASucursal(p, suc, otra) {
     const ant = (await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, suc.id) && mismo(x.producto_id, p.id)))[0];
     const fila = ant ? { id: ant.id, estado: 'ACTIVO', _origen: 'MANUAL', _motivo: 'Asignado desde una venta' }
       : { id: U.uuid(), empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: p.id, ubicacion: '', stock_minimo: '', producto_especial: 'NO', estado: 'ACTIVO' };
+    // Fase 7.2: si no tiene precios aquí, copia los de la otra sucursal
+    const copia = otra && tienePrecio(otra.ps) && !tienePrecio(ant);
+    if (copia) ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'].forEach(k => { fila[k] = otra.ps[k] == null ? '' : otra.ps[k]; });
     await Datos.guardar('PRODUCTOS_SUCURSAL', fila);
-    App.aviso('«' + p.nombre + '» asignado a ' + suc.nombre + '. Cargue sus precios en Productos de la sucursal.', 'ok', 6);
+    App.aviso('«' + p.nombre + '» asignado a ' + suc.nombre + (copia ? ' con los precios de ' + otra.suc.nombre + '.' : '. Cargue sus precios en Productos de la sucursal.'), 'ok', 6);
     return await Datos.obtener('PRODUCTOS_SUCURSAL', fila.id);
   }
-  function preguntarNoAsignado(p, suc, enOtras) {
+  function preguntarNoAsignado(p, suc, enOtras, otra) {
     return new Promise(listo => {
       const botones = [{ t: 'Cancelar', accion: () => listo(null) },
         { t: 'Agregar solo a este documento', clase: esAdmin() ? 'btn-borde' : 'btn-principal', accion: () => listo({}) }];
-      if (esAdmin()) botones.push({ t: 'Asignar a la sucursal y agregar', clase: 'btn-principal', accion: async () => { listo({ ps: await asignarASucursal(p, suc) }); } });
+      if (esAdmin()) botones.push({ t: 'Asignar a la sucursal y agregar', clase: 'btn-principal', accion: async () => { listo({ ps: await asignarASucursal(p, suc, otra) }); } });
       App.modal({
         titulo: 'No está en ' + suc.nombre, cerrable: false,
-        html: '<p style="margin:0 0 10px;line-height:1.5">«<b>' + esc(p.nombre) + '</b>» (' + esc(p.codigo) + ') está en otra sucursal de la empresa' + (enOtras ? ' (<b>' + esc(enOtras) + '</b>)' : '') + ', pero <b>no en esta</b>: aquí no tiene stock ni precio.</p>' +
-          '<p class="nota" style="margin:0">Si lo consigue solo para este cliente, agréguelo <b>solo a este documento</b>: escriba el precio y <b>no descuenta stock</b>.' +
+        html: '<p style="margin:0 0 10px;line-height:1.5">«<b>' + esc(p.nombre) + '</b>» (' + esc(p.codigo) + ') está en otra sucursal de la empresa' + (enOtras ? ' (<b>' + esc(enOtras) + '</b>)' : '') + ', pero <b>no en esta</b>: aquí no tiene stock.' +
+          (otra && tienePrecio(otra.ps) ? ' Se usarán los <b>precios de ' + esc(otra.suc.nombre) + '</b> (puede cambiarlos).' : ' Tampoco tiene precio: escríbalo.') + '</p>' +
+          '<p class="nota" style="margin:0">Si lo consigue solo para este cliente, agréguelo <b>solo a este documento</b>: <b>no descuenta stock</b>.' +
           (esAdmin() ? ' Si lo venderá seguido, <b>asígnelo a la sucursal</b> (después cargue sus precios en Productos de la sucursal).' : ' Un administrador puede asignarlo después a la sucursal.') + '</p>',
         botones: botones
       });
@@ -413,8 +459,10 @@
     (await Datos.listar('PRODUCTOS_SUCURSAL', x => sucsEmp.has(String(x.sucursal_id)) && x.estado !== 'INACTIVO')).forEach(x => {
       const k = String(x.producto_id);
       if (!otras.has(k)) otras.set(k, []);
-      otras.get(k).push({ suc: sucsEmp.get(String(x.sucursal_id)), stock: stockTodas.get(x.sucursal_id + '|' + x.producto_id) || 0 });
+      otras.get(k).push({ suc: sucsEmp.get(String(x.sucursal_id)), ps: x, stock: stockTodas.get(x.sucursal_id + '|' + x.producto_id) || 0 });
     });
+    /** Fase 7.2: la otra sucursal de donde se toman los precios (la que tiene precios y más stock). */
+    const mejorOtra = pid => (otras.get(String(pid)) || []).slice().sort((a, b) => (tienePrecio(b.ps) - tienePrecio(a.ps)) || (b.stock - a.stock))[0] || null;
     const textoOtras = pid => (otras.get(String(pid)) || []).map(o => o.suc.nombre + ' (stock ' + fmt(o.stock) + ')').join(' · ');
     let clientes = await clientesDe(suc.empresa_id);
     const maxDesc = Number(Sesion.actual.descuento_max_pct) || 0;
@@ -424,7 +472,7 @@
       : (isFinite(diasDef) && diasDef >= 0 ? diasDef : 2);
     const est = { lineas: [], cliente: null };
     if (base && base.cliente_id) est.cliente = clientes.find(x => mismo(x.id, base.cliente_id)) || null;
-    (op.detalle || []).slice().sort((a, b) => n0(a.orden) - n0(b.orden)).forEach(d => est.lineas.push(lineaDeDetalle(d, c, psMap)));
+    (op.detalle || []).slice().sort((a, b) => n0(a.orden) - n0(b.orden)).forEach(d => est.lineas.push(lineaDeDetalle(d, c, psMap, mejorOtra)));
 
     const logo = empresa.logo_url ? Catalogo.urlImagen(empresa.logo_url) : '';
     const titulo = esCot ? (modo === 'EDITAR' ? 'Editar cotización ' + base.numero : 'Nueva cotización')
@@ -465,7 +513,7 @@
         '<div class="fila total"><span>TOTAL</span><b id="tTot"></b></div><div id="tAvisos"></div></div></div>' +
         '<div class="f-msg"></div>',
       botones: [{ t: 'Cancelar', accion: async () => !est.lineas.length || await App.confirmar('Salir sin guardar', 'Se perderán los productos cargados.', 'Salir', 'btn-peligro') },
-        { t: esCot ? 'Guardar cotización' : 'Cobrar y guardar', clase: 'btn-principal', accion: m => guardar(m) }]
+        { t: esCot ? 'Guardar cotización' : (puedeCobrar() ? 'Cobrar y guardar' : 'Enviar a caja'), clase: 'btn-principal', accion: m => guardar(m) }]
     });
     $('.modal', f).classList.add('extra-ancho', 'dv-modal');
 
@@ -531,11 +579,19 @@
       const marca = c.nombreMarca(p.marca_id);
       const img = Catalogo.imagen(p, c);
       const ya = agregados.has(String(p.id));
-      return '<button type="button" class="bp-tarjeta' + (ya ? ' agregado' : '') + '" data-agregar="' + esc(p.id) + '" title="Agregar">' +
+      const und = p.unidad || '';
+      let info;
+      if (ps) {
+        info = '<small class="bp-stk">' + etqStock(stock.get(String(p.id)) || 0, und) + ' ' + (n0(ps.precio_unidad) > 0 ? '<b>' + bs(ps.precio_unidad) + '</b>' : '<span class="txt-amarillo">sin precio</span>') + '</small>';
+      } else {
+        const o = mejorOtra(p.id);
+        info = '<small class="bp-otra-etq">Otra sucursal</small><small class="bp-stk">' + (otras.get(String(p.id)) || []).map(x => etqStock(x.stock, '', x.suc.nombre)).join(' ') + '</small>' +
+          (o && tienePrecio(o.ps) ? '<small>' + (n0(o.ps.precio_unidad) > 0 ? '<b>' + bs(o.ps.precio_unidad) + '</b>' : 'con precio') + ' <span class="suave">(precio de ' + esc(o.suc.nombre) + ')</span></small>' : '<small class="txt-amarillo">sin precio</small>');
+      }
+      return '<button type="button" class="bp-tarjeta' + (ps ? '' : ' otra') + (ya ? ' agregado' : '') + '" data-agregar="' + esc(p.id) + '" title="Agregar">' +
         '<span class="bp-img">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>' +
         '<span class="bp-info"><b>' + esc(p.nombre) + '</b><small><span class="mono">' + esc(p.codigo) + '</span>' + (marca ? ' <span class="bp-marca">' + esc(marca) + '</span>' : '') + '</small>' +
-        '<small>' + (ps ? 'Stock ' + fmt(stock.get(String(p.id)) || 0) + ' · ' + (n0(ps.precio_unidad) > 0 ? bs(ps.precio_unidad) : '<span class="txt-amarillo">sin precio</span>')
-          : '<span class="txt-amarillo" title="' + esc(textoOtras(p.id)) + '">En: ' + esc(textoOtras(p.id)) + '</span>') + '</small></span><em>' + (ya ? '✓' : '+') + '</em></button>';
+        info + '</span><em>' + (ya ? '✓' : '+') + '</em></button>';
     };
     const pintarRes = async () => {
       const q = txt(iBus.value);
@@ -606,8 +662,9 @@
       let ps = psMap.get(String(p.id)) || null;
       let tipo = 'SUCURSAL';
       const yaLinea = est.lineas.find(l => l.p && mismo(l.p.id, p.id));
+      const otra = mejorOtra(p.id);
       if (!ps && !yaLinea) {
-        const r = await preguntarNoAsignado(p, suc, textoOtras(p.id));
+        const r = await preguntarNoAsignado(p, suc, textoOtras(p.id), otra);
         if (!r) return false;
         if (r.ps) { ps = r.ps; psMap.set(String(p.id), ps); }
         tipo = 'PEDIDO';
@@ -621,7 +678,7 @@
         App.aviso(p.nombre + ': ' + fmt(ya.cantidad) + ' ' + (pres === 'UNIDAD' ? (p.unidad || 'u') : NOMBRE_PRES[pres].toLowerCase() + '(s)'), 'ok', 2);
         return true;
       }
-      const l = { uid: nuevoUid(), p: p, ps: ps, tipoItem: tipo, codigo: p.codigo, descripcion: p.nombre, unidad: p.unidad || 'UNIDAD', presentacion: pres,
+      const l = { uid: nuevoUid(), p: p, ps: ps, psPrecios: otra ? otra.ps : null, sucPrecios: otra ? otra.suc : null, tipoItem: tipo, codigo: p.codigo, descripcion: p.nombre, unidad: p.unidad || 'UNIDAD', presentacion: pres,
         cantidad: 1, tipoPrecio: '', precio: '', precioTocado: false, extraOn: false, extra: '', extraDesc: '' };
       aplicarAuto(l);
       est.lineas.push(l);
@@ -636,12 +693,14 @@
       const img = p ? Catalogo.imagen(p, c) : '';
       const marca = p ? c.nombreMarca(p.marca_id) : '';
       const tipos = tiposDisponibles(l);
+      const deOtra = !!(p && !l.ps && l.sucPrecios);
       const etq = l.tipoItem === 'LIBRE' ? '<span class="etiqueta">No registrado · no descuenta stock</span>'
+        : deOtra ? '<span class="etiqueta naranja">De ' + esc(l.sucPrecios.nombre) + (tienePrecio(l.psPrecios) ? ' · con sus precios' : '') + '</span> <span class="etiqueta amarilla">No descuenta stock aquí</span>'
         : l.tipoItem === 'PEDIDO' ? '<span class="etiqueta amarilla">Conseguido para este documento · no descuenta stock</span>' : '';
-      return '<div class="dv-linea" data-u="' + l.uid + '">' +
+      return '<div class="dv-linea' + (deOtra ? ' otra' : '') + '" data-u="' + l.uid + '">' +
         '<span class="dv-n">' + (i + 1) + '</span>' +
         '<span class="mini">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>' +
-        '<div class="dv-prod"><b>' + esc(l.descripcion) + '</b><small>' + esc([l.codigo, marca].filter(Boolean).join(' · ')) + '</small>' +
+        '<div class="dv-prod"><b>' + esc(l.descripcion) + '</b><small>' + esc(l.codigo || '') + (marca ? ' <span class="bp-marca">' + esc(marca) + '</span>' : '') + '</small>' +
         (etq ? '<small>' + etq + '</small>' : '') + '<small data-stock></small></div>' +
         '<div class="dv-cant"><label>Cantidad</label><div class="dv-fila"><input class="entrada num-in" data-c="cantidad" inputmode="decimal" value="' + esc(fmtNum(l.cantidad)) + '">' +
         (opP && opP.length > 1 ? lista('', opP, l.presentacion, ' data-c="presentacion" aria-label="Presentación"') : '<span class="dv-unid">' + esc(l.unidad) + '</span>') + '</div><small data-und></small></div>' +
@@ -692,9 +751,13 @@
         const hay = stock.get(String(l.p.id)) || 0;
         const pide = usados.get(String(l.p.id)) || 0;
         const falta = l.tipoItem === 'SUCURSAL' && pide > hay + 1e-9;
-        st.innerHTML = l.tipoItem === 'SUCURSAL' ? (falta ? '<span class="txt-rojo">Stock ' + fmt(hay) + ' ' + esc(l.unidad) + ' · no alcanza</span>' : 'Stock ' + fmt(hay) + ' ' + esc(l.unidad)) : '';
+        st.innerHTML = etqStock(hay, l.unidad) + (falta ? ' <span class="txt-rojo"><b>no alcanza</b></span>' : '') +
+          (l.tipoItem === 'PEDIDO' ? ' <span class="suave">(no se descuenta)</span>' : '');
         const ns = $('[data-nostock]', div);
         if (ns) ns.classList.toggle('oculto', !(falta || l.tipoItem === 'PEDIDO'));
+      } else if (l.p) {
+        const ots = otras.get(String(l.p.id)) || [];
+        st.innerHTML = ots.length ? ots.map(x => etqStock(x.stock, l.unidad, x.suc.nombre)).join(' ') : etqStock(0, l.unidad, 'Aquí');
       } else st.innerHTML = '';
     };
     const refrescarTodo = () => {
@@ -833,6 +896,27 @@
       return true;
     }
 
+    /** Fase 7.2: el vendedor no cobra; la nota queda POR COBRAR y la cobra el cajero. */
+    async function enviarACaja(m, t, cli, textos) {
+      const id = U.uuid(), numero = await Datos.numero('V', suc.id), fecha = U.ahoraISO();
+      const regs = [{ tabla: 'VENTAS', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: '',
+        cliente_id: cli.cliente ? cli.cliente.id : '', cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, tipo_venta: '',
+        fecha_vencimiento: '', subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total, pagado_inicial: 0,
+        cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: POR_COBRAR } }];
+      est.lineas.forEach((l, i) => {
+        const det = filaDetalle(l, t.calc[i], i, 'venta_id', id);
+        det.costo_unitario = '';
+        regs.push({ tabla: 'VENTAS_DETALLE', fila: det });
+      });
+      if (modo === 'CONVERTIR') regs.push({ tabla: 'COTIZACIONES', fila: { id: base.id, estado: 'CONVERTIDA', venta_id: id } });
+      await Datos.guardarVarios(regs);
+      if (navigator.onLine && window.Sync && !Sync.corriendo) { try { Sync.ejecutar(); } catch (e) { /* se enviará después */ } }
+      App.aviso('Nota ' + numero + ' enviada a caja (' + bs(t.total) + '). El cajero la cobra.', 'ok', 7);
+      refrescarPantalla();
+      setTimeout(() => verDocumento('VENTA', id), 60);
+      return true;
+    }
+
     async function guardarVenta(m, t, cli, textos) {
       // Stock: se permite vender sin stock, con aviso
       const porProd = new Map();
@@ -841,6 +925,7 @@
       porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-9) faltan.push(o.l.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
       if (faltan.length && !(await App.confirmar('Vender sin stock suficiente', 'No alcanza el stock de: ' + faltan.join('; ') +
         '. El stock quedará negativo y se avisará al administrador. Si lo consiguió para este cliente, marque "No descontar del stock" en ese producto. ¿Vender igual?', 'Vender igual'))) return false;
+      if (!puedeCobrar()) return await enviarACaja(m, t, cli, textos);
       const cobro = await formCobro({ total: t.total, cliente: cli.cliente, suc: suc });
       if (!cobro) return false;
       const id = U.uuid(), numero = await Datos.numero('V', suc.id), fecha = U.ahoraISO();
@@ -888,7 +973,7 @@
       let tipo = 'CONTADO';
       let pagos = [{ metodo: 'EFECTIVO', monto: op.total, ref: '' }];
       const f = App.modal({
-        titulo: 'Cobrar', cerrable: false,
+        titulo: 'Cobrar' + (op.numero ? ' nota ' + String(op.numero).split('-').pop() : ''), cerrable: false,
         html: '<div class="cb-total"><span>Total a cobrar</span><b>' + bs(op.total) + '</b></div>' +
           '<div class="checks dos"><label class="check"><input type="radio" name="cbTipo" value="CONTADO" checked><span><b>Contado</b><small>Paga todo ahora. Puede combinar efectivo, QR, transferencia y tarjeta.</small></span></label>' +
           '<label class="check' + (op.cliente ? '' : ' deshabilitado') + '"><input type="radio" name="cbTipo" value="CREDITO"' + (op.cliente ? '' : ' disabled') + '><span><b>Crédito</b><small>' +
@@ -1014,6 +1099,7 @@
     VENDIDA: '<span class="etiqueta naranja">Vendida</span>', ANULADA: '<span class="etiqueta roja">Anulada</span>', REEMPLAZADA: '<span class="etiqueta">Reemplazada</span>' };
   function etiquetaVenta(v, saldo) {
     if (anulado(v)) return '<span class="etiqueta roja">Anulada</span>';
+    if (porCobrar(v)) return '<span class="etiqueta naranja">Por cobrar · en caja</span>';
     if (v.tipo_venta === 'CREDITO') return saldo > 0.005 ? '<span class="etiqueta amarilla">Crédito · debe ' + bs(saldo) + '</span>' : '<span class="etiqueta verde">Crédito pagado</span>';
     return '<span class="etiqueta verde">Contado</span>';
   }
@@ -1061,6 +1147,8 @@
     const html = '<div class="doc-cabeza"><b>' + esc(d.empresa.nombre || '') + ' · ' + esc(d.suc.nombre || '') + '</b><span>' +
       (esCot ? 'Cotización' : 'Nota de venta') + ' · ' + esc(doc.cliente_nombre || 'Cliente general') + '</span></div>' +
       (op.cambio > 0 ? '<div class="msg msg-ok cb-cambio">Cambio para el cliente: <b>' + bs(op.cambio) + '</b></div>' : '') +
+      (!esCot && porCobrar(doc) ? '<div class="msg msg-aviso"><b>Por cobrar.</b> La nota se envió a caja: ' + (puedeCobrar() ? 'cóbrela con el botón <b>Cobrar</b>.' : 'el cajero la cobra (no descuenta stock hasta que se cobre).') + '</div>' : '') +
+      (!esCot && doc.cobrado_por && !porCobrar(doc) ? '<p class="nota">Cobró: <b>' + esc(d.nomUsu(doc.cobrado_por)) + '</b>' + (doc.cobrado_en ? ' el ' + esc(U.fechaCorta(doc.cobrado_en)) : '') + '.</p>' : '') +
       (anulado(doc) ? '<div class="msg msg-error"><b>Anulada</b> el ' + fechaCorta(doc.anulado_en) + ' por ' + esc(d.nomUsu(doc.anulado_por)) + ': ' + esc(doc.motivo_anulacion) + '</div>' : '') +
       (esCot && estado === 'VENDIDA' && ligado ? '<div class="msg msg-ok">Se convirtió en la nota de venta <b>' + esc(ligado.numero) + '</b>.</div>' : '') +
       (esCot && estado === 'REEMPLAZADA' && ligado ? '<div class="msg msg-info">Fue reemplazada por la cotización <b>' + esc(ligado.numero) + '</b>.</div>' : '') +
@@ -1115,12 +1203,100 @@
       } });
       botones.push({ t: 'Convertir en venta', clase: 'btn-principal', accion: () => { editorDocumento({ tipo: 'VENTA', suc: suc, base: doc, detalle: d.det, modo: 'CONVERTIR' }); } });
     }
-    if (!esCot && !anulado(doc)) {
-      if (d.saldo > 0.005 && d.cliente) botones.push({ t: 'Cobrar saldo', clase: 'btn-borde', accion: () => { formAbono({ cliente: d.cliente, ventas: [doc] }); } });
+    if (!esCot && porCobrar(doc)) {
+      botones.push({ t: 'Anular nota', clase: 'btn-peligro', accion: () => anularNota(doc) });
+      if (puedeCobrar()) botones.push({ t: 'Cobrar', clase: 'btn-principal', accion: () => { cobrarNota(doc); } });
+    } else if (!esCot && !anulado(doc)) {
+      if (d.saldo > 0.005 && d.cliente && puedeCobrar()) botones.push({ t: 'Cobrar saldo', clase: 'btn-borde', accion: () => { formAbono({ cliente: d.cliente, ventas: [doc] }); } });
       if (esAdmin()) botones.push({ t: 'Anular nota de venta', clase: 'btn-peligro', accion: () => anularVenta(doc) });
     }
-    botones.push({ t: 'Cerrar', clase: esCot && estado === 'VIGENTE' ? 'btn-borde' : 'btn-principal' });
+    botones.push({ t: 'Cerrar', clase: (esCot && estado === 'VIGENTE') || (porCobrar(doc) && puedeCobrar()) ? 'btn-borde' : 'btn-principal' });
     modalAncho({ titulo: (esCot ? 'Cotización ' : 'Nota de venta ') + doc.numero, html: html, botones: botones });
+  }
+
+  /** Fase 7.2: el cajero (o un administrador) cobra una nota POR COBRAR: pagos, caja y salida de stock. */
+  async function cobrarNota(v) {
+    if (!puedeCobrar()) { App.aviso('Las notas las cobra el cajero.', 'error'); return false; }
+    const actual = await Datos.obtener('VENTAS', v.id);
+    if (!porCobrar(actual)) { App.aviso('La nota ' + v.numero + ' ya fue cobrada o anulada. Sincronice.', 'info'); refrescarPantalla(); return false; }
+    v = actual;
+    const suc = await Datos.obtener('SUCURSALES', v.sucursal_id);
+    if (!suc) { App.aviso('No se encontró la sucursal de la nota.', 'error'); return false; }
+    const det = await Datos.listar('VENTAS_DETALLE', x => mismo(x.venta_id, v.id));
+    const cliente = v.cliente_id ? await Datos.obtener('CLIENTES', v.cliente_id) : null;
+    const stock = await Catalogo.stocks(suc.id);
+    const porProd = new Map();
+    det.forEach(x => { if (x.producto_id && x.tipo_item === 'SUCURSAL') porProd.set(String(x.producto_id), { x: x, u: ((porProd.get(String(x.producto_id)) || {}).u || 0) + n0(x.cantidad_unidades) }); });
+    const faltan = [];
+    porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-9) faltan.push(o.x.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
+    if (faltan.length && !(await App.confirmar('Stock insuficiente', 'No alcanza el stock de: ' + faltan.join('; ') +
+      '. El stock quedará negativo y se avisará al administrador. ¿Cobrar igual?', 'Cobrar igual'))) return false;
+    const cobro = await formCobro({ total: n0(v.total), cliente: cliente, suc: suc, numero: v.numero });
+    if (!cobro) return false;
+    const fecha = U.ahoraISO();
+    const cajaId = cobro.caja ? cobro.caja.id : '';
+    const regs = [{ tabla: 'VENTAS', fila: { id: v.id, estado: 'ACTIVO', tipo_venta: cobro.tipo, caja_id: cajaId,
+      fecha_vencimiento: cobro.tipo === 'CREDITO' ? cobro.vence : '', pagado_inicial: cobro.pagado, cobrado_por: Sesion.actual.usuario_id, cobrado_en: fecha } }];
+    det.forEach(x => {
+      const und = n0(x.cantidad_unidades);
+      if (!x.producto_id || x.tipo_item !== 'SUCURSAL' || !(und > 0)) return;
+      regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: fecha, empresa_id: v.empresa_id || suc.empresa_id, sucursal_id: v.sucursal_id, producto_id: x.producto_id,
+        tipo: 'VENTA', cantidad: red(-und, 3), costo_unitario: '', precio_unitario: red(n0(x.subtotal) / und, 4), documento_tipo: 'VENTA', documento_id: v.id,
+        documento_numero: v.numero, detalle_id: x.id, anula_movimiento_id: '', observacion: v.cliente_nombre || '' } });
+    });
+    cobro.pagos.forEach(p => regs.push({ tabla: 'VENTAS_PAGOS', fila: { id: U.uuid(), venta_id: v.id, caja_id: cajaId, metodo_pago: p.metodo, monto: p.monto, referencia: p.referencia } }));
+    await Datos.guardarVarios(regs);
+    App.aviso('Nota ' + v.numero + ' cobrada' + (cobro.cambio > 0 ? ' · Cambio: ' + bs(cobro.cambio) : ''), 'ok', 7);
+    refrescarPantalla();
+    setTimeout(() => verDocumento('VENTA', v.id, { cambio: cobro.cambio }), 60);
+    return true;
+  }
+
+  /** Fase 7.2: anular una nota que todavía no se cobró (vendedor, cajero o administrador). No hay stock ni dinero que devolver. */
+  async function anularNota(v) {
+    const r = await pedirMotivo('Anular nota ' + v.numero, 'La nota todavía no se cobró: no hay stock ni dinero que devolver. No se borra.' +
+      (v.cotizacion_id ? ' La cotización de origen vuelve a quedar vigente.' : ''));
+    if (!r) return false;
+    const actual = await Datos.obtener('VENTAS', v.id);
+    if (!porCobrar(actual)) { App.aviso('La nota ya fue cobrada o anulada. Si ya se cobró, solo un administrador puede anularla.', 'error', 7); refrescarPantalla(); return false; }
+    const regs = [{ tabla: 'VENTAS', fila: { id: v.id, estado: 'ANULADO', motivo_anulacion: r.motivo, anulado_por: Sesion.actual.usuario_id, anulado_en: U.ahoraISO() } }];
+    if (v.cotizacion_id) regs.push({ tabla: 'COTIZACIONES', fila: { id: v.cotizacion_id, estado: 'ACTIVO', venta_id: '' } });
+    await Datos.guardarVarios(regs);
+    App.aviso('Nota ' + v.numero + ' anulada', 'ok');
+    refrescarPantalla();
+    return true;
+  }
+
+  /** Fase 7.2: cuadro "Notas por cobrar" (Ventas y Caja). */
+  function panelPorCobrar(notas, nomUsu, sucs) {
+    if (!notas.length) return '';
+    return '<div class="tarjeta bloque pc-panel"><h3>' + ico('cash') + 'Notas por cobrar (' + notas.length + ') · ' + bs(red(notas.reduce((s, x) => s + n0(x.total), 0), 2)) + '</h3>' +
+      (puedeCobrar() ? '' : '<p class="nota" style="margin:0 0 8px">Enviadas a caja: el cajero las cobra. Si el cliente se arrepiente, ábrala y anúlela.</p>') +
+      '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Hora</th><th>Cliente</th>' + (sucs > 1 ? '<th>Sucursal</th>' : '') +
+      '<th>Vendedor</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
+      notas.map(x => '<tr class="clic" data-acc="ver" data-id="' + esc(x.id) + '"><td><b class="mono">' + esc(String(x.numero).split('-').pop()) + '</b><span class="sub mono">' + esc(x.numero) + '</span></td>' +
+        '<td>' + esc(horaCorta(x.fecha)) + '<span class="sub">' + fechaCorta(x.fecha) + '</span></td><td>' + esc(x.cliente_nombre || 'Cliente general') + '</td>' +
+        (sucs > 1 ? '<td>' + esc(x._suc || '') + '</td>' : '') + '<td>' + esc(nomUsu(x.creado_por)) + '</td><td class="num"><b class="cifra-pc">' + bs(x.total) + '</b></td>' +
+        '<td class="acc">' + (puedeCobrar() ? '<button class="btn btn-chico btn-principal" data-acc="cobrarNota" data-id="' + esc(x.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>').join('') +
+      '</tbody></table></div></div>';
+  }
+
+  /** Fase 7.2: mientras el cajero está en Caja o Ventas, sincroniza cada 30 s para ver las notas nuevas. */
+  let relojCaja = null;
+  function vigilarNotas() {
+    if (relojCaja || !puedeCobrar()) return;
+    let firma = null;
+    Datos.listar('VENTAS', porCobrar).then(l => { if (firma === null) firma = l.map(x => x.id).sort().join(','); }).catch(() => {});
+    relojCaja = setInterval(async () => {
+      if (['caja', 'ventas'].indexOf(App.actual()) < 0 || !puedeCobrar()) { clearInterval(relojCaja); relojCaja = null; return; }
+      if (!navigator.onLine || !window.Sync || Sync.corriendo || document.querySelector('.modal-fondo')) return;
+      try {
+        await Sync.ejecutar();
+        const ids = (await Datos.listar('VENTAS', porCobrar)).map(x => x.id).sort().join(',');
+        if (firma !== null && ids !== firma && !document.querySelector('.modal-fondo')) App.refrescarContexto();
+        firma = ids;
+      } catch (e) { /* sin conexión: se intenta en la próxima vuelta */ }
+    }, 30000);
   }
 
   /** Anular una nota de venta (solo ADMINISTRADOR / ADMIN_GENERAL). Devuelve el stock con movimientos ANULACION. */
@@ -1241,7 +1417,7 @@
         '<td class="num">' + fmt(x.cantidad) + '</td><td>' + presTxt(x) + '</td>' +
         '<td class="num">' + U.bs(x.precio_unitario) + '</td><td class="num"><b>' + U.bs(x.subtotal) + '</b></td></tr>';
     }).join('');
-    const pagosTxt = !esCot ? (doc.tipo_venta === 'CREDITO'
+    const pagosTxt = !esCot && porCobrar(doc) ? '<div class="pago"><b>Forma de pago:</b> por cobrar en caja</div>' : !esCot ? (doc.tipo_venta === 'CREDITO'
       ? '<div class="pago"><b>Forma de pago:</b> Crédito · vence el ' + fechaCorta(doc.fecha_vencimiento) +
         (n0(doc.pagado_inicial) > 0 ? ' · a cuenta ' + U.bs(doc.pagado_inicial) : '') + ' · <b>saldo ' + U.bs(d.saldo) + '</b></div>'
       : '<div class="pago"><b>Forma de pago:</b> Contado' + (d.pagos.length ? ' · ' + d.pagos.map(p => esc(nombreMetodo(d.metodos, p.metodo_pago)) + ' ' + U.bs(p.monto)).join(' · ') : '') + '</div>') : '';
@@ -1369,7 +1545,7 @@
               '<td class="num">' + (lim ? bs(lim) : '—') + '</td><td class="num">' + (n0(x.plazo_pago_dias) ? fmt(x.plazo_pago_dias) + ' días' : '—') + '</td>' +
               '<td class="num">' + (dd > 0 ? '<b class="' + (vv > 0 || (lim && dd > lim) ? 'txt-rojo' : 'txt-amarillo') + '">' + bs(dd) + '</b>' + (vv > 0 ? '<span class="sub txt-rojo">vencido ' + bs(vv) + '</span>' : '') : '<span class="suave">—</span>') + '</td>' +
               '<td>' + (x.estado === 'INACTIVO' ? '<span class="etiqueta roja">Inactivo</span>' : '<span class="etiqueta verde">Activo</span>') + '</td>' +
-              '<td class="acc"><div class="acciones-fila">' + (dd > 0 ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">Cobrar</button>' : '') +
+              '<td class="acc"><div class="acciones-fila">' + (dd > 0 && puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">Cobrar</button>' : '') +
               '<button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(x.id) + '">Editar</button></div></td></tr>';
           }).join('') + '</tbody></table></div>' +
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' + (vista.length - mostrar.length) + ')</button></div>'
@@ -1442,7 +1618,7 @@
   async function verCliente(cl) {
     const ab = await abonosPorVenta();
     const ventas = (await Datos.listar('VENTAS', v => mismo(v.cliente_id, cl.id))).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-    const vig = ventas.filter(v => !anulado(v));
+    const vig = ventas.filter(v => !anulado(v) && !porCobrar(v));
     const deuda = red(vig.reduce((s, v) => s + Math.max(saldoVenta(v, ab), 0), 0), 2);
     const vencido = red(vig.filter(v => v.fecha_vencimiento && diasHasta(v.fecha_vencimiento) < 0).reduce((s, v) => s + Math.max(saldoVenta(v, ab), 0), 0), 2);
     const comprado = red(vig.reduce((s, v) => s + n0(v.total), 0), 2);
@@ -1458,13 +1634,13 @@
       '<div class="dato"><span>Plazo</span><b>' + (n0(cl.plazo_pago_dias) ? fmt(cl.plazo_pago_dias) + ' días' : '—') + '</b></div></div></div>' +
       '<h3 class="sub-titulo">Ventas</h3>' + (ventas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th class="num">Total</th><th class="num">Saldo</th></tr></thead><tbody>' +
         ventas.slice(0, 60).map(v => { const s = saldoVenta(v, ab); return '<tr class="clic' + (anulado(v) ? ' inactivo' : '') + '" data-venta="' + esc(v.id) + '"><td class="mono">' + esc(v.numero) + '</td><td>' + fechaCorta(v.fecha) + '</td>' +
-          '<td>' + (anulado(v) ? '<span class="etiqueta roja">Anulada</span>' : v.tipo_venta === 'CREDITO' ? 'Crédito' + (v.fecha_vencimiento ? '<span class="sub">vence ' + fechaCorta(v.fecha_vencimiento) + '</span>' : '') : 'Contado') + '</td>' +
+          '<td>' + (anulado(v) ? '<span class="etiqueta roja">Anulada</span>' : porCobrar(v) ? '<span class="etiqueta naranja">Por cobrar</span>' : v.tipo_venta === 'CREDITO' ? 'Crédito' + (v.fecha_vencimiento ? '<span class="sub">vence ' + fechaCorta(v.fecha_vencimiento) + '</span>' : '') : 'Contado') + '</td>' +
           '<td class="num">' + bs(v.total) + '</td><td class="num">' + (s > 0.005 ? '<b class="txt-rojo">' + bs(s) + '</b>' : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="nota">Todavía no tiene ventas.</p>') +
       (pagos.length ? '<h3 class="sub-titulo">Pagos (abonos)</h3><div class="tabla-env"><table class="tabla compacta"><tbody>' +
         pagos.slice(0, 40).map(p => '<tr' + (anulado(p) ? ' class="inactivo"' : '') + '><td class="mono">' + esc(p.numero) + '</td><td>' + fechaCorta(p.fecha) + '</td><td>' + esc(nombreMetodo(metodos, p.metodo_pago)) +
           '</td><td class="num">' + bs(p.monto) + (anulado(p) ? ' <span class="etiqueta roja">Anulado</span>' : '') + '</td></tr>').join('') + '</tbody></table></div>' : '');
     const botones = [];
-    if (deuda > 0) botones.push({ t: 'Cobrar', clase: 'btn-azul', accion: () => { cobrarCliente(cl); } });
+    if (deuda > 0 && puedeCobrar()) botones.push({ t: 'Cobrar', clase: 'btn-azul', accion: () => { cobrarCliente(cl); } });
     botones.push({ t: 'Editar', clase: 'btn-borde', accion: async () => { if (await formCliente(cl, cl.empresa_id)) App.refrescarContexto(); } });
     botones.push({ t: 'Cerrar', clase: 'btn-principal' });
     const f = modalAncho({ titulo: cl.razon_social, html: html, botones: botones });
@@ -1662,24 +1838,27 @@
       const nomSuc = id => (a.sucursales.find(s => mismo(s.id, id)) || {}).nombre || '';
       const pend = await pendientesDe('VENTAS');
       const h = hoy(), mes = h.slice(0, 7);
-      const vig = ventas.filter(x => !anulado(x));
+      const vig = ventas.filter(x => !anulado(x) && !porCobrar(x));
+      const notasPC = ventas.filter(porCobrar).map(x => Object.assign({ _suc: nomSuc(x.sucursal_id) }, x)).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
       const deHoy = vig.filter(x => String(x.fecha).slice(0, 10) === h);
       const delMes = vig.filter(x => String(x.fecha).slice(0, 7) === mes);
-      const porCobrar = red(vig.reduce((s, x) => s + Math.max(saldoVenta(x, ab), 0), 0), 2);
+      const saldoCredito = red(vig.reduce((s, x) => s + Math.max(saldoVenta(x, ab), 0), 0), 2);
       const sucT = sucursalTrabajo(fVen, a);
       const caja = sucT ? await cajaAbierta(sucT.id) : null;
 
-      raiz.innerHTML = '<div class="titulo"><div><h1>Ventas</h1><p>Notas de venta al contado o a crédito. Solo un administrador puede anular una venta.</p></div>' +
+      raiz.innerHTML = '<div class="titulo"><div><h1>Ventas</h1><p>' + (puedeCobrar() ? 'Notas de venta al contado o a crédito. Las notas que envían los vendedores aparecen en <b>Notas por cobrar</b>. Solo un administrador anula una venta cobrada.'
+        : 'Haga la nota de venta y <b>envíela a caja</b>: el cajero la cobra. Mientras no se cobre, usted puede anularla.') + '</p></div>' +
         '<div class="acciones-fila"><button class="btn btn-borde" data-acc="cotizar">' + ico('clipboard') + 'Nueva cotización</button>' +
-        '<button class="btn btn-principal" data-acc="nueva">' + ic('mas') + 'Nueva venta</button></div></div>' +
+        '<button class="btn btn-principal" data-acc="nueva">' + ic('mas') + (puedeCobrar() ? 'Nueva venta' : 'Nueva nota de venta') + '</button></div></div>' +
+        panelPorCobrar(notasPC, nomUsu, sucs.length) +
         '<div class="tiles"><div class="tarjeta tile"><span>Ventas de hoy (' + deHoy.length + ')</span><b class="cifra chica">' + bs(deHoy.reduce((s, x) => s + n0(x.total), 0)) + '</b></div>' +
         '<div class="tarjeta tile"><span>Este mes (' + delMes.length + ')</span><b class="cifra chica">' + bs(delMes.reduce((s, x) => s + n0(x.total), 0)) + '</b></div>' +
-        '<a class="tarjeta tile" href="#/pagos"><span>Por cobrar (crédito)</span><b class="cifra chica' + (porCobrar > 0 ? ' amarilla' : '') + '">' + bs(porCobrar) + '</b></a>' +
-        '<a class="tarjeta tile" href="#/caja"><span>Caja' + (sucT ? ' · ' + esc(sucT.nombre) : '') + '</span><b class="cifra chica' + (caja ? ' verde' : ' roja') + '">' + (caja ? 'Abierta' : 'Cerrada') + '</b></a></div>' +
+        '<a class="tarjeta tile" href="#/pagos"><span>Deudas (crédito)</span><b class="cifra chica' + (saldoCredito > 0 ? ' amarilla' : '') + '">' + bs(saldoCredito) + '</b></a>' +
+        (puedeCobrar() ? '<a class="tarjeta tile" href="#/caja">' : '<div class="tarjeta tile">') + '<span>Caja' + (sucT ? ' · ' + esc(sucT.nombre) : '') + '</span><b class="cifra chica' + (caja ? ' verde' : ' roja') + '">' + (caja ? 'Abierta' : 'Cerrada') + '</b>' + (puedeCobrar() ? '</a>' : '</div>') + '</div>' +
         '<div class="filtros">' + selectorHtml(fVen, a, { todas: true }) +
         '<div class="campo"><label for="vnBuscar">Buscar</label><input class="entrada" id="vnBuscar" value="' + esc(fVen.buscar) + '" autocomplete="off" placeholder="Número, cliente, NIT o producto"></div>' +
         '<div class="campo corto"><label for="vnTipo">Tipo</label>' + lista('vnTipo', [['', 'Todas'], ['CONTADO', 'Contado'], ['CREDITO', 'Crédito'], ['DEBEN', 'Crédito con saldo']], fVen.tipo) + '</div>' +
-        '<div class="campo corto"><label for="vnEstado">Estado</label>' + lista('vnEstado', [['VIGENTE', 'Vigentes'], ['ANULADA', 'Anuladas'], ['TODAS', 'Todas']], fVen.estado) + '</div>' +
+        '<div class="campo corto"><label for="vnEstado">Estado</label>' + lista('vnEstado', [['VIGENTE', 'Vigentes'], ['POR_COBRAR', 'Por cobrar'], ['ANULADA', 'Anuladas'], ['TODAS', 'Todas']], fVen.estado) + '</div>' +
         '<div class="campo corto"><label for="vnPeriodo">Periodo</label>' + lista('vnPeriodo', PERIODOS, '') + '</div>' +
         '<div class="campo corto"><label for="vnDesde">Desde</label><input class="entrada" type="date" id="vnDesde" value="' + esc(fVen.desde) + '"></div>' +
         '<div class="campo corto"><label for="vnHasta">Hasta</label><input class="entrada" type="date" id="vnHasta" value="' + esc(fVen.hasta) + '"></div></div>' +
@@ -1688,7 +1867,7 @@
       const pintar = () => {
         const pal = norm(fVen.buscar).split(/\s+/).filter(Boolean);
         const vista = ventas.filter(x => {
-          if (fVen.estado !== 'TODAS' && (fVen.estado === 'ANULADA') !== anulado(x)) return false;
+          if (fVen.estado === 'POR_COBRAR' ? !porCobrar(x) : (fVen.estado !== 'TODAS' && (fVen.estado === 'ANULADA') !== anulado(x))) return false;
           if (fVen.tipo === 'DEBEN' ? !(saldoVenta(x, ab) > 0.005) : (fVen.tipo && x.tipo_venta !== fVen.tipo)) return false;
           const f0 = String(x.fecha).slice(0, 10);
           if (fVen.desde && f0 < fVen.desde) return false;
@@ -1710,7 +1889,7 @@
               '<span class="sub' + (diasHasta(x.fecha_vencimiento) < 0 ? ' txt-rojo' : '') + '">vence ' + fechaCorta(x.fecha_vencimiento) + '</span>' : '') + '</td></tr>').join('') +
           '</tbody></table></div>' +
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' + (vista.length - mostrar.length) + ')</button></div>'
-            : '<p class="nota" style="margin-top:10px">' + vista.length + ' venta(s) · ' + bs(vista.filter(x => !anulado(x)).reduce((s, x) => s + n0(x.total), 0)) + '.</p>');
+            : '<p class="nota" style="margin-top:10px">' + vista.length + ' venta(s) · ' + bs(vista.filter(x => !anulado(x) && !porCobrar(x)).reduce((s, x) => s + n0(x.total), 0)) + ' cobrado.</p>');
       };
       pintar();
       const iB = $('#vnBuscar', raiz);
@@ -1731,9 +1910,11 @@
           case 'nueva': return sucT ? editorDocumento({ tipo: 'VENTA', suc: sucT }) : App.aviso('Elija una sucursal.', 'info');
           case 'cotizar': return sucT ? editorDocumento({ tipo: 'COT', suc: sucT }) : App.aviso('Elija una sucursal.', 'info');
           case 'ver': return verDocumento('VENTA', b.dataset.id);
+          case 'cobrarNota': ev.stopPropagation(); return cobrarNota(ventas.find(x => mismo(x.id, b.dataset.id)));
           case 'mas': fVen.limite += 100; return pintar();
         }
       };
+      vigilarNotas();
     }
   });
 
@@ -1750,7 +1931,15 @@
       vistaValida(fCaja, a, false);
       const suc = a.sucursales.find(s => mismo(s.id, fCaja.sucursalId));
       if (!suc) { raiz.innerHTML = '<div class="titulo"><div><h1>Caja diaria</h1></div></div>' + vacio('store', 'No tiene sucursales donde trabajar.'); return; }
+      if (!puedeCobrar()) { raiz.innerHTML = '<div class="titulo"><div><h1>Caja diaria</h1></div></div>' + vacio('lock', 'La caja la abre, la cierra y la maneja el <b>cajero</b> de la sucursal.'); return; }
       const caja = await cajaAbierta(suc.id);
+      // Fase 7.2: cajero(s) de la sucursal y notas por cobrar
+      const yo = String(Sesion.actual.usuario_id);
+      const asign = await Datos.listar('USUARIO_SUCURSALES', x => x.estado !== 'INACTIVO' && mismo(x.sucursal_id, suc.id));
+      const cajeros = await Datos.listar('USUARIOS', x => x.estado !== 'INACTIVO' && x.rol === CAJ && asign.some(y => mismo(y.usuario_id, x.id)));
+      const notasPC = (await Datos.listar('VENTAS', x => porCobrar(x) && mismo(x.sucursal_id, suc.id))).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
+      const abrioId = caja ? String(caja.usuario_id || caja.creado_por || '') : '';
+      const puedeCerrar = !!caja && (esAdmin() || abrioId === yo);
       const historial = (await Datos.listar('CAJAS', x => mismo(x.sucursal_id, suc.id))).sort((x, y) => String(y.apertura_en).localeCompare(String(x.apertura_en)));
       const abiertas = historial.filter(x => x.estado === 'ABIERTA');
       const nomUsu = await nombresUsuarios();
@@ -1765,7 +1954,8 @@
           r.movs.map(mv => ({ en: mv.creado_en, tipo: mv.tipo === 'EGRESO' ? 'Egreso' : 'Ingreso', doc: mv.concepto, metodo: mv.metodo_pago, monto: mv.tipo === 'EGRESO' ? -n0(mv.monto) : n0(mv.monto), quien: mv.creado_por, mov: mv }))
         ).sort((x, y) => String(y.en).localeCompare(String(x.en)));
         cuerpo = '<div class="msg msg-ok caja-abierta"><b>Caja ' + esc(caja.numero) + ' abierta</b> por ' + esc(nomUsu(caja.usuario_id || caja.creado_por)) + ' el ' + esc(U.fechaCorta(caja.apertura_en)) +
-          ' · efectivo inicial ' + bs(caja.monto_apertura) + etiquetaEnvio(pend[caja.id]) + '</div>' +
+          ' · efectivo inicial ' + bs(caja.monto_apertura) + etiquetaEnvio(pend[caja.id]) +
+          (!puedeCerrar ? '<br><small>La cierra ' + esc(nomUsu(abrioId)) + ' (quien la abrió) o un administrador.</small>' : '') + '</div>' +
           (abiertas.length > 1 ? '<div class="msg msg-error">Hay ' + abiertas.length + ' cajas abiertas en esta sucursal (' + abiertas.map(x => esc(x.numero)).join(', ') + '). Cierre las que sobran: probablemente se abrieron en un equipo sin internet.</div>' : '') +
           '<div class="tiles"><div class="tarjeta tile"><span>Efectivo que debe haber</span><b class="cifra chica">' + bs(r.esperado) + '</b></div>' +
           '<div class="tarjeta tile"><span>Cobrado en ventas</span><b class="cifra chica">' + bs(r.totalVentas) + '</b></div>' +
@@ -1778,15 +1968,18 @@
               '<td class="acc">' + (mv.mov && esAdmin() ? '<button class="btn btn-chico btn-peligro" data-anular-mov="' + esc(mv.mov.id) + '">Anular</button>' : '') + '</td></tr>').join('') +
             '</tbody></table></div>' : '<p class="nota">Todavía no hay movimientos.</p>') + '</div>';
       } else {
-        cuerpo = vacio('cash', '<b>La caja de ' + esc(suc.nombre) + ' está cerrada.</b><br>Ábrala para registrar ventas con pago y cobros de deudas.',
+        cuerpo = vacio('cash', '<b>La caja de ' + esc(suc.nombre) + ' está cerrada.</b><br>Ábrala para cobrar notas de venta y deudas.',
           '<button class="btn btn-principal" data-acc="abrir" style="margin-top:12px">' + ico('cash') + 'Abrir caja</button>');
       }
       const cerradas = historial.filter(x => x.estado === 'CERRADA').slice(0, 30);
-      raiz.innerHTML = '<div class="titulo"><div><h1>Caja diaria</h1><p>Una caja por sucursal: todos los vendedores cobran en ella. Al cerrar se cuenta el efectivo y se ve cuánto cobró cada vendedor.</p></div>' +
+      raiz.innerHTML = '<div class="titulo"><div><h1>Caja diaria</h1><p>Una caja por sucursal. El <b>cajero</b> la abre, cobra las notas que envían los vendedores y la cierra contando el efectivo. ' +
+        'Cajero de ' + esc(suc.nombre) + ': <b>' + (cajeros.length ? esc(cajeros.map(x => x.nombre).join(', ')) : 'ninguno asignado (cobra un administrador)') + '</b>' +
+        (cajeros.length > 1 ? ' <span class="etiqueta amarilla">Se recomienda uno solo</span>' : '') + '.</p></div>' +
         '<div class="acciones-fila">' + (caja ? '<button class="btn btn-borde" data-acc="ingreso">' + ic('mas') + 'Ingreso</button>' +
           '<button class="btn btn-borde" data-acc="egreso">' + icoX('quitar') + 'Egreso / gasto</button>' +
-          '<button class="btn btn-principal" data-acc="cerrar">' + ico('lock') + 'Cerrar caja</button>' : '<button class="btn btn-principal" data-acc="abrir">' + ico('cash') + 'Abrir caja</button>') + '</div></div>' +
-        (selectorHtml(fCaja, a) ? '<div class="filtros">' + selectorHtml(fCaja, a) + '</div>' : '') + cuerpo +
+          (puedeCerrar ? '<button class="btn btn-principal" data-acc="cerrar">' + ico('lock') + 'Cerrar caja</button>' : '') : '<button class="btn btn-principal" data-acc="abrir">' + ico('cash') + 'Abrir caja</button>') + '</div></div>' +
+        (selectorHtml(fCaja, a) ? '<div class="filtros">' + selectorHtml(fCaja, a) + '</div>' : '') +
+        panelPorCobrar(notasPC, nomUsu, 1) + cuerpo +
         '<div class="tarjeta" style="margin-top:14px"><h3>' + ico('clipboard') + 'Cierres anteriores</h3>' + (cerradas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Caja</th><th>Apertura</th><th>Cierre</th>' +
           '<th class="num">Ventas</th><th class="num">Cobros</th><th class="num">Efectivo esperado</th><th class="num">Contado</th><th class="num">Diferencia</th><th>Cerró</th></tr></thead><tbody>' +
           cerradas.map(x => { const dif = n0(x.diferencia_caja); return '<tr class="clic" data-caja="' + esc(x.id) + '"><td class="mono">' + esc(x.numero) + '</td><td>' + esc(U.fechaCorta(x.apertura_en)) + '</td><td>' + esc(U.fechaCorta(x.cierre_en)) + '</td>' +
@@ -1814,9 +2007,12 @@
           case 'abrir': if (await abrirCaja(suc)) App.refrescarContexto(); return;
           case 'ingreso': return movimientoCaja(caja, 'INGRESO');
           case 'egreso': return movimientoCaja(caja, 'EGRESO');
-          case 'cerrar': return cerrarCaja(caja, suc);
+          case 'cerrar': return puedeCerrar ? cerrarCaja(caja, suc) : App.aviso('La caja la cierra quien la abrió o un administrador.', 'error');
+          case 'ver': return verDocumento('VENTA', b.dataset.id);
+          case 'cobrarNota': ev.stopPropagation(); return cobrarNota(notasPC.find(x => mismo(x.id, b.dataset.id)));
         }
       };
+      vigilarNotas();
     }
   });
 
@@ -1958,7 +2154,7 @@
       const metodos = await metodosPago();
       const pendEnvio = await pendientesDe('PAGOS_CLIENTES');
 
-      raiz.innerHTML = '<div class="titulo"><div><h1>Pagos y deudas</h1><p>Ventas a crédito con saldo y abonos de los clientes. Cada cobro entra a la caja de la sucursal.</p></div></div>' +
+      raiz.innerHTML = '<div class="titulo"><div><h1>Pagos y deudas</h1><p>Ventas a crédito con saldo y abonos de los clientes. ' + (puedeCobrar() ? 'Cada cobro entra a la caja de la sucursal.' : 'Los cobros los registra el cajero.') + '</p></div></div>' +
         '<div class="tiles"><div class="tarjeta tile"><span>Total por cobrar</span><b class="cifra chica' + (total > 0 ? ' amarilla' : '') + '">' + bs(total) + '</b></div>' +
         '<button class="tarjeta tile' + (fPag.vista === 'VENCIDAS' ? ' elegida' : '') + '" data-vista="VENCIDAS"><span>Vencido</span><b class="cifra chica' + (vencido > 0 ? ' roja' : '') + '">' + bs(vencido) + '</b></button>' +
         '<div class="tarjeta tile"><span>Vence en 7 días</span><b class="cifra chica">' + bs(semana) + '</b></div>' +
@@ -1967,7 +2163,7 @@
           '<th class="num">Vencido</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
           Array.from(porCli.values()).sort((p, q) => q.saldo - p.saldo).map(g => '<tr><td><b>' + esc(nomCli(g.id) || '—') + '</b></td><td class="num">' + g.n + '</td>' +
             '<td class="num">' + (g.vencido ? '<b class="txt-rojo">' + bs(g.vencido) + '</b>' : '—') + '</td><td class="num"><b>' + bs(g.saldo) + '</b></td>' +
-            '<td class="acc"><button class="btn btn-chico btn-azul" data-acc="cobrarCli" data-id="' + esc(g.id) + '">' + icoX('pago') + 'Cobrar</button></td></tr>').join('') +
+            '<td class="acc">' + (puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrarCli" data-id="' + esc(g.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>').join('') +
           '</tbody></table></div></div>' : '') +
         '<div class="filtros">' + selectorHtml(fPag, a, { todas: true }) +
         '<div class="campo corto"><label for="pgCli">Cliente</label>' + lista('pgCli', [['', 'Todos']].concat(clientes.map(x => [x.id, x.razon_social])), fPag.cliente) + '</div>' +
@@ -2008,7 +2204,7 @@
               '<td>' + venceTxt + (x.fecha_vencimiento && o.saldo > 0.005 ? '<span class="sub">' + fechaCorta(x.fecha_vencimiento) + '</span>' : '') + '</td>' +
               '<td class="num">' + bs(x.total) + '</td><td class="num">' + bs(red(n0(x.total) - o.saldo, 2)) + '</td>' +
               '<td class="num">' + (o.saldo > 0.005 ? '<b class="' + (o.dias < 0 ? 'txt-rojo' : '') + '">' + bs(o.saldo) + '</b>' : '<span class="etiqueta verde">Pagada</span>') + '</td>' +
-              '<td class="acc">' + (o.saldo > 0.005 ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>';
+ '<td class="acc">' + (o.saldo > 0.005 && puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más</button></div>'
             : '<p class="nota" style="margin-top:10px">' + vista.length + ' venta(s) · saldo ' + bs(vista.reduce((s, o) => s + Math.max(o.saldo, 0), 0)) + '.</p>');
@@ -2051,6 +2247,7 @@
   window.F7 = {
     editorDocumento: editorDocumento, verDocumento: verDocumento, imprimirDocumento: imprimirDocumento, documentoVenta: documentoVenta,
     formCliente: formCliente, formAbono: formAbono, abrirCaja: abrirCaja, cajaAbierta: cajaAbierta, resumenCaja: resumenCaja,
-    abonosPorVenta: abonosPorVenta, saldoVenta: saldoVenta, deudaCliente: deudaCliente, enLetras: enLetras
+    abonosPorVenta: abonosPorVenta, saldoVenta: saldoVenta, deudaCliente: deudaCliente, enLetras: enLetras,
+    cobrarNota: cobrarNota, anularNota: anularNota, puedeCobrar: puedeCobrar
   };
 })();

@@ -9,6 +9,9 @@
  *    (funcionan sin internet).
  *  - Usuarios: necesitan internet (la clave se cifra en el servidor).
  *  - Dispositivos: bloquear / desbloquear equipos.
+ *
+ *  Fase 7.2: rol CAJERO (abre y cierra la caja de su sucursal y cobra las
+ *  notas de venta). Como Almacén y Vendedor, trabaja en las sucursales asignadas.
  * ============================================================
  */
 (function () {
@@ -16,8 +19,9 @@
 
   const R = App.ROLES;
   const AG = R.AG, ADM = R.ADM, ALM = R.ALM, VEN = R.VEN, CON = R.CON;
-  const ROLES_TODOS = [AG, ADM, ALM, VEN, CON];
-  const ROLES_CON_SUCURSALES = [ALM, VEN];       // los demás ven todas las sucursales de su empresa (o todo)
+  const CAJ = R.CAJ || 'CAJERO';                  // Fase 7.2
+  const ROLES_TODOS = [AG, ADM, ALM, VEN, CAJ, CON];
+  const ROLES_CON_SUCURSALES = [ALM, VEN, CAJ];  // los demás ven todas las sucursales de su empresa (o todo)
   const esc = U.esc, ico = App.ico;
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
@@ -40,7 +44,7 @@
   const mismo = (a, b) => String(a == null ? '' : a) === String(b == null ? '' : b);
   const porNombre = (a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es');
   const ordenSucursales = (a, b) => (b.es_central === 'SI') - (a.es_central === 'SI') || porNombre(a, b);
-  const nombreRol = r => App.NOMBRE_ROL[r] || r || '—';
+  const nombreRol = r => App.NOMBRE_ROL[r] || (r === CAJ ? 'Cajero' : r) || '—';
   const contiene = (b, ...campos) => !b || campos.some(c => minus(c).indexOf(b) >= 0);
 
   function etiquetaEstado(estado) {
@@ -443,10 +447,11 @@
           ? vacio('store', 'Esta empresa todavía no tiene sucursales.', '<button class="btn btn-principal" data-acc="nueva" style="margin-top:12px">Crear sucursal</button>')
           : !vista.length ? vacio('search', 'Ninguna sucursal coincide.')
           : '<div class="tabla-env"><table class="tabla"><thead><tr><th>Código</th><th>Sucursal</th><th>Teléfono</th><th>Encargado</th>' +
-            '<th>Usuarios</th><th>Estado</th><th></th></tr></thead><tbody>' +
+            '<th>Usuarios</th><th>Cajero</th><th>Estado</th><th></th></tr></thead><tbody>' +
             vista.map(s => {
               const inactiva = s.estado === 'INACTIVO';
               const n = asignadosA(s.id);
+              const caj = n.filter(x => x.rol === CAJ);
               const aqui = ctx.sucursal && mismo(ctx.sucursal.id, s.id);
               return '<tr' + (inactiva ? ' class="inactivo"' : '') + '><td><b>' + esc(s.codigo || '—') + '</b></td>' +
                 '<td><b>' + esc(s.nombre) + '</b>' + (s.es_central === 'SI' ? ' <span class="etiqueta naranja">Central</span>' : '') +
@@ -454,6 +459,8 @@
                 (s.direccion ? '<span class="sub">' + esc(s.direccion) + '</span>' : '') + '</td>' +
                 '<td>' + esc(s.telefono || '—') + '</td><td>' + esc(s.encargado || '—') + '</td>' +
                 '<td title="' + esc(n.map(x => x.nombre).join(', ')) + '">' + n.length + '</td>' +
+                '<td>' + (caj.length ? esc(caj.map(x => x.nombre).join(', ')) + (caj.length > 1 ? ' <span class="etiqueta amarilla" title="Se recomienda un solo cajero por sucursal">' + caj.length + ' cajeros</span>' : '')
+                  : '<span class="suave">—</span>') + '</td>' +
                 '<td>' + etiquetaEstado(s.estado) + '</td>' +
                 '<td class="acc"><div class="acciones-fila">' +
                 '<button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(s.id) + '">Editar</button>' +
@@ -623,7 +630,8 @@
 
       raiz.innerHTML =
         '<div class="titulo"><div><h1>Usuarios</h1><p>Cada usuario entra con su propio nombre y clave. ' +
-        'Almacén y Vendedor trabajan solo en las sucursales que se les asignen.</p></div>' +
+        'Almacén, Vendedor y Cajero trabajan solo en las sucursales que se les asignen. ' +
+        'El <b>Cajero</b> abre y cierra la caja y cobra las notas de venta: se recomienda uno por sucursal.</p></div>' +
         '<button class="btn btn-principal" data-acc="nuevo">' + ico('users') + 'Nuevo usuario</button></div>' +
         avisoConexion() +
         '<div class="filtros">' +
@@ -773,10 +781,17 @@
     const yo = !nuevo && mismo(x.id, u.usuario_id);
     const roles = await Datos.listar('ROLES');
     const infoRol = r => roles.find(y => y.rol === r) || {};
-    const permitidos = ag ? ROLES_TODOS : [ADM, ALM, VEN, CON];
+    const permitidos = ag ? ROLES_TODOS : [ADM, ALM, VEN, CAJ, CON];
     const empresas = (await Datos.listar('EMPRESAS')).filter(e => activo(e) || mismo(e.id, x.empresa_id)).sort(porNombre);
     const sucursales = (await Datos.listar('SUCURSALES', activo)).sort(ordenSucursales);
     const asignadas = nuevo ? [] : (await Datos.listar('USUARIO_SUCURSALES', a => activo(a) && mismo(a.usuario_id, x.id))).map(a => String(a.sucursal_id));
+    // Fase 7.2: cajeros que ya tiene cada sucursal (se recomienda uno por sucursal)
+    const cajerosIds = new Map((await Datos.listar('USUARIOS', y => activo(y) && y.rol === CAJ && !mismo(y.id, x.id))).map(y => [String(y.id), y.nombre]));
+    const cajerosDe = new Map();
+    (await Datos.listar('USUARIO_SUCURSALES', a => activo(a) && cajerosIds.has(String(a.usuario_id)))).forEach(a => {
+      const k = String(a.sucursal_id);
+      cajerosDe.set(k, (cajerosDe.get(k) || []).concat([cajerosIds.get(String(a.usuario_id))]));
+    });
     let empIni = x.empresa_id || '';
     if (nuevo) {
       empIni = ag ? (fUsu.empresaId && fUsu.empresaId !== SOLO_AG ? fUsu.empresaId : (ctx.empresa ? ctx.empresa.id : '')) : u.empresa_id;
@@ -828,7 +843,7 @@
       leerMarcadas();
       const rol = sRol.value;
       const info = infoRol(rol);
-      $('#uRolAyuda', f).textContent = (info.descripcion || '') +
+      $('#uRolAyuda', f).textContent = (info.descripcion || (rol === CAJ ? 'Abre y cierra la caja de su sucursal, cobra las notas de venta y registra pagos de deudas.' : '')) +
         (rol !== AG ? ' Descuento máximo: ' + (Number(info.descuento_max_pct) || 0) + '%.' : '');
       if (sEmp) $('#uEmpCampo', f).classList.toggle('oculto', rol === AG);
       const empId = sEmp ? sEmp.value : u.empresa_id;
@@ -840,11 +855,17 @@
         bloque.innerHTML = '<label>Sucursales donde trabaja</label><div class="msg msg-aviso" style="margin:0">Primero elija la empresa.</div>';
       } else {
         const sucs = sucursales.filter(s => mismo(s.empresa_id, empId));
+        const esCaj = rol === CAJ;
         bloque.innerHTML = '<label>Sucursales donde trabaja <span class="req">*</span></label>' +
-          (sucs.length ? '<div class="checks">' + sucs.map(s => '<label class="check"><input type="checkbox" name="uSuc" value="' + esc(s.id) + '"' +
-            (marcadas.indexOf(String(s.id)) >= 0 ? ' checked' : '') + '><span><b>' + esc(s.nombre) + '</b><small>' + esc(s.codigo || '') +
-            (s.es_central === 'SI' ? ' · Central' : '') + '</small></span></label>').join('') + '</div>' +
-            '<span class="ayuda">Puede marcar varias. Solo verá y registrará operaciones en estas sucursales.</span>'
+          (sucs.length ? '<div class="checks">' + sucs.map(s => {
+            const otros = esCaj ? (cajerosDe.get(String(s.id)) || []) : [];
+            return '<label class="check"><input type="checkbox" name="uSuc" value="' + esc(s.id) + '"' +
+              (marcadas.indexOf(String(s.id)) >= 0 ? ' checked' : '') + '><span><b>' + esc(s.nombre) + '</b><small>' + esc(s.codigo || '') +
+              (s.es_central === 'SI' ? ' · Central' : '') + (otros.length ? ' · <span class="txt-amarillo">Ya tiene cajero: ' + esc(otros.join(', ')) + '</span>' : '') +
+              '</small></span></label>';
+          }).join('') + '</div>' +
+            '<span class="ayuda">' + (esCaj ? 'Normalmente <b>una</b> sucursal y <b>un solo cajero</b> por sucursal: él abre y cierra la caja.'
+              : 'Puede marcar varias. Solo verá y registrará operaciones en estas sucursales.') + '</span>'
             : '<div class="msg msg-aviso" style="margin:0">Esta empresa no tiene sucursales activas. Créelas primero en Sucursales.</div>');
       }
     };
