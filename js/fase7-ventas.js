@@ -246,7 +246,7 @@
   /** Opciones de presentación del producto: unidad / paquete / caja. */
   function opcionesPres(p) {
     const upp = n0(p.unidades_por_paquete), upc = n0(p.unidades_por_caja);
-    return [['UNIDAD', (p.unidad || 'Unidad')]].concat(upp > 1 ? [['PAQUETE', 'Paquete x' + fmt(upp)]] : [], upc > 1 ? [['CAJA', 'Caja x' + fmt(upc)]] : []);
+    return [['UNIDAD', (p.unidad || 'Unidad')]].concat(upp > 1 ? [['PAQUETE', 'Paquete de ' + fmt(upp)]] : [], upc > 1 ? [['CAJA', 'Caja de ' + fmt(upc)]] : []);
   }
   /** Precios POR UNIDAD de la sucursal. precio_caja en la hoja es el total de la caja. */
   function preciosUnidad(l) {
@@ -254,11 +254,10 @@
     const upc = n0(l.p.unidades_por_caja) > 1 ? n0(l.p.unidades_por_caja) : 1;
     return { UNIDAD: n0(l.ps.precio_unidad), MAYOR: n0(l.ps.precio_mayor), CAJA: n0(l.ps.precio_caja) > 0 ? n0(l.ps.precio_caja) / upc : 0, min: n0(l.ps.cantidad_min_mayor) };
   }
-  /** Precio de UNA presentación (unidad, paquete o caja) con el tipo de precio elegido. */
+  /** Fase 7.1: el precio de la línea es SIEMPRE POR UNIDAD (unidad, mayor o caja cerrada c/u). La caja = c/u × unidades por caja. */
   function precioDeTipo(l, tipo) {
-    if (tipo === 'CAJA' && l.presentacion === 'CAJA' && l.ps && n0(l.ps.precio_caja) > 0) return red(n0(l.ps.precio_caja), 2);
     const pu = preciosUnidad(l);
-    return pu[tipo] > 0 ? red(pu[tipo] * factorL(l), 2) : 0;
+    return pu[tipo] > 0 ? red(pu[tipo], 4) : 0;
   }
   const tiposDisponibles = l => { const pu = preciosUnidad(l); return ['UNIDAD', 'MAYOR', 'CAJA'].filter(t => pu[t] > 0); };
   /** Precio sugerido: caja si se vende por caja; mayor si llega a la cantidad mínima; si no, unidad. */
@@ -286,12 +285,13 @@
     if (pu.UNIDAD > 0) return { v: pu.UNIDAD, t: 'unidad' };
     return null;
   }
+  /** l.precio = precio POR UNIDAD. k.precio = precio de UNA presentación (unidad, paquete o caja), el que se guarda. */
   function calcLinea(l) {
-    const fac = factorL(l), cant = n0(l.cantidad), precio = n0(l.precio), extra = l.extraOn ? n0(l.extra) : 0;
+    const fac = factorL(l), cant = n0(l.cantidad), pUnit = n0(l.precio), extra = l.extraOn ? n0(l.extra) : 0;
     const ref = referenciaBaja(l);
-    const pUnit = fac ? precio / fac : precio;
-    return { fac: fac, cant: cant, unidades: red(cant * fac, 3), precio: precio, extra: extra, subtotal: red(cant * precio + extra, 2),
-      ref: ref, pUnit: pUnit, bajo: !!ref && precio > 0 && pUnit < ref.v - 0.005 };
+    const unidades = red(cant * fac, 3);
+    return { fac: fac, cant: cant, unidades: unidades, precio: red(pUnit * fac, 2), extra: extra, subtotal: red(unidades * pUnit + extra, 2),
+      ref: ref, pUnit: pUnit, bajo: !!ref && pUnit > 0 && pUnit < ref.v - 0.005 };
   }
   /** Línea a partir de una fila de detalle guardada (para editar o convertir). */
   function lineaDeDetalle(d, c, psMap) {
@@ -303,15 +303,15 @@
     const pres = p && opcionesPres(p).some(o => o[0] === d.presentacion) ? d.presentacion : 'UNIDAD';
     return { uid: nuevoUid(), p: p, ps: ps, tipoItem: tipo, codigo: p ? p.codigo : txt(d.codigo), descripcion: p ? p.nombre : txt(d.descripcion),
       unidad: p ? (p.unidad || 'UNIDAD') : (txt(d.unidad) || 'UNIDAD'), presentacion: pres, cantidad: n0(d.cantidad) || 1,
-      tipoPrecio: d.tipo_precio || 'MANUAL', precio: n0(d.precio_unitario), precioTocado: true,
-      extraOn: n0(d.precio_extra) > 0 || !!txt(d.extra_descripcion), extra: n0(d.precio_extra) > 0 ? n0(d.precio_extra) : '', extraDesc: txt(d.extra_descripcion) };
+      tipoPrecio: d.tipo_precio || 'MANUAL', precio: red(n0(d.precio_unitario) / (n0(d.factor) > 0 ? n0(d.factor) : 1), 4), precioTocado: true,
+      extraOn: n0(d.precio_extra) > 0, extra: n0(d.precio_extra) > 0 ? n0(d.precio_extra) : '', extraDesc: txt(d.extra_descripcion) };
   }
   /** Fila de detalle (COTIZACIONES_DETALLE / VENTAS_DETALLE). */
   function filaDetalle(l, k, i, campoPadre, padreId) {
     const f = { id: U.uuid(), producto_id: l.p ? l.p.id : '', presentacion: l.p ? l.presentacion : 'UNIDAD', cantidad: k.cant, factor: k.fac,
       cantidad_unidades: k.unidades, tipo_precio: l.tipoPrecio || 'MANUAL', precio_unitario: k.precio, descuento_monto: 0, subtotal: k.subtotal,
       codigo: l.codigo || '', descripcion: l.descripcion, unidad: l.unidad || '', precio_extra: l.extraOn && k.extra ? k.extra : '',
-      extra_descripcion: l.extraOn ? txt(l.extraDesc) : '', tipo_item: l.tipoItem, orden: i + 1 };
+      extra_descripcion: txt(l.extraDesc), tipo_item: l.tipoItem, orden: i + 1 };
     f[campoPadre] = padreId;
     return f;
   }
@@ -325,14 +325,14 @@
     App.aviso('«' + p.nombre + '» asignado a ' + suc.nombre + '. Cargue sus precios en Productos de la sucursal.', 'ok', 6);
     return await Datos.obtener('PRODUCTOS_SUCURSAL', fila.id);
   }
-  function preguntarNoAsignado(p, suc) {
+  function preguntarNoAsignado(p, suc, enOtras) {
     return new Promise(listo => {
       const botones = [{ t: 'Cancelar', accion: () => listo(null) },
         { t: 'Agregar solo a este documento', clase: esAdmin() ? 'btn-borde' : 'btn-principal', accion: () => listo({}) }];
       if (esAdmin()) botones.push({ t: 'Asignar a la sucursal y agregar', clase: 'btn-principal', accion: async () => { listo({ ps: await asignarASucursal(p, suc) }); } });
       App.modal({
         titulo: 'No está en ' + suc.nombre, cerrable: false,
-        html: '<p style="margin:0 0 10px;line-height:1.5">«<b>' + esc(p.nombre) + '</b>» (' + esc(p.codigo) + ') está en el catálogo general, pero <b>no está asignado a esta sucursal</b>: aquí no tiene stock ni precio.</p>' +
+        html: '<p style="margin:0 0 10px;line-height:1.5">«<b>' + esc(p.nombre) + '</b>» (' + esc(p.codigo) + ') está en otra sucursal de la empresa' + (enOtras ? ' (<b>' + esc(enOtras) + '</b>)' : '') + ', pero <b>no en esta</b>: aquí no tiene stock ni precio.</p>' +
           '<p class="nota" style="margin:0">Si lo consigue solo para este cliente, agréguelo <b>solo a este documento</b>: escriba el precio y <b>no descuenta stock</b>.' +
           (esAdmin() ? ' Si lo venderá seguido, <b>asígnelo a la sucursal</b> (después cargue sus precios en Productos de la sucursal).' : ' Un administrador puede asignarlo después a la sucursal.') + '</p>',
         botones: botones
@@ -406,6 +406,16 @@
     const c = await Catalogo.cargar();
     const stock = await Catalogo.stocks(suc.id);
     const psMap = new Map((await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, suc.id) && x.estado !== 'INACTIVO')).map(x => [String(x.producto_id), x]));
+    // Fase 7.1: productos de las OTRAS sucursales de la misma empresa (nunca del catálogo general ni de otras empresas)
+    const sucsEmp = new Map((await Datos.listar('SUCURSALES', s => mismo(s.empresa_id, suc.empresa_id) && s.estado !== 'INACTIVO' && !mismo(s.id, suc.id))).map(s => [String(s.id), s]));
+    const stockTodas = await Catalogo.stocks();
+    const otras = new Map();   // producto_id → [{ suc, stock }]
+    (await Datos.listar('PRODUCTOS_SUCURSAL', x => sucsEmp.has(String(x.sucursal_id)) && x.estado !== 'INACTIVO')).forEach(x => {
+      const k = String(x.producto_id);
+      if (!otras.has(k)) otras.set(k, []);
+      otras.get(k).push({ suc: sucsEmp.get(String(x.sucursal_id)), stock: stockTodas.get(x.sucursal_id + '|' + x.producto_id) || 0 });
+    });
+    const textoOtras = pid => (otras.get(String(pid)) || []).map(o => o.suc.nombre + ' (stock ' + fmt(o.stock) + ')').join(' · ');
     let clientes = await clientesDe(suc.empresa_id);
     const maxDesc = Number(Sesion.actual.descuento_max_pct) || 0;
     const diasDef = parseInt(await Datos.config('dias_validez_cotizacion', '2'), 10);
@@ -514,7 +524,7 @@
     const iBus = $('#dBus', f), res = $('#dRes', f);
     Escaner.boton(iBus, { enter: true, titulo: 'Escanee el producto' });
     const PASO = 24;
-    let limite = PASO, resultados = [];
+    let limite = PASO, resultados = [], verOtras = false;
     const agregados = new Set();
     const tarjeta = p => {
       const ps = psMap.get(String(p.id));
@@ -525,28 +535,36 @@
         '<span class="bp-img">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>' +
         '<span class="bp-info"><b>' + esc(p.nombre) + '</b><small><span class="mono">' + esc(p.codigo) + '</span>' + (marca ? ' <span class="bp-marca">' + esc(marca) + '</span>' : '') + '</small>' +
         '<small>' + (ps ? 'Stock ' + fmt(stock.get(String(p.id)) || 0) + ' · ' + (n0(ps.precio_unidad) > 0 ? bs(ps.precio_unidad) : '<span class="txt-amarillo">sin precio</span>')
-          : '<span class="txt-amarillo">No está en esta sucursal</span>') + '</small></span><em>' + (ya ? '✓' : '+') + '</em></button>';
+          : '<span class="txt-amarillo" title="' + esc(textoOtras(p.id)) + '">En: ' + esc(textoOtras(p.id)) + '</span>') + '</small></span><em>' + (ya ? '✓' : '+') + '</em></button>';
     };
     const pintarRes = async () => {
       const q = txt(iBus.value);
       if (!q) { res.innerHTML = ''; resultados = []; return; }
       const todos = await Catalogo.buscar(q);
-      const orden = todos.filter(p => psMap.has(String(p.id))).concat(todos.filter(p => !psMap.has(String(p.id))));
+      const aqui = todos.filter(p => psMap.has(String(p.id)));
+      const deOtras = todos.filter(p => !psMap.has(String(p.id)) && otras.has(String(p.id)));
+      const orden = verOtras ? aqui.concat(deOtras) : aqui;
       resultados = orden.slice(0, limite);
-      res.innerHTML = resultados.length ? '<div class="bp-tarjetas dv-res">' + resultados.map(tarjeta).join('') + '</div>' +
+      const botonOtras = deOtras.length ? '<button type="button" class="btn btn-chico ' + (verOtras ? 'btn-borde' : 'btn-azul') + '" data-bp-otras="1">' +
+        (verOtras ? 'Ocultar productos de otras sucursales' : 'Mostrar productos de otras sucursales (' + deOtras.length + ')') + '</button>' : '';
+      res.innerHTML = (resultados.length ? '<div class="bp-tarjetas dv-res">' + resultados.map(tarjeta).join('') + '</div>'
+        : '<p class="nota" style="margin:6px 0 0">' + (deOtras.length ? 'No está en ' + esc(suc.nombre) + ', pero hay ' + deOtras.length + ' en otras sucursales de la empresa.'
+          : 'Ningún producto de la empresa coincide. Si no lo tienen, use <b>No registrado</b>.') + '</p>') +
         '<div class="bp-pie"><span class="nota">' + (orden.length > resultados.length ? 'Se muestran ' + resultados.length + ' de ' + orden.length + '.' : orden.length + ' producto(s).') + '</span>' +
         (orden.length > resultados.length ? '<button type="button" class="btn btn-chico btn-borde" data-bp-mas="1">Mostrar ' + Math.min(PASO, orden.length - resultados.length) + ' más</button>' : '') +
-        '<button type="button" class="btn btn-chico btn-borde" data-bp-limpiar="1">Cerrar búsqueda</button></div>'
-        : '<p class="nota" style="margin:6px 0 0">Ningún producto coincide. Si no está en el catálogo, use <b>No registrado</b>.</p>';
+        botonOtras + '<button type="button" class="btn btn-chico btn-borde" data-bp-limpiar="1">Cerrar búsqueda</button></div>';
     };
-    const limpiarBus = () => { iBus.value = ''; resultados = []; limite = PASO; agregados.clear(); res.innerHTML = ''; iBus.focus(); };
+    const limpiarBus = () => { iBus.value = ''; resultados = []; limite = PASO; verOtras = false; agregados.clear(); res.innerHTML = ''; iBus.focus(); };
     let espera = null;
-    iBus.oninput = () => { limite = PASO; agregados.clear(); clearTimeout(espera); espera = setTimeout(pintarRes, 60); };
+    iBus.oninput = () => { limite = PASO; verOtras = false; agregados.clear(); clearTimeout(espera); espera = setTimeout(pintarRes, 60); };
     iBus.onkeydown = async ev => {
       if (ev.key === 'Escape') { if (txt(iBus.value) || res.innerHTML) { ev.preventDefault(); limpiarBus(); } return; }
       if (ev.key !== 'Enter') return;
       ev.preventDefault();
       const r = await Catalogo.porCodigo(iBus.value);
+      if (r && r.producto.estado !== 'INACTIVO' && !psMap.has(String(r.producto.id)) && !otras.has(String(r.producto.id))) {
+        App.aviso('«' + r.producto.nombre + '» no está en ninguna sucursal de esta empresa. Si lo consiguió, use "No registrado".', 'info', 6); return;
+      }
       if (r && r.producto.estado !== 'INACTIVO') { await agregar(r.producto, r.por === 'barras' ? r.presentacion : 'UNIDAD'); Escaner.pitido(); limpiarBus(); return; }
       if (r) { App.aviso('«' + r.producto.nombre + '» está inactivo en el catálogo.', 'error'); return; }
       if (resultados.length === 1) { await agregar(resultados[0], 'UNIDAD'); limpiarBus(); return; }
@@ -554,6 +572,7 @@
     };
     res.addEventListener('click', async ev => {
       if (ev.target.closest('[data-bp-mas]')) { limite += PASO; return pintarRes(); }
+      if (ev.target.closest('[data-bp-otras]')) { verOtras = !verOtras; limite = PASO; return pintarRes(); }
       if (ev.target.closest('[data-bp-limpiar]')) return limpiarBus();
       const b = ev.target.closest('[data-agregar]');
       if (!b) return;
@@ -588,7 +607,7 @@
       let tipo = 'SUCURSAL';
       const yaLinea = est.lineas.find(l => l.p && mismo(l.p.id, p.id));
       if (!ps && !yaLinea) {
-        const r = await preguntarNoAsignado(p, suc);
+        const r = await preguntarNoAsignado(p, suc, textoOtras(p.id));
         if (!r) return false;
         if (r.ps) { ps = r.ps; psMap.set(String(p.id), ps); }
         tipo = 'PEDIDO';
@@ -625,15 +644,15 @@
         '<div class="dv-prod"><b>' + esc(l.descripcion) + '</b><small>' + esc([l.codigo, marca].filter(Boolean).join(' · ')) + '</small>' +
         (etq ? '<small>' + etq + '</small>' : '') + '<small data-stock></small></div>' +
         '<div class="dv-cant"><label>Cantidad</label><div class="dv-fila"><input class="entrada num-in" data-c="cantidad" inputmode="decimal" value="' + esc(fmtNum(l.cantidad)) + '">' +
-        (opP && opP.length > 1 ? lista('', opP, l.presentacion, ' data-c="presentacion" aria-label="Presentación"') : '<span class="dv-unid">' + esc(l.unidad) + '</span>') + '</div></div>' +
+        (opP && opP.length > 1 ? lista('', opP, l.presentacion, ' data-c="presentacion" aria-label="Presentación"') : '<span class="dv-unid">' + esc(l.unidad) + '</span>') + '</div><small data-und></small></div>' +
         '<div class="dv-precio"><label data-etq-precio></label><div class="dv-fila">' +
         (tipos.length ? lista('', tipos.map(t => [t, NOMBRE_TIPO_PRECIO[t]]).concat([['MANUAL', NOMBRE_TIPO_PRECIO.MANUAL]]), l.tipoPrecio || 'MANUAL', ' data-c="tipoPrecio" aria-label="Qué precio usar"') : '') +
-        '<input class="entrada num-in" data-c="precio" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.precio)) + '"></div><small data-aviso></small></div>' +
+        '<input class="entrada num-in" data-c="precio" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.precio === '' ? '' : red(n0(l.precio), 2))) + '"></div><small data-aviso></small></div>' +
         '<div class="dv-sub"><label>Subtotal</label><b data-sub></b></div>' +
         '<button type="button" class="btn btn-icono dv-quitar" data-quitar="' + l.uid + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button>' +
         '<div class="dv-extra"><label class="check chico"><input type="checkbox" data-c="extraOn"' + (l.extraOn ? ' checked' : '') + '><span>Precio extra</span></label>' +
-        '<span class="dv-extra-campos' + (l.extraOn ? '' : ' oculto') + '"><input class="entrada num-in" data-c="extra" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.extra)) + '">' +
-        '<input class="entrada dv-extra-desc" data-c="extraDesc" maxlength="150" placeholder="Descripción o comentario del ítem (sale en el PDF)" value="' + esc(l.extraDesc) + '"></span>' +
+        '<span class="dv-extra-campos' + (l.extraOn ? '' : ' oculto') + '"><input class="entrada num-in" data-c="extra" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.extra)) + '"></span>' +
+        '<input class="entrada dv-extra-desc" data-c="extraDesc" maxlength="150" placeholder="Comentario del ítem (sale en el PDF)" value="' + esc(l.extraDesc) + '">' +
         (p && l.ps ? '<label class="check chico dv-nostock oculto" data-nostock><input type="checkbox" data-c="pedido"' + (l.tipoItem === 'PEDIDO' ? ' checked' : '') + '>' +
           '<span>No descontar del stock (lo consiguió para este cliente)</span></label>' : '') +
         '</div></div>';
@@ -657,14 +676,15 @@
       if (!div) return;
       const k = calcLinea(l);
       $('[data-sub]', div).textContent = bs(k.subtotal);
-      $('[data-etq-precio]', div).textContent = 'Precio' + (l.presentacion !== 'UNIDAD' ? ' por ' + NOMBRE_PRES[l.presentacion].toLowerCase() : '');
+      $('[data-etq-precio]', div).textContent = 'Precio por ' + String(l.unidad || 'unidad').toLowerCase();
+      $('[data-und]', div).innerHTML = k.fac > 1 ? NOMBRE_PRES[l.presentacion] + ' de ' + fmt(k.fac) + ' ' + esc(l.unidad) + ' · total <b>' + fmt(k.unidades) + '</b>' : '';
       const inP = $('[data-c="precio"]', div);
       inP.classList.toggle('precio-bajo', k.bajo);
       const sel = $('[data-c="tipoPrecio"]', div);
       if (sel && sel.value !== (l.tipoPrecio || 'MANUAL')) sel.value = l.tipoPrecio || 'MANUAL';
       const partes = [];
       if (k.bajo) partes.push('<span class="txt-rojo"><b>Precio muy bajo:</b> menor al precio por ' + k.ref.t + ' (' + bs(k.ref.v) + ' c/u)</span>');
-      if (k.fac > 1 && k.precio > 0) partes.push('= ' + bs(red(k.pUnit, 2)) + ' c/u · ' + fmt(k.unidades) + ' ' + esc(l.unidad));
+      if (k.fac > 1 && k.pUnit > 0) partes.push('= ' + bs(k.precio) + ' por ' + NOMBRE_PRES[l.presentacion].toLowerCase());
       if (l.extraOn && k.extra > 0) partes.push('+ extra ' + bs(k.extra));
       $('[data-aviso]', div).innerHTML = partes.join(' · ');
       const st = $('[data-stock]', div);
@@ -684,7 +704,7 @@
       totales();
     };
     const lineaDe = el => { const d = el.closest('.dv-linea'); return d ? est.lineas.find(l => l.uid === d.dataset.u) : null; };
-    const ponerPrecio = l => { const i = $('.dv-linea[data-u="' + l.uid + '"] [data-c="precio"]', f); if (i) i.value = fmtNum(l.precio); };
+    const ponerPrecio = l => { const i = $('.dv-linea[data-u="' + l.uid + '"] [data-c="precio"]', f); if (i) i.value = l.precio === '' ? '' : fmtNum(red(n0(l.precio), 2)); };
 
     const lin = $('#dLineas', f);
     lin.addEventListener('input', ev => {
@@ -700,7 +720,7 @@
         l.precio = ev.target.value;
         l.precioTocado = true;
         const v = num(l.precio);
-        l.tipoPrecio = (tiposDisponibles(l).find(t => v !== null && Math.abs(precioDeTipo(l, t) - v) < 0.005)) || 'MANUAL';
+        l.tipoPrecio = (tiposDisponibles(l).find(t => v !== null && Math.abs(red(precioDeTipo(l, t), 2) - v) < 0.005)) || 'MANUAL';
       } else if (k === 'extra') l.extra = ev.target.value;
       else if (k === 'extraDesc') { l.extraDesc = ev.target.value; return; }
       else return;
@@ -711,11 +731,8 @@
       const k = ev.target.dataset.c;
       if (!l || !k) return;
       if (k === 'presentacion') {
-        const facAntes = factorL(l);
         l.presentacion = ev.target.value;
-        if (!l.precioTocado) aplicarAuto(l);
-        else if (l.tipoPrecio !== 'MANUAL' && precioDeTipo(l, l.tipoPrecio) > 0) l.precio = precioDeTipo(l, l.tipoPrecio);
-        else if (n0(l.precio) > 0) l.precio = red(n0(l.precio) / facAntes * factorL(l), 2);
+        if (!l.precioTocado) aplicarAuto(l);   // el precio por unidad no cambia si el usuario ya lo eligió
         ponerPrecio(l);
         refrescarTodo();
       } else if (k === 'tipoPrecio') {
@@ -1068,7 +1085,7 @@
       d.det.map((x, i) => '<tr><td>' + (i + 1) + '</td><td><b>' + esc(x.descripcion) + '</b><span class="sub">' + esc(x.codigo || '') +
         (x.tipo_item === 'LIBRE' ? ' · no registrado' : x.tipo_item === 'PEDIDO' ? ' · conseguido para este documento' : '') +
         (x.tipo_precio && x.tipo_precio !== 'MANUAL' ? ' · ' + esc(NOMBRE_TIPO_PRECIO[x.tipo_precio] || x.tipo_precio) : x.tipo_precio === 'MANUAL' ? ' · precio manual' : '') + '</span>' +
-        (x.extra_descripcion ? '<span class="sub">Extra: ' + esc(x.extra_descripcion) + '</span>' : '') + '</td>' +
+        (x.extra_descripcion ? '<span class="sub">Comentario: ' + esc(x.extra_descripcion) + '</span>' : '') + '</td>' +
         '<td class="num">' + fmt(x.cantidad) + ' ' + esc(x.presentacion === 'UNIDAD' || !x.presentacion ? (x.unidad || '') : NOMBRE_PRES[x.presentacion].toLowerCase() + '(s)') +
         (n0(x.factor) > 1 ? '<span class="sub">= ' + fmt(x.cantidad_unidades) + ' ' + esc(x.unidad || '') + '</span>' : '') + '</td>' +
         '<td class="num">' + bs(x.precio_unitario) + '</td><td class="num">' + (n0(x.precio_extra) ? bs(x.precio_extra) : '—') + '</td><td class="num"><b>' + bs(x.subtotal) + '</b></td></tr>').join('') +
@@ -1209,6 +1226,7 @@
     const t1 = App.textoSobre(c1), t2 = App.textoSobre(c2);
     const logo = e.logo_url ? Catalogo.urlImagen(e.logo_url) : '';
     const titulo = esCot ? 'COTIZACIÓN' : 'NOTA DE VENTA';
+    const numCorto = String(doc.numero || '').split('-').pop();   // COT-SUC01-D02-000001 → 000001 (el cliente no ve el código interno)
     const conImg = !!d.conImg;
     const cli = d.cliente || {};
     const presTxt = x => !x.presentacion || x.presentacion === 'UNIDAD' ? esc(x.unidad || 'UNIDAD') : esc(NOMBRE_PRES[x.presentacion] || x.presentacion) +
@@ -1218,8 +1236,8 @@
       return '<tr><td class="n">' + (i + 1) + '</td>' +
         (conImg ? '<td class="img">' + (img ? '<img src="' + esc(img) + '" alt="" onerror="this.remove()">' : '') + '</td>' : '') +
         '<td class="cod">' + esc(x.codigo || '') + '</td>' +
-        '<td><b>' + esc(x.descripcion) + '</b>' + (n0(x.precio_extra) > 0 || x.extra_descripcion ? '<small class="extra">+ ' + (n0(x.precio_extra) > 0 ? U.bs(x.precio_extra) : '') +
-          (x.extra_descripcion ? (n0(x.precio_extra) > 0 ? ' · ' : '') + esc(x.extra_descripcion) : '') + '</small>' : '') + '</td>' +
+        '<td><b>' + esc(x.descripcion) + '</b>' + (x.extra_descripcion ? '<small class="coment-item">' + esc(x.extra_descripcion) + '</small>' : '') +
+          (n0(x.precio_extra) > 0 ? '<small class="extra">+ ' + U.bs(x.precio_extra) + ' (precio extra, incluido en el subtotal)</small>' : '') + '</td>' +
         '<td class="num">' + fmt(x.cantidad) + '</td><td>' + presTxt(x) + '</td>' +
         '<td class="num">' + U.bs(x.precio_unitario) + '</td><td class="num"><b>' + U.bs(x.subtotal) + '</b></td></tr>';
     }).join('');
@@ -1230,7 +1248,7 @@
     const validez = esCot && doc.fecha_vencimiento ? '<div class="validez">Cotización válida hasta el <b>' + fechaCorta(doc.fecha_vencimiento) + '</b>. ' +
       'Pasada esa fecha, los precios y la disponibilidad pueden cambiar.</div>' : '';
     return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<title>' + esc(titulo + ' ' + doc.numero) + '</title><style>' +
+      '<title>' + esc((esCot ? 'Cotizacion ' : 'Nota de venta ') + numCorto + ' - ' + (doc.cliente_nombre || 'Cliente general')) + '</title><style>' +
       '@page{size:letter;margin:12mm 12mm 14mm}' +
       '*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1d2033;font-size:11.5px;background:#e9ebf1}' +
       '.barra{position:sticky;top:0;z-index:2;display:flex;gap:10px;justify-content:center;align-items:center;padding:10px;background:#0f132e;color:#fff;font-size:14px}' +
@@ -1249,7 +1267,7 @@
       'table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}' +
       'th{background:' + c1 + ';color:' + t1 + ';text-align:left;padding:6px 6px;font-size:10px;text-transform:uppercase;letter-spacing:.03em}' +
       'td{padding:6px 6px;border-bottom:1px solid #e3e5ec;vertical-align:middle}td small{display:block;color:#6b708a;font-size:10px;margin-top:1px}' +
-      'td small.extra{color:#8a5a00}' +
+      'td small.extra{color:#8a5a00}td small.coment-item{color:#1d2033;font-style:italic}' +
       'td.img{width:52px}td.img img{width:46px;height:46px;object-fit:contain;display:block}' +
       '.num{text-align:right;white-space:nowrap}.n{width:22px;color:#8a8fa6}.cod{white-space:nowrap;font-family:Consolas,monospace;font-size:10.5px}' +
       '.resumen{display:flex;justify-content:space-between;gap:16px;margin-top:12px;align-items:flex-start}' +
@@ -1273,8 +1291,8 @@
       '<div class="barra"><span>Vista previa · tamaño carta</span><button onclick="window.print()">Imprimir / Guardar como PDF</button></div>' +
       '<div class="hoja"><div class="cab">' + (logo ? '<img src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') +
       '<div class="emp"><b>' + esc(e.nombre || '') + '</b><span class="suc">' + esc(suc.nombre || '') + '</span>' +
-      '<small>' + esc([e.nit ? 'NIT ' + e.nit : '', suc.direccion || e.direccion, suc.telefono || e.telefono ? 'Tel. ' + (suc.telefono || e.telefono) : ''].filter(Boolean).join(' · ')) + '</small></div>' +
-      '<div class="doc"><b>' + titulo + '</b><span class="num">N.º ' + esc(doc.numero) + '</span><span>Fecha: ' + esc(fechaCorta(doc.fecha)) + '</span>' +
+      '<small>' + esc([suc.direccion || e.direccion, suc.telefono || e.telefono ? 'Tel. ' + (suc.telefono || e.telefono) : ''].filter(Boolean).join(' · ')) + '</small></div>' +
+      '<div class="doc"><b>' + titulo + '</b><span class="num">N.º ' + esc(numCorto) + '</span><span>Fecha: ' + esc(fechaCorta(doc.fecha)) + '</span>' +
       (esCot && doc.fecha_vencimiento ? '<span>Válida hasta: <b style="display:inline;font-size:11px;color:inherit">' + fechaCorta(doc.fecha_vencimiento) + '</b></span>' : '') + '</div></div>' +
       '<div class="linea"></div>' +
       (anulado(doc) ? '<div class="anulada">DOCUMENTO ANULADO</div>' : '') +
