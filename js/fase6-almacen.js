@@ -254,10 +254,10 @@
         const asig = ps && ps.estado !== 'INACTIVO';
         const marca = c.nombreMarca(p.marca_id);
         const img = Catalogo.imagen(p, c);
-        return '<button type="button" class="bp-tarjeta" data-agregar="' + esc(p.id) + '">' +
+        return '<button type="button" class="bp-tarjeta" data-agregar="' + esc(p.id) + '" title="Agregar a la compra">' +
           '<span class="bp-img">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>' +
-          '<span class="bp-info"><small class="mono">' + esc(p.codigo) + '</small><b>' + esc(p.nombre) + '</b>' +
-          (marca ? '<span class="bp-marca">' + esc(marca) + '</span>' : '') +
+          '<span class="bp-info"><b>' + esc(p.nombre) + '</b><small><span class="mono">' + esc(p.codigo) + '</span>' +
+          (marca ? ' <span class="bp-marca">' + esc(marca) + '</span>' : '') + '</small>' +
           '<small>' + (asig ? 'Stock ' + fmt(stock.get(String(p.id)) || 0) + ' ' + esc(textoUnid(p)) : '<span class="txt-amarillo">No asignado a la sucursal</span>') + '</small></span>' +
           '<em>+</em></button>';
       }).join('') + '</div>' + (todos.length > lista2.length ? '<p class="nota" style="margin:6px 0 0">Se muestran 12 de ' + todos.length + '. Escriba más para filtrar.</p>' : '')
@@ -1046,9 +1046,10 @@
       const pres = presentacion || 'UNIDAD';
       const ya = est.lineas.find(l => mismo(l.p.id, p.id) && l.presentacion === pres && !l.mixta);
       if (ya) { ya.cantidad = n0(ya.cantidad) + 1; App.aviso(p.nombre + ': ' + fmt(ya.cantidad) + ' ' + NOMBRE_PRES[pres] + '(s)', 'ok', 2); }
-      else est.lineas.push({ p: p, presentacion: pres, cantidad: 1, costoPor: 'UNIDAD', costoIn: costoSugeridoUnidad(p) || '', cajas: '', mixta: '', auto: true });
+      // El producto nuevo va ARRIBA de la lista
+      else est.lineas.unshift({ p: p, presentacion: pres, cantidad: 1, costoPor: 'UNIDAD', costoIn: costoSugeridoUnidad(p) || '', cajas: '', mixta: '', auto: true });
       pintarLineas();
-      const fila = $('tr[data-i="' + (ya ? est.lineas.indexOf(ya) : est.lineas.length - 1) + '"] [data-campo="cantidad"]', f);
+      const fila = $('tr[data-i="' + (ya ? est.lineas.indexOf(ya) : 0) + '"] [data-campo="cantidad"]', f);
       if (fila && !ya) { fila.focus(); fila.select(); }
     };
     const bus = buscadorProductos($('#cBuscador', f), { sucursalId: () => suc.id, alElegir: elegir, etiqueta: 'Agregar producto' });
@@ -2015,25 +2016,64 @@
     return porRevisar;
   }
   const ETQ_REVISAR = '<span class="etiqueta revisar" title="El precio de adquisición cambió con una compra">Revisar precios</span>';
-  let decorando = false;
+  let decorando = false, otraVez = false;
+  let filtroRevisar = false;   // Productos de la sucursal: mostrar solo "Precios por revisar"
+  /** Sucursal que se ve en "Productos de la sucursal" (selector de la pantalla o la sucursal activa). */
+  async function sucursalVistaPS() {
+    const s = $('#psSuc');
+    if (s && s.value) return s.value;
+    const e = $('#psEmp');
+    if (e && e.value) {
+      const x = (await Datos.listar('SUCURSALES', y => mismo(y.empresa_id, e.value) && activo(y))).sort(ordenSuc)[0];
+      if (x) return x.id;
+    }
+    return App.contexto.sucursal ? App.contexto.sucursal.id : '';
+  }
   async function decorarRevisar() {
-    if (decorando || !Sesion.actual) return;
+    if (!Sesion.actual) return;
+    if (decorando) { otraVez = true; return; }
     const pantalla = App.actual();
+    if (pantalla !== 'productos-sucursal') filtroRevisar = false;
     if (pantalla !== 'productos-sucursal' && pantalla !== 'buscar') return;
     decorando = true;
     try {
       const marcas = Array.from(await marcasRevisar());
-      if (!marcas.length) return;
       if (pantalla === 'productos-sucursal') {
-        const psIds = new Set(marcas.map(k => k.split('|')[2]));
-        $$('#psLista tr[data-acc="editar"]').forEach(tr => {
-          if (!psIds.has(tr.dataset.id) || $('.etiqueta.revisar', tr)) return;
+        const lista2 = $('#psLista');
+        if (!lista2) return;
+        const raiz = lista2.parentElement;
+        const sucId = String(await sucursalVistaPS());
+        const deSuc = marcas.filter(k => k.split('|')[0] === sucId);
+        const psIds = new Set(deSuc.map(k => k.split('|')[2]));
+        // Tarjeta-filtro "Precios por revisar"
+        const tiles = $('.tiles', raiz);
+        if (tiles && !$('[data-f6-revisar]', tiles)) {
+          if (filtroRevisar) $$('.tile.elegida', tiles).forEach(t => t.classList.remove('elegida'));
+          tiles.insertAdjacentHTML('beforeend', '<button type="button" class="tarjeta tile tile-revisar' + (filtroRevisar ? ' elegida' : '') + '" data-f6-revisar="1">' +
+            '<span>Precios por revisar</span><b class="cifra' + (deSuc.length ? ' amarilla' : '') + '">' + deSuc.length + '</b></button>');
+        }
+        $$('tr[data-acc="editar"]', lista2).forEach(tr => {
+          const marcado = psIds.has(tr.dataset.id);
+          if (filtroRevisar) tr.style.display = marcado ? '' : 'none';
+          if (!marcado || $('.etiqueta.revisar', tr)) return;
           const b = $('td:nth-child(2) b', tr);
           if (b) b.insertAdjacentHTML('afterend', ' ' + ETQ_REVISAR);
         });
+        if (filtroRevisar) {
+          // Con el filtro se cargan todas las filas (botón "Mostrar más" de la lista)
+          const mas = $('[data-acc="mas"]', lista2);
+          if (mas) { mas.click(); return; }
+          if (!$('.f6-filtro-revisar', raiz)) {
+            lista2.insertAdjacentHTML('beforebegin', '<div class="msg msg-aviso f6-filtro-revisar"><b>Mostrando solo los ' + deSuc.length + ' producto(s) con precios por revisar.</b> ' +
+              (editaPrecios() && deSuc.length ? '<button type="button" class="btn btn-chico btn-azul" data-f6-revisar="abrir">Actualizar precios</button> ' : '') +
+              '<button type="button" class="btn btn-chico btn-borde" data-f6-revisar="0">Quitar filtro</button></div>');
+          }
+          const nota = $('p.nota', lista2);
+          if (nota) nota.textContent = deSuc.length + ' producto(s) con precios por revisar.';
+        }
       } else {
         const suc = App.contexto.sucursal;
-        if (!suc) return;
+        if (!suc || !marcas.length) return;
         const prods = new Set(marcas.filter(k => k.split('|')[0] === String(suc.id)).map(k => k.split('|')[1]));
         $$('.prod-tarjeta[data-id]').forEach(t => {
           if (!prods.has(t.dataset.id) || $('.etiqueta.revisar', t)) return;
@@ -2041,8 +2081,30 @@
           if (b) b.insertAdjacentHTML('beforeend', ' ' + ETQ_REVISAR);
         });
       }
-    } finally { decorando = false; }
+    } finally {
+      decorando = false;
+      if (otraVez) { otraVez = false; setTimeout(decorarRevisar, 30); }
+    }
   }
+  document.addEventListener('click', async ev => {
+    if (App.actual() !== 'productos-sucursal') return;
+    const b = ev.target.closest('[data-f6-revisar]');
+    if (b) {
+      ev.stopPropagation();
+      if (b.dataset.f6Revisar === 'abrir') {
+        const cambios = await cambiosPendientes([await sucursalVistaPS()]);
+        if (!cambios.length) { App.aviso('No hay precios por revisar.', 'info'); return; }
+        return revisarPrecios(cambios, { titulo: 'Precios por revisar (' + cambios.length + ')' });
+      }
+      const activar = b.dataset.f6Revisar === '0' ? false : !filtroRevisar;
+      const sel = $('#psVista');
+      if (activar && sel && sel.value !== 'TODOS') { sel.value = 'TODOS'; sel.dispatchEvent(new Event('change', { bubbles: true })); }   // ver todos los asignados
+      filtroRevisar = activar;
+      return App.refrescarContexto();
+    }
+    if (ev.target.closest('[data-vista]')) filtroRevisar = false;   // otra tarjeta de la pantalla
+  }, true);
+  document.addEventListener('change', ev => { if (ev.target && ['psVista', 'psSuc', 'psEmp'].indexOf(ev.target.id) >= 0) filtroRevisar = false; }, true);
   let esperaDecorar = null;
   new MutationObserver(() => { clearTimeout(esperaDecorar); esperaDecorar = setTimeout(decorarRevisar, 80); })
     .observe(document.documentElement, { childList: true, subtree: true });

@@ -356,6 +356,7 @@
     const nuevos = ctx.nuevos = { marcas: new Map(), categorias: new Map(), usos: new Map() };
     const usados = new Map();       // código interno (clave) → fila
     const reclamados = new Map();   // código de barras (clave) → texto de quién lo usa en el archivo
+    const imagenesUsadas = new Map();   // ruta de imagen → fila (una imagen no puede ser de dos productos)
     const resultado = [];
 
     const marcaId = (nombre, item) => {
@@ -423,6 +424,16 @@
       if (d.ficha_tecnica_url && !/^https?:\/\//i.test(d.ficha_tecnica_url)) item.errores.push('La ficha técnica debe ser un enlace https://');
       if (d.imagen_principal_url && !/^https?:\/\//i.test(d.imagen_principal_url) && !/^[^\/]+(\/[^\/]+)+\.(png|jpe?g|webp|gif)$/i.test(d.imagen_principal_url)) {
         item.errores.push('Imagen: use una ruta como IMAGENES/PRODUCTOS/' + cod + '.png o un enlace https://');
+      }
+      // Imagen de OTRO producto: la ruta debe llevar el código de este producto (CODIGO.png o CODIGO-2.png)
+      if (d.imagen_principal_url && !/^https?:\/\//i.test(d.imagen_principal_url)) {
+        const archivo = d.imagen_principal_url.split('/').pop().replace(/\.[^.]+$/, '');
+        const propio = cod.replace(/[\\\/:*?"<>|\s]+/g, '-').toUpperCase();
+        const base = archivo.toUpperCase();
+        if (base !== propio && base.indexOf(propio + '-') !== 0) item.errores.push('Imagen «' + d.imagen_principal_url + '»: el archivo no tiene el código ' + cod + ' (sería la foto de otro producto). Déjela vacía: la app busca sola IMAGENES/PRODUCTOS/' + propio + '.jpg/.png');
+        const k = d.imagen_principal_url.toLowerCase();
+        if (imagenesUsadas.has(k)) item.errores.push('La imagen «' + d.imagen_principal_url + '» ya está en la fila ' + imagenesUsadas.get(k));
+        else imagenesUsadas.set(k, fila.n);
       }
       const marca = g('marca');
       if (marca === BORRAR) d.marca_id = ''; else if (marca) d.marca_id = marcaId(marca, item);
@@ -807,6 +818,7 @@
       'Marca y Categoría se escriben con su nombre; las nuevas se crean solas. Subcategorías: "Herramientas › Martillos".',
       'Usos / profesiones: varios separados por coma (ej. Electricista, Hogar). Unidad: una de la lista de Unidades.',
       'Estado: ACTIVO o INACTIVO. "Volumen caja" se calcula solo (no hace falta llenarlo).',
+      'Imagen (ruta): normalmente DÉJELA VACÍA. La app busca sola la foto con el nombre del código en Drive (APP-WEB › IMAGENES › PRODUCTOS › CODIGO.jpg). No copie la misma ruta en varias filas: cada producto mostraría la foto de otro.',
       'El catálogo es el mismo para todas las empresas: los cambios se aplican en todas las sucursales.'],
     ASIGNAR: ['ASIGNAR PRODUCTOS: la plantilla trae los productos del catálogo general que todavía NO están en esta sucursal.',
       'BORRE las filas de los productos que esta sucursal NO maneja. Todas las filas que queden se asignan.',
