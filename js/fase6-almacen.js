@@ -275,7 +275,7 @@
     i.oninput = () => { limite = PASO; agregados.clear(); clearTimeout(espera); espera = setTimeout(pintar, 60); };
     const limpiar = () => { i.value = ''; lista2 = []; limite = PASO; agregados.clear(); sug.innerHTML = ''; i.focus(); };
     i.onkeydown = async ev => {
-      if (ev.key === 'Escape') { limpiar(); return; }
+      if (ev.key === 'Escape') { if (txt(i.value) || sug.innerHTML) { ev.preventDefault(); limpiar(); } return; }   // vacío: Escape cierra la ventana
       if (ev.key !== 'Enter') return;
       ev.preventDefault();
       const r = await Catalogo.porCodigo(i.value);
@@ -2201,6 +2201,25 @@
       if (b.dataset.f6 === 'ajuste') formAjuste({ sucursalId: d.sucursal.id, tipo: 'CONTEO', productos: [d.producto], fija: true });
       else formCompra({ sucursalId: d.sucursal.id, productos: [d.producto] });
     });
+  });
+
+  // ============================================================
+  //  Tecla ESCAPE: cierra la ventana de arriba como si pulsara Cancelar / Cerrar
+  //  (así se respetan las preguntas como "¿Salir sin guardar?").
+  //  Si el cursor está en un buscador con texto, el primer Escape solo borra la búsqueda.
+  // ============================================================
+  const RX_CANCELAR = /^(cancelar|cerrar|salir|ahora no|no actualizar)/i;
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || ev.defaultPrevented || ev.repeat) return;
+    if (document.querySelector('.escaner, .cargando')) return;   // la cámara y "cargando" tienen su propio manejo
+    const fondos = $$('.modal-fondo');
+    const f = fondos[fondos.length - 1];
+    if (!f) return;
+    const botones = $$('footer .btn', f).filter(b => !b.disabled);
+    const cancelar = botones.find(b => RX_CANCELAR.test(txt(b.textContent))) || $('[data-cerrar]', f) || (botones.length === 1 ? botones[0] : null);
+    if (!cancelar) return;
+    ev.preventDefault();
+    cancelar.click();
   });
 
   window.F6 = {
