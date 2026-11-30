@@ -1545,21 +1545,16 @@
         if (!fechaD) return mensaje(m, 'Elija la fecha del pago.');
         if (fechaD > hoy()) return mensaje(m, 'La fecha del pago no puede ser futura.');
         const reparto = repartir(monto);
-        let ruta = '';
-        if (comprobante) {
-          if (!navigator.onLine || !Sesion.actual.token) return mensaje(m, 'Necesita internet para subir la imagen. Quite la imagen para guardar el pago sin ella (la puede subir después en Cuentas por pagar → Pagos registrados).');
-          App.cargando('Subiendo la imagen del comprobante…');
-          try { ruta = await subirComprobante(comprobante, nombreComprobante(prov, fechaD, reparto[0].x)); }
-          finally { App.cargando(null); }
-        }
         const regs = [];
         for (const r of reparto) {
           regs.push({ tabla: 'PAGOS_PROVEEDORES', fila: { id: U.uuid(), numero: await Datos.numero('PPR', r.x.sucursal_id), empresa_id: r.x.empresa_id,
             sucursal_id: r.x.sucursal_id, proveedor_id: r.x.proveedor_id, compra_id: r.x.id, fecha: fechaISO(fechaD), monto: r.monto,
-            metodo_pago: $('#pMetodo', m).value, referencia: txt($('#pRef', m).value), observacion: txt($('#pObs', m).value), comprobante_url: ruta, estado: 'ACTIVO' } });
+            metodo_pago: $('#pMetodo', m).value, referencia: txt($('#pRef', m).value), observacion: txt($('#pObs', m).value), comprobante_url: '', estado: 'ACTIVO' } });
         }
         await Datos.guardarVarios(regs);
         App.aviso('Pago registrado: ' + bs(monto) + (regs.length > 1 ? ' en ' + regs.length + ' compras' : ''), 'ok');
+        // La imagen se sube en segundo plano: se puede seguir trabajando
+        if (comprobante) subirEnSegundoPlano(comprobante, nombreComprobante(prov, fechaD, reparto[0].x), regs.map(r => r.fila.id));
         await App.refrescarContexto();
         return true;
       } catch (e) { return mensaje(m, e.message || String(e)); }
@@ -1949,19 +1944,19 @@
   /** proveedor + fecha del pago + código de la compra → "DistribuidoraAndina_2026-11-29_CMP-RICH02-D02-000001" */
   const nombreComprobante = (prov, fecha, compra) => [nombreSeguro(prov ? prov.razon_social : 'SinProveedor') || 'Proveedor', fecha, compra.numero].join('_');
 
-  /** Achica la foto (máx. 1600 px) y la convierte a JPG. */
+  /** Achica la foto (máx. 1280 px, JPG 72 %): un comprobante queda en unos 80–200 KB y sube rápido. */
   async function imagenJpg(archivo) {
     if (!/^image\//.test(archivo.type)) throw new Error('Elija una imagen (JPG o PNG).');
     const url = URL.createObjectURL(archivo);
     try {
       const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo leer la imagen.')); i.src = url; });
-      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
       const cv = document.createElement('canvas');
       cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
       const g = cv.getContext('2d');
       g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
       g.drawImage(img, 0, 0, cv.width, cv.height);
-      const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.82));
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.72));
       return await new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => mal(new Error('No se pudo leer la imagen.')); r.readAsDataURL(blob); });
     } finally { URL.revokeObjectURL(url); }
   }
@@ -1977,6 +1972,33 @@
     }
     await Sesion.local.guardarDelServidor({ ARCHIVOS: [r.archivo] }, false);
     return r.ruta;
+  }
+  /**
+   * Sube la imagen sin bloquear la pantalla: muestra un aviso pequeño abajo ("Subiendo imagen…")
+   * y al terminar guarda la ruta en los pagos. Si falla, se puede subir después con el botón "Subir".
+   */
+  function subirEnSegundoPlano(archivo, nombre, pagoIds, alTerminar) {
+    if (!navigator.onLine || !Sesion.actual.token) {
+      App.aviso('Sin internet: el pago quedó guardado SIN imagen. Súbala después con el botón "Subir" en Cuentas por pagar → Pagos registrados.', 'info', 9);
+      return;
+    }
+    const caja = document.createElement('div');
+    caja.className = 'subida-fondo';
+    caja.innerHTML = '<span class="subida-giro"></span><span><b>Subiendo imagen del comprobante…</b><small>Puede seguir trabajando. No cierre la app.</small></span>';
+    document.body.appendChild(caja);
+    (async () => {
+      try {
+        const ruta = await subirComprobante(archivo, nombre);
+        await Datos.guardarVarios(pagoIds.map(id => ({ tabla: 'PAGOS_PROVEEDORES', fila: { id: id, comprobante_url: ruta } })));
+        caja.classList.add('ok');
+        caja.innerHTML = '<span>✔</span><span><b>Comprobante guardado</b><small>' + esc(ruta.split('/').pop()) + '</small></span>';
+        setTimeout(() => caja.remove(), 3500);
+        if (alTerminar) alTerminar(); else if (['cuentas-pagar', 'compras'].indexOf(App.actual()) >= 0) App.refrescarContexto();
+      } catch (e) {
+        caja.remove();
+        App.aviso('No se pudo subir la imagen (' + (e.message || e) + '). El pago sí quedó guardado: suba la imagen con el botón "Subir" en Cuentas por pagar → Pagos registrados.', 'error', 10);
+      }
+    })();
   }
   async function urlArchivo(ruta) {
     const a = await Datos.obtener('ARCHIVOS', ruta);
@@ -2006,16 +2028,9 @@
     input.onchange = async () => {
       const archivo = input.files && input.files[0];
       if (!archivo) return;
-      try {
-        App.cargando('Subiendo la imagen del comprobante…');
-        const compra = await Datos.obtener('COMPRAS', p.compra_id) || { numero: p.numero };
-        const pr = prov || (p.proveedor_id ? await Datos.obtener('PROVEEDORES', p.proveedor_id) : null);
-        const ruta = await subirComprobante(archivo, nombreComprobante(pr, String(p.fecha).slice(0, 10), compra));
-        await Datos.guardar('PAGOS_PROVEEDORES', { id: p.id, comprobante_url: ruta });
-        App.aviso('Comprobante guardado', 'ok');
-        if (alSubir) alSubir();
-      } catch (e) { App.aviso(e.message || String(e), 'error', 7); }
-      finally { App.cargando(null); }
+      const compra = await Datos.obtener('COMPRAS', p.compra_id) || { numero: p.numero };
+      const pr = prov || (p.proveedor_id ? await Datos.obtener('PROVEEDORES', p.proveedor_id) : null);
+      subirEnSegundoPlano(archivo, nombreComprobante(pr, String(p.fecha).slice(0, 10), compra), [p.id], alSubir);
     };
     input.click();
     return true;

@@ -112,3 +112,13 @@ a.tile:hover { border-color: var(--naranja); }
 .bp-pie .nota { margin: 0 6px 0 0; }
 .bp-tarjeta.agregado { border-color: var(--verde); background: #f3fbf6; }
 .bp-tarjeta.agregado em { background: var(--verde); }
+
+/* Fase 6.4.3 — aviso pequeño "Subiendo imagen…" (no bloquea la pantalla) */
+.subida-fondo { position: fixed; right: 16px; bottom: 16px; z-index: 9999; display: flex; align-items: center; gap: 10px; max-width: 340px;
+  padding: 10px 14px; border-radius: 12px; background: var(--azul, #0f132e); color: #fff; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); font-size: 13px; }
+.subida-fondo b { display: block; }
+.subida-fondo small { display: block; opacity: .85; font-size: 11.5px; }
+.subida-fondo.ok { background: var(--verde, #188038); }
+.subida-giro { flex: none; width: 20px; height: 20px; border: 3px solid rgba(255, 255, 255, .35); border-top-color: var(--naranja, #fe9f31); border-radius: 50%; animation: subidaGiro .8s linear infinite; }
+@keyframes subidaGiro { to { transform: rotate(360deg); } }
+@media (max-width: 600px) { .subida-fondo { left: 12px; right: 12px; bottom: 12px; max-width: none; } }
