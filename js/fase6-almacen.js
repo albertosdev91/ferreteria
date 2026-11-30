@@ -152,8 +152,8 @@
     const m = new Map((await Datos.listar('USUARIOS')).map(u => [String(u.id), u.nombre]));
     return id => m.get(String(id)) || '';
   }
-  function miniatura(p) {
-    const u = Catalogo.imagen(p);
+  function miniatura(p, c) {
+    const u = Catalogo.imagen(p, c);
     return '<span class="mini">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
   }
   const textoUnid = p => (p && p.unidad) || 'UND';
@@ -230,22 +230,38 @@
     cont.innerHTML = '<div class="campo"><label for="' + id + '">' + (op.etiqueta || 'Agregar producto') +
       ' <small class="suave">(escriba, escanee o use el lector USB · Enter agrega)</small></label>' +
       '<input class="entrada" id="' + id + '" autocomplete="off" enterkeyhint="search" placeholder="Código, código de barras o nombre · marca después de una coma">' +
-      '<div class="l-sugerencias"></div></div>';
+      '<div class="bp-resultados"></div></div>';
     const i = $('input', cont);
-    const sug = $('.l-sugerencias', cont);
+    const sug = $('.bp-resultados', cont);
     Escaner.boton(i, { enter: true, titulo: 'Escanee el producto' });
     let lista2 = [];
-    let stock = new Map(), sucCache = '';
+    let stock = new Map(), asignados = new Map(), sucCache = null;
     const pintar = async () => {
       const q = txt(i.value);
       if (!q) { lista2 = []; sug.innerHTML = ''; return; }
       const sid = op.sucursalId();
-      if (sid !== sucCache) { stock = await Catalogo.stocks(sid); sucCache = sid; }
-      lista2 = (await Catalogo.buscar(q)).slice(0, 8);
-      sug.innerHTML = lista2.map(p => '<button type="button" class="l-sug" data-agregar="' + esc(p.id) + '">' + miniatura(p) +
-        '<span><b>' + esc(p.nombre) + '</b><small>' + esc(p.codigo) + ' · stock ' + fmt(stock.get(String(p.id)) || 0) + ' ' + esc(textoUnid(p)) +
-        '</small></span><em>+ agregar</em></button>').join('') ||
-        '<p class="nota" style="margin:6px 0 0">Ningún producto coincide.</p>';
+      if (sid !== sucCache) {
+        stock = await Catalogo.stocks(sid);
+        asignados = new Map((await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, sid))).map(x => [String(x.producto_id), x]));
+        sucCache = sid;
+      }
+      const c = await Catalogo.cargar();
+      const todos = await Catalogo.buscar(q);
+      lista2 = todos.slice(0, 12);
+      // Tarjetas como en "Buscar producto y stock": imagen, código, nombre y marca resaltada
+      sug.innerHTML = lista2.length ? '<div class="bp-tarjetas">' + lista2.map(p => {
+        const ps = asignados.get(String(p.id));
+        const asig = ps && ps.estado !== 'INACTIVO';
+        const marca = c.nombreMarca(p.marca_id);
+        const img = Catalogo.imagen(p, c);
+        return '<button type="button" class="bp-tarjeta" data-agregar="' + esc(p.id) + '">' +
+          '<span class="bp-img">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>' +
+          '<span class="bp-info"><small class="mono">' + esc(p.codigo) + '</small><b>' + esc(p.nombre) + '</b>' +
+          (marca ? '<span class="bp-marca">' + esc(marca) + '</span>' : '') +
+          '<small>' + (asig ? 'Stock ' + fmt(stock.get(String(p.id)) || 0) + ' ' + esc(textoUnid(p)) : '<span class="txt-amarillo">No asignado a la sucursal</span>') + '</small></span>' +
+          '<em>+</em></button>';
+      }).join('') + '</div>' + (todos.length > lista2.length ? '<p class="nota" style="margin:6px 0 0">Se muestran 12 de ' + todos.length + '. Escriba más para filtrar.</p>' : '')
+        : '<p class="nota" style="margin:6px 0 0">Ningún producto coincide.</p>';
     };
     let espera = null;
     i.oninput = () => { clearTimeout(espera); espera = setTimeout(pintar, 60); };
@@ -267,7 +283,7 @@
       const p = c.porId.get(String(b.dataset.agregar));
       if (p) { op.alElegir(p, 'UNIDAD', false); limpiar(); }
     });
-    return { foco: () => i.focus() };
+    return { foco: () => i.focus(), reiniciar: () => { sucCache = null; } };
   }
 
   /** Opciones de presentación de un producto: [[UNIDAD, 'Unidad'], [CAJA, 'Caja de 100']] */
@@ -604,15 +620,15 @@
         titulo: op.titulo || 'Actualizar precios de venta',
         html: (op.subtitulo ? '<div class="doc-cabeza">' + op.subtitulo + '</div>' : '') +
           '<p class="nota">El precio de adquisición cambió' + (op.aprox ? ' (valor aproximado: el exacto lo calcula el servidor al sincronizar)' : '') + '. ' +
-          '<b>Marque los productos a los que desea actualizar el precio.</b> Los precios nuevos mantienen el mismo % de ganancia y se redondean hacia arriba. ' +
-          'Los que no marque <b>conservan su precio</b>.</p>' +
+          'Los precios nuevos mantienen el mismo % de ganancia y se redondean hacia arriba.</p>' +
+          '<div class="msg msg-info"><b>Marque los productos que desea actualizar precios</b> — los que no se marquen no se actualizará el precio.</div>' +
           '<div class="filtros"><div class="campo corto"><label for="rpPaso">Redondeo</label>' + lista('rpPaso', PASOS_REDONDEO, pasoGuardado()) + '</div>' +
           '<div class="acciones-fila" style="align-self:flex-end"><button type="button" class="btn btn-chico btn-borde" data-todos="1">Marcar todos</button>' +
           '<button type="button" class="btn btn-chico btn-borde" data-todos="0">Quitar marcas</button></div></div>' +
           '<div id="rpLista"></div>' +
-          '<p class="nota" style="margin:12px 0 0"><b>Ahora no:</b> no cambia ningún precio y estos productos quedan en <b>"Precios por revisar"</b> (tarjeta en Compras y aviso en el producto) para hacerlo después.</p>' +
+          '<p class="nota" style="margin:12px 0 0">Si pulsa <b>NO Actualizar Precios Ahora</b>, ningún precio cambia y estos productos quedan marcados <b>"Revisar precios"</b> para hacerlo después.</p>' +
           '<div class="f-msg"></div>',
-        botones: [{ t: 'Ahora no', accion: () => { listo(false); } }, { t: 'Actualizar marcados', clase: 'btn-principal', accion: m => guardar(m) }]
+        botones: [{ t: 'NO Actualizar Precios Ahora', accion: () => { listo(false); } }, { t: 'Actualizar marcados', clase: 'btn-principal', accion: m => guardar(m) }]
       });
       const botonOk = $$('footer .btn', f).pop();
       const ponerBoton = () => { botonOk.textContent = marcados.size ? 'Actualizar ' + marcados.size + ' precio(s)' : 'Mantener los precios'; };
@@ -790,6 +806,13 @@
       const pagado = await pagosPorCompra();
       const pend = await pendientesDe('COMPRAS');
       const nomSuc = id => (a.sucursales.find(s => mismo(s.id, id)) || {}).nombre || '';
+      // Texto de los productos de cada compra (para buscar por código o nombre de producto)
+      const cat = await Catalogo.cargar();
+      const textoProd = new Map();
+      (await Datos.listar('COMPRAS_DETALLE')).forEach(d => {
+        const p = cat.porId.get(String(d.producto_id));
+        if (p) textoProd.set(String(d.compra_id), (textoProd.get(String(d.compra_id)) || '') + ' ' + p.codigo + ' ' + p.nombre);
+      });
       const mes = hoy().slice(0, 7);
       const delMes = compras.filter(x => !anulado(x) && String(x.fecha).slice(0, 7) === mes);
       const porPagar = compras.reduce((s, x) => s + Math.max(saldoDe(x, pagado), 0), 0);
@@ -806,7 +829,9 @@
         '<a class="tarjeta tile" href="#/cuentas-pagar"><span>Compras vencidas</span><b class="cifra' + (vencidas.length ? ' roja' : '') + '">' + vencidas.length + '</b></a>' +
         (editaPrecios() ? '<button class="tarjeta tile" data-acc="revisar"><span>Precios por revisar</span><b class="cifra' + (porRevisar ? ' amarilla' : '') + '">' + porRevisar + '</b></button>' : '') + '</div>' +
         '<div class="filtros">' + selectorHtml(fCmp, a, { todas: true }) +
-        '<div class="campo"><label for="cmBuscar">Buscar</label><input class="entrada" id="cmBuscar" value="' + esc(fCmp.buscar) + '" autocomplete="off" placeholder="Número, factura o proveedor"></div>' +
+        '<div class="campo"><label for="cmBuscar">Buscar</label><input class="entrada" id="cmBuscar" value="' + esc(fCmp.buscar) + '" autocomplete="off" placeholder="Número, factura, proveedor o producto (código o nombre)"></div>' +
+        '<div class="campo corto"><label for="cmPeriodo">Periodo</label>' + lista('cmPeriodo', [['', 'Elegir…'], ['HOY', 'Hoy'], ['SEMANA', 'Últimos 7 días'], ['MES', 'Este mes'],
+          ['MES_ANT', 'Mes pasado'], ['TODO', 'Todas las fechas']], '') + '</div>' +
         '<div class="campo corto"><label for="cmProv">Proveedor</label>' + lista('cmProv', [['', 'Todos']].concat(provs.map(p => [p.id, p.razon_social])), fCmp.proveedor) + '</div>' +
         '<div class="campo corto"><label for="cmPago">Pago</label>' + lista('cmPago', [['', 'Todos'], ['CONTADO', 'Contado'], ['CREDITO', 'Crédito']], fCmp.pago) + '</div>' +
         '<div class="campo corto"><label for="cmEstado">Estado</label>' + lista('cmEstado', [['ACTIVO', 'Vigentes'], ['ANULADO', 'Anuladas'], ['TODOS', 'Todas']], fCmp.estado) + '</div>' +
@@ -820,7 +845,7 @@
         vista = compras.filter(x => (fCmp.estado === 'TODOS' || (fCmp.estado === 'ANULADO') === anulado(x)) &&
           (!fCmp.proveedor || mismo(x.proveedor_id, fCmp.proveedor)) && (!fCmp.pago || x.tipo_pago === fCmp.pago) &&
           (!fCmp.desde || String(x.fecha).slice(0, 10) >= fCmp.desde) && (!fCmp.hasta || String(x.fecha).slice(0, 10) <= fCmp.hasta) &&
-          (!b || norm([x.numero, x.nro_doc_proveedor, nomProv(x.proveedor_id), x.observacion].join(' ')).indexOf(b) >= 0));
+          (!b || b.split(/\s+/).every(w => norm([x.numero, x.nro_doc_proveedor, nomProv(x.proveedor_id), x.observacion, textoProd.get(String(x.id))].join(' ')).indexOf(w) >= 0)));
         const cont = $('#cmLista', raiz);
         if (!compras.length) { cont.innerHTML = vacio('download', '<b>Todavía no hay compras.</b><br>Registre la mercadería que llega con <b>Nueva compra</b>.', '<button class="btn btn-principal" data-acc="nueva" style="margin-top:12px">' + icoX('mas') + 'Nueva compra</button>'); return; }
         if (!vista.length) { cont.innerHTML = vacio('search', 'Ninguna compra coincide.'); return; }
@@ -847,6 +872,16 @@
       [['cmProv', 'proveedor'], ['cmPago', 'pago'], ['cmEstado', 'estado'], ['cmDesde', 'desde'], ['cmHasta', 'hasta']].forEach(([id, k]) => {
         $('#' + id, raiz).onchange = e => { fCmp[k] = e.target.value; fCmp.limite = 50; pintar(); };
       });
+      $('#cmPeriodo', raiz).onchange = e => {
+        const h = hoy(), v = e.target.value;
+        const primeroMes = h.slice(0, 8) + '01';
+        const r = { HOY: [h, h], SEMANA: [sumarDias(h, -6), h], MES: [primeroMes, h], TODO: ['', ''],
+          MES_ANT: [sumarDias(primeroMes, -1).slice(0, 8) + '01', sumarDias(primeroMes, -1)] }[v];
+        if (!r) return;
+        fCmp.desde = r[0]; fCmp.hasta = r[1];
+        $('#cmDesde', raiz).value = r[0]; $('#cmHasta', raiz).value = r[1];
+        fCmp.limite = 50; pintar();
+      };
       enlazarSelector(raiz, fCmp, () => App.refrescarContexto());
       raiz.onclick = async ev => {
         const b = ev.target.closest('[data-acc]');
@@ -1190,7 +1225,10 @@
           (sinCosto.length > 4 ? '…' : '') + '). Su precio de adquisición no cambiará. ¿Guardar igual?', 'Guardar'))) return false;
         const enDeuda = calc.gasto > 0 && $('#cEnDeuda', m).checked;
         const unidades = calc.lineas.reduce((s, x) => s + x.unidades, 0);
-        if (!(await App.confirmar('Guardar compra', 'Entran ' + fmt(unidades) + ' unidades de ' + calc.lineas.length + ' producto(s) a ' + suc.nombre +
+        const nuevosEnSuc = calc.lineas.filter(x => { const ps = est.ps.get(String(x.p.id)); return !ps || ps.estado === 'INACTIVO'; })
+          .map(x => x.p.codigo).filter((c, i, arr) => arr.indexOf(c) === i);
+        if (!(await App.confirmar('Guardar compra', (nuevosEnSuc.length ? 'Se asignarán a ' + suc.nombre + ' (no estaban): ' + nuevosEnSuc.slice(0, 8).join(', ') + (nuevosEnSuc.length > 8 ? '…' : '') + '. ' : '') +
+          'Entran ' + fmt(unidades) + ' unidades de ' + calc.lineas.length + ' producto(s) a ' + suc.nombre +
           '. Mercadería ' + bs(calc.subtotal) + ' + transporte ' + bs(calc.gasto) + ' = ' + bs(calc.total) +
           (tipoPago === 'CREDITO' ? '. Deuda con ' + prov.razon_social + ': ' + bs(red(calc.subtotal + (enDeuda ? calc.gasto : 0), 2)) : '') + '.', 'Guardar'))) return false;
         const r = await registrosCompra({ suc: suc, proveedor: prov, fecha: fechaISO(fechaD), nroDoc: txt($('#cDoc', m).value), tipoPago: tipoPago,
@@ -1253,14 +1291,16 @@
           '<td class="num">' + (n0(d.cajas_equivalentes) ? fmt(d.cajas_equivalentes, 3) : '—') + '</td>' +
           '<td class="num">' + (n0(d.transporte_asignado) ? bs(d.transporte_asignado) : '—') + '</td><td class="num"><b>' + bs(d.costo_final_unidad) + '</b></td></tr>';
       }).join('') + '</tbody></table></div>' +
-      (pagos.length ? '<h3 class="sub-titulo">Pagos</h3><div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Fecha</th><th>Método</th><th class="num">Monto</th><th>Estado</th></tr></thead><tbody>' +
+      (pagos.length ? '<h3 class="sub-titulo">Pagos</h3><div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Fecha</th><th>Método</th><th class="num">Monto</th><th>Estado</th><th>Comprobante</th></tr></thead><tbody>' +
         pagos.map(p => '<tr' + (anulado(p) ? ' class="inactivo"' : '') + '><td class="mono">' + esc(p.numero) + '</td><td>' + fechaCorta(p.fecha) + '</td><td>' + esc(p.metodo_pago) +
-          (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num">' + bs(p.monto) + '</td><td>' + etiquetaEstadoDoc(p) + '</td></tr>').join('') + '</tbody></table></div>' : '');
+          (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num">' + bs(p.monto) + '</td><td>' + etiquetaEstadoDoc(p) + '</td>' +
+          '<td>' + botonComprobante(p) + '</td></tr>').join('') + '</tbody></table></div>' : '');
     const botones = [];
     if (!anulado(x) && saldo > 0.005) botones.push({ t: 'Registrar pago', clase: 'btn-azul', accion: () => { formPago({ compras: [x] }); } });
     if (!anulado(x)) botones.push({ t: 'Anular compra', clase: 'btn-peligro', accion: () => anularCompra(x, vigentes, det) });
     botones.push({ t: 'Cerrar', clase: 'btn-principal' });
-    modalAncho({ titulo: 'Compra ' + x.numero, html: html, botones: botones });
+    const fv = modalAncho({ titulo: 'Compra ' + x.numero, html: html, botones: botones });
+    fv.addEventListener('click', ev => accionComprobante(ev, pagos, prov, () => { fv.remove(); verCompra(x); }));
   }
 
   async function anularCompra(x, pagosVigentes, det) {
@@ -1360,11 +1400,12 @@
           if (!vista.length) { cont.innerHTML = vacio('wallet', 'No hay pagos registrados.'); return; }
           const mostrar = vista.slice(0, fCxp.limite);
           cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Número</th><th>Fecha</th><th>Proveedor</th><th>Compra</th><th>Método</th>' +
-            '<th class="num">Monto</th><th>Estado</th><th></th></tr></thead><tbody>' +
+            '<th class="num">Monto</th><th>Estado</th><th>Comprobante</th><th></th></tr></thead><tbody>' +
             mostrar.map(p => '<tr' + (anulado(p) ? ' class="inactivo"' : '') + '><td class="mono"><b>' + esc(p.numero) + '</b>' + etiquetaEnvio(pendEnvio[p.id]) + '</td><td>' + fechaCorta(p.fecha) + '</td>' +
               '<td>' + esc(nomProv(p.proveedor_id)) + '</td><td class="mono">' + esc((compraDe.get(String(p.compra_id)) || {}).numero || '') + '</td>' +
               '<td>' + esc(p.metodo_pago) + (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num"><b>' + bs(p.monto) + '</b></td>' +
               '<td>' + etiquetaEstadoDoc(p) + (anulado(p) ? '<span class="sub">' + esc(p.motivo_anulacion) + '</span>' : '') + '</td>' +
+              '<td>' + botonComprobante(p) + '</td>' +
               '<td class="acc">' + (anulado(p) ? '' : '<button class="btn btn-chico btn-peligro" data-acc="anularPago" data-id="' + esc(p.id) + '">Anular</button>') + '</td></tr>').join('') +
             '</tbody></table></div>' + (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más</button></div>' :
               '<p class="nota" style="margin-top:10px">' + vista.length + ' pago(s) · ' + bs(vista.filter(p => !anulado(p)).reduce((s, p) => s + n0(p.monto), 0)) + ' pagado.</p>');
@@ -1396,6 +1437,7 @@
       $('#cxVista', raiz).onchange = e => { fCxp.vista = e.target.value; fCxp.limite = 50; App.refrescarContexto(); };
       enlazarSelector(raiz, fCxp, () => App.refrescarContexto());
       raiz.onclick = async ev => {
+        if (await accionComprobante(ev, pagos, null, () => App.refrescarContexto())) return;
         const t = ev.target.closest('[data-vista]');
         if (t) { fCxp.vista = t.dataset.vista; return App.refrescarContexto(); }
         const b = ev.target.closest('[data-acc]');
@@ -1443,9 +1485,24 @@
         campoLista('pMetodo', 'Método de pago', metodos.length ? metodos : [['EFECTIVO', 'Efectivo']], 'EFECTIVO') +
         campo('pRef', 'Referencia', '', { ph: 'N.º de transferencia, cheque, recibo…', attrs: ' maxlength="60"' }) +
         campo('pObs', 'Observación', '', { clase: 'todo', attrs: ' maxlength="150"' }) +
+        '<div class="campo todo"><label>Imagen del comprobante <small class="suave">(opcional · ej. captura del pago por QR · necesita internet)</small></label>' +
+        '<div class="comp-fila"><span class="comp-vista" id="pCompVista"></span><button type="button" class="btn btn-borde" id="pCompBtn">' + ico('upload') + 'Elegir imagen</button>' +
+        '<button type="button" class="btn btn-icono oculto" id="pCompQuitar" title="Quitar imagen" aria-label="Quitar imagen">' + icoX('quitar') + '</button>' +
+        '<input type="file" id="pComp" accept="image/*" hidden></div>' +
+        '<span class="ayuda">Se guarda en Drive: APP-WEB › IMAGENES › PAGOS › ALMACEN, con el nombre proveedor_fecha_compra.jpg</span></div>' +
         '</div><div id="pReparto"></div><div class="f-msg"></div>',
       botones: [{ t: 'Cancelar' }, { t: 'Registrar pago', clase: 'btn-principal', accion: m => guardar(m) }]
     });
+    let comprobante = null;
+    const ponerComp = archivo => {
+      comprobante = archivo || null;
+      $('#pCompVista', f).innerHTML = comprobante ? '<img src="' + URL.createObjectURL(comprobante) + '" alt="">' : '';
+      $('#pCompQuitar', f).classList.toggle('oculto', !comprobante);
+      $('#pCompBtn', f).lastChild.textContent = comprobante ? 'Cambiar imagen' : 'Elegir imagen';
+    };
+    $('#pCompBtn', f).onclick = () => $('#pComp', f).click();
+    $('#pComp', f).onchange = e => { ponerComp(e.target.files && e.target.files[0]); e.target.value = ''; };
+    $('#pCompQuitar', f).onclick = () => ponerComp(null);
     const repartir = monto => {
       let resto = red(monto, 2);
       return compras.map(o => { const a2 = red(Math.min(resto, o.saldo), 2); resto = red(resto - a2, 2); return { x: o.x, saldo: o.saldo, monto: a2 }; }).filter(r => r.monto > 0);
@@ -1469,11 +1526,18 @@
         if (!fechaD) return mensaje(m, 'Elija la fecha del pago.');
         if (fechaD > hoy()) return mensaje(m, 'La fecha del pago no puede ser futura.');
         const reparto = repartir(monto);
+        let ruta = '';
+        if (comprobante) {
+          if (!navigator.onLine || !Sesion.actual.token) return mensaje(m, 'Necesita internet para subir la imagen. Quite la imagen para guardar el pago sin ella (la puede subir después en Cuentas por pagar → Pagos registrados).');
+          App.cargando('Subiendo la imagen del comprobante…');
+          try { ruta = await subirComprobante(comprobante, nombreComprobante(prov, fechaD, reparto[0].x)); }
+          finally { App.cargando(null); }
+        }
         const regs = [];
         for (const r of reparto) {
           regs.push({ tabla: 'PAGOS_PROVEEDORES', fila: { id: U.uuid(), numero: await Datos.numero('PPR', r.x.sucursal_id), empresa_id: r.x.empresa_id,
             sucursal_id: r.x.sucursal_id, proveedor_id: r.x.proveedor_id, compra_id: r.x.id, fecha: fechaISO(fechaD), monto: r.monto,
-            metodo_pago: $('#pMetodo', m).value, referencia: txt($('#pRef', m).value), observacion: txt($('#pObs', m).value), estado: 'ACTIVO' } });
+            metodo_pago: $('#pMetodo', m).value, referencia: txt($('#pRef', m).value), observacion: txt($('#pObs', m).value), comprobante_url: ruta, estado: 'ACTIVO' } });
         }
         await Datos.guardarVarios(regs);
         App.aviso('Pago registrado: ' + bs(monto) + (regs.length > 1 ? ' en ' + regs.length + ' compras' : ''), 'ok');
@@ -1856,6 +1920,132 @@
       filas: filas
     }]);
   }
+
+
+  // ============================================================
+  //  COMPROBANTES DE PAGO (imagen en Drive: APP-WEB › IMAGENES › PAGOS › ALMACEN)
+  // ============================================================
+  const CARPETA_PAGOS = 'IMAGENES/PAGOS/ALMACEN';
+  const nombreSeguro = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9-]+/g, '');
+  /** proveedor + fecha del pago + código de la compra → "DistribuidoraAndina_2026-11-29_CMP-RICH02-D02-000001" */
+  const nombreComprobante = (prov, fecha, compra) => [nombreSeguro(prov ? prov.razon_social : 'SinProveedor') || 'Proveedor', fecha, compra.numero].join('_');
+
+  /** Achica la foto (máx. 1600 px) y la convierte a JPG. */
+  async function imagenJpg(archivo) {
+    if (!/^image\//.test(archivo.type)) throw new Error('Elija una imagen (JPG o PNG).');
+    const url = URL.createObjectURL(archivo);
+    try {
+      const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo leer la imagen.')); i.src = url; });
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+      const g = cv.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      g.drawImage(img, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.82));
+      return await new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => mal(new Error('No se pudo leer la imagen.')); r.readAsDataURL(blob); });
+    } finally { URL.revokeObjectURL(url); }
+  }
+  /** Sube la imagen a Drive (necesita internet). Devuelve la ruta guardada. */
+  async function subirComprobante(archivo, nombre) {
+    const datos = await imagenJpg(archivo);
+    let r;
+    try {
+      r = await Api.llamar('subirArchivo', { carpeta: CARPETA_PAGOS, nombre: nombre, tipo: 'image/jpeg', datos: datos }, Sesion.actual.token, { segundos: 120 });
+    } catch (e) {
+      if (e.codigo === 'ACCION') throw new Error('El servidor todavía no acepta comprobantes: actualice Api.gs (2.9) y haga una nueva versión de la implementación.');
+      throw e;
+    }
+    await Sesion.local.guardarDelServidor({ ARCHIVOS: [r.archivo] }, false);
+    return r.ruta;
+  }
+  async function urlArchivo(ruta) {
+    const a = await Datos.obtener('ARCHIVOS', ruta);
+    return a && a.archivo_id ? { img: 'https://lh3.googleusercontent.com/d/' + a.archivo_id, drive: 'https://drive.google.com/file/d/' + a.archivo_id + '/view' } : null;
+  }
+  function botonComprobante(p) {
+    if (p.comprobante_url) return '<button type="button" class="btn btn-chico btn-borde" data-comp-ver="' + esc(p.id) + '">' + icoX('ojo') + 'Ver pago</button>';
+    return anulado(p) ? '<span class="suave">—</span>' : '<button type="button" class="btn btn-chico btn-borde" data-comp-subir="' + esc(p.id) + '">' + ico('upload') + 'Subir</button>';
+  }
+  /** Maneja los botones "Ver pago" / "Subir". Devuelve true si atendió el clic. */
+  async function accionComprobante(ev, pagos, prov, alSubir) {
+    const ver = ev.target.closest('[data-comp-ver]'), sub = ev.target.closest('[data-comp-subir]');
+    if (!ver && !sub) return false;
+    ev.stopPropagation();
+    const p = pagos.find(x => mismo(x.id, (ver || sub).dataset.compVer || (ver || sub).dataset.compSubir));
+    if (!p) return true;
+    if (ver) {
+      const u = await urlArchivo(p.comprobante_url);
+      App.modal({ titulo: 'Comprobante · ' + p.numero, html: u ? '<div class="comp-grande"><img src="' + esc(u.img) + '" alt="Comprobante del pago" onerror="this.replaceWith(document.createTextNode(\'No se pudo cargar la imagen.\'))"></div>' +
+        '<p class="nota" style="margin-top:10px">' + esc(p.comprobante_url) + ' · <a href="' + esc(u.drive) + '" target="_blank" rel="noopener">Abrir en Drive</a></p>'
+        : '<p>La imagen todavía no llegó a este equipo. Sincronice e intente de nuevo.</p>' });
+      return true;
+    }
+    if (!navigator.onLine || !Sesion.actual.token) { App.aviso('Necesita internet para subir la imagen.', 'error'); return true; }
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*';
+    input.onchange = async () => {
+      const archivo = input.files && input.files[0];
+      if (!archivo) return;
+      try {
+        App.cargando('Subiendo la imagen del comprobante…');
+        const compra = await Datos.obtener('COMPRAS', p.compra_id) || { numero: p.numero };
+        const pr = prov || (p.proveedor_id ? await Datos.obtener('PROVEEDORES', p.proveedor_id) : null);
+        const ruta = await subirComprobante(archivo, nombreComprobante(pr, String(p.fecha).slice(0, 10), compra));
+        await Datos.guardar('PAGOS_PROVEEDORES', { id: p.id, comprobante_url: ruta });
+        App.aviso('Comprobante guardado', 'ok');
+        if (alSubir) alSubir();
+      } catch (e) { App.aviso(e.message || String(e), 'error', 7); }
+      finally { App.cargando(null); }
+    };
+    input.click();
+    return true;
+  }
+
+  // ============================================================
+  //  Etiqueta "Revisar precios" en Productos de la sucursal y en Buscar producto y stock
+  //  (se agrega sobre lo que dibuja fase5-productos.js, sin cambiar ese archivo)
+  // ============================================================
+  let porRevisar = null;   // Set de "sucursal|producto"
+  window.addEventListener('datos-actualizados', () => { porRevisar = null; });
+  window.addEventListener('pendientes-cambiaron', () => { porRevisar = null; });
+  async function marcasRevisar() {
+    if (!porRevisar) porRevisar = new Set((await Datos.listar('PRODUCTOS_SUCURSAL', x => x.revisar_precios === 'SI' && x.estado !== 'INACTIVO'))
+      .map(x => x.sucursal_id + '|' + x.producto_id + '|' + x.id));
+    return porRevisar;
+  }
+  const ETQ_REVISAR = '<span class="etiqueta revisar" title="El precio de adquisición cambió con una compra">Revisar precios</span>';
+  let decorando = false;
+  async function decorarRevisar() {
+    if (decorando || !Sesion.actual) return;
+    const pantalla = App.actual();
+    if (pantalla !== 'productos-sucursal' && pantalla !== 'buscar') return;
+    decorando = true;
+    try {
+      const marcas = Array.from(await marcasRevisar());
+      if (!marcas.length) return;
+      if (pantalla === 'productos-sucursal') {
+        const psIds = new Set(marcas.map(k => k.split('|')[2]));
+        $$('#psLista tr[data-acc="editar"]').forEach(tr => {
+          if (!psIds.has(tr.dataset.id) || $('.etiqueta.revisar', tr)) return;
+          const b = $('td:nth-child(2) b', tr);
+          if (b) b.insertAdjacentHTML('afterend', ' ' + ETQ_REVISAR);
+        });
+      } else {
+        const suc = App.contexto.sucursal;
+        if (!suc) return;
+        const prods = new Set(marcas.filter(k => k.split('|')[0] === String(suc.id)).map(k => k.split('|')[1]));
+        $$('.prod-tarjeta[data-id]').forEach(t => {
+          if (!prods.has(t.dataset.id) || $('.etiqueta.revisar', t)) return;
+          const b = $('.prod-info b', t);
+          if (b) b.insertAdjacentHTML('beforeend', ' ' + ETQ_REVISAR);
+        });
+      }
+    } finally { decorando = false; }
+  }
+  let esperaDecorar = null;
+  new MutationObserver(() => { clearTimeout(esperaDecorar); esperaDecorar = setTimeout(decorarRevisar, 80); })
+    .observe(document.documentElement, { childList: true, subtree: true });
 
   // ============================================================
   //  "Ajustar stock" y "Registrar compra" dentro de Productos de la sucursal → Editar
