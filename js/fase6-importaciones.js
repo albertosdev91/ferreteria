@@ -302,7 +302,7 @@
     if (caja !== undefined) d.precio_caja = caja;
     if (upc === 1 && n0(d.precio_caja) > 0 && n0(p.unidades_por_caja) <= 1) avisos.push('el producto no tiene "unidades por caja": el precio de caja queda por 1 unidad');
     const fin = k => (k in d ? n0(d[k]) : n0(ps && ps[k]));
-    if (fin('precio_mayor') > 0 && !(fin('cantidad_min_mayor') > 0)) errores.push('Tiene precio por mayor pero falta "Mayor desde"');
+    if (fin('precio_mayor') > 0 && !(fin('cantidad_min_mayor') > 0)) avisos.push('precio por mayor sin "Mayor desde" (opcional): puede indicarlo después en el producto');
     if (fin('precio_mayor') > 0 && fin('precio_unidad') > 0 && fin('precio_mayor') > fin('precio_unidad')) avisos.push('el precio por mayor es más alto que el de unidad');
     const costo = 'costo_promedio' in d ? n0(d.costo_promedio) : n0(ps && ps.costo_promedio);
     if (costo > 0) {
@@ -842,7 +842,7 @@
       'Ejemplo: contó 12 cajas → Presentación CAJA, Stock contado 12. Contó 7 unidades sueltas → UNIDAD, 7. (Si tiene cajas y sueltas, sume todo en unidades.)',
       'Solo productos asignados a esta sucursal. Se compara con el stock del sistema al importar y se registra un ajuste con la diferencia.',
       'La columna "Nombre" es solo de referencia.'],
-    PRECIOS: ['PRECIOS: Código y los precios. Precio unidad · Precio mayor (por unidad) + "Mayor desde" (desde cuántas unidades vale) · Caja cerrada (precio de UNA unidad al vender la caja completa).',
+    PRECIOS: ['PRECIOS: Código y los precios. Precio unidad · Precio mayor (por unidad) + "Mayor desde" (opcional: desde cuántas unidades vale) · Caja cerrada (precio de UNA unidad al vender la caja completa).',
       'Celda vacía = el precio no cambia. 0 o "-" = quitar el precio. Solo productos asignados a esta sucursal.',
       'La columna "Nombre" es solo de referencia.'],
     UBICACIONES: ['UBICACIONES: Código y Ubicación (ej. Pasillo 3 - Estante B). Escriba "-" para borrar una ubicación.',

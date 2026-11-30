@@ -2052,25 +2052,15 @@
           tiles.insertAdjacentHTML('beforeend', '<button type="button" class="tarjeta tile tile-revisar' + (filtroRevisar ? ' elegida' : '') + '" data-f6-revisar="1">' +
             '<span>Precios por revisar</span><b class="cifra' + (deSuc.length ? ' amarilla' : '') + '">' + deSuc.length + '</b></button>');
         }
+        if (filtroRevisar) {
+          if (!$('.f6-filtro-revisar', lista2)) await pintarRevisar(lista2, sucId, deSuc);
+          return;
+        }
         $$('tr[data-acc="editar"]', lista2).forEach(tr => {
-          const marcado = psIds.has(tr.dataset.id);
-          if (filtroRevisar) tr.style.display = marcado ? '' : 'none';
-          if (!marcado || $('.etiqueta.revisar', tr)) return;
+          if (!psIds.has(tr.dataset.id) || $('.etiqueta.revisar', tr)) return;
           const b = $('td:nth-child(2) b', tr);
           if (b) b.insertAdjacentHTML('afterend', ' ' + ETQ_REVISAR);
         });
-        if (filtroRevisar) {
-          // Con el filtro se cargan todas las filas (botón "Mostrar más" de la lista)
-          const mas = $('[data-acc="mas"]', lista2);
-          if (mas) { mas.click(); return; }
-          if (!$('.f6-filtro-revisar', raiz)) {
-            lista2.insertAdjacentHTML('beforebegin', '<div class="msg msg-aviso f6-filtro-revisar"><b>Mostrando solo los ' + deSuc.length + ' producto(s) con precios por revisar.</b> ' +
-              (editaPrecios() && deSuc.length ? '<button type="button" class="btn btn-chico btn-azul" data-f6-revisar="abrir">Actualizar precios</button> ' : '') +
-              '<button type="button" class="btn btn-chico btn-borde" data-f6-revisar="0">Quitar filtro</button></div>');
-          }
-          const nota = $('p.nota', lista2);
-          if (nota) nota.textContent = deSuc.length + ' producto(s) con precios por revisar.';
-        }
       } else {
         const suc = App.contexto.sucursal;
         if (!suc || !marcas.length) return;
@@ -2096,15 +2086,48 @@
         if (!cambios.length) { App.aviso('No hay precios por revisar.', 'info'); return; }
         return revisarPrecios(cambios, { titulo: 'Precios por revisar (' + cambios.length + ')' });
       }
-      const activar = b.dataset.f6Revisar === '0' ? false : !filtroRevisar;
-      const sel = $('#psVista');
-      if (activar && sel && sel.value !== 'TODOS') { sel.value = 'TODOS'; sel.dispatchEvent(new Event('change', { bubbles: true })); }   // ver todos los asignados
-      filtroRevisar = activar;
+      filtroRevisar = b.dataset.f6Revisar === '0' ? false : !filtroRevisar;
+      if (filtroRevisar) {
+        // Se dibuja al momento una lista corta solo con esos productos (sin volver a cargar la pantalla)
+        const tile = $('[data-f6-revisar="1"]');
+        if (tile) { $$('.tile.elegida', tile.parentElement).forEach(t => t.classList.remove('elegida')); tile.classList.add('elegida'); }
+        const lista2 = $('#psLista');
+        if (lista2) {
+          const sucId = String(await sucursalVistaPS());
+          await pintarRevisar(lista2, sucId, Array.from(await marcasRevisar()).filter(k => k.split('|')[0] === sucId));
+        }
+        return;
+      }
       return App.refrescarContexto();
     }
     if (ev.target.closest('[data-vista]')) filtroRevisar = false;   // otra tarjeta de la pantalla
   }, true);
   document.addEventListener('change', ev => { if (ev.target && ['psVista', 'psSuc', 'psEmp'].indexOf(ev.target.id) >= 0) filtroRevisar = false; }, true);
+  document.addEventListener('input', ev => { if (ev.target && ev.target.id === 'psBuscar') filtroRevisar = false; }, true);
+
+  /** Lista de "Precios por revisar" dentro de Productos de la sucursal (las filas abren el producto como siempre). */
+  async function pintarRevisar(lista2, sucId, claves) {
+    const c = await Catalogo.cargar();
+    const ids = new Set(claves.map(k => k.split('|')[2]));
+    const filas = (await Datos.listar('PRODUCTOS_SUCURSAL', x => ids.has(String(x.id))))
+      .map(ps => ({ ps: ps, p: c.porId.get(String(ps.producto_id)) })).filter(x => x.p).sort((a, b) => porNombre(a.p, b.p));
+    const stock = await Catalogo.stocks(sucId);
+    const costos = rol() !== 'VENDEDOR';
+    const precio = v => n0(v) > 0 ? bs(v) : '<span class="suave">—</span>';
+    lista2.innerHTML = '<div class="msg msg-aviso f6-filtro-revisar"><b>Precios por revisar: ' + filas.length + ' producto(s).</b> ' +
+      'El precio de adquisición cambió con una compra. ' + (editaPrecios() && filas.length ? '<button type="button" class="btn btn-chico btn-azul" data-f6-revisar="abrir">Actualizar precios</button> ' : '') +
+      '<button type="button" class="btn btn-chico btn-borde" data-f6-revisar="0">Ver todos los productos</button></div>' +
+      (!filas.length ? vacio('check', 'No hay productos con precios por revisar en esta sucursal. ✔') :
+        '<div class="tabla-env f6-tabla-revisar"><table class="tabla"><thead><tr><th></th><th>Producto</th><th class="num">Stock</th>' +
+        (costos ? '<th class="num">P. adquisición</th>' : '') + '<th class="num">P. unidad</th><th class="num">P. mayor</th><th class="num">P. caja</th><th></th></tr></thead><tbody>' +
+        filas.map(x => '<tr class="clic" data-acc="editar" data-id="' + esc(x.ps.id) + '"><td style="width:52px">' + miniatura(x.p) + '</td>' +
+          '<td><b>' + esc(x.p.nombre) + '</b> ' + ETQ_REVISAR + '<span class="sub">' + esc(x.p.codigo) + (txt(x.ps.ubicacion) ? ' · 📍 ' + esc(x.ps.ubicacion) : '') + '</span></td>' +
+          '<td class="num"><b>' + fmt(stock.get(String(x.p.id)) || 0) + '</b><span class="sub">' + esc(textoUnid(x.p)) + '</span></td>' +
+          (costos ? '<td class="num">' + (n0(x.ps.costo_promedio) ? bs(red(n0(x.ps.costo_promedio), 2)) : '—') + '</td>' : '') +
+          '<td class="num">' + precio(x.ps.precio_unidad) + '</td><td class="num">' + precio(x.ps.precio_mayor) + '</td><td class="num">' + precio(x.ps.precio_caja) + '</td>' +
+          '<td class="acc"><button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(x.ps.id) + '">Editar</button></td></tr>').join('') +
+        '</tbody></table></div>');
+  }
   let esperaDecorar = null;
   new MutationObserver(() => { clearTimeout(esperaDecorar); esperaDecorar = setTimeout(decorarRevisar, 80); })
     .observe(document.documentElement, { childList: true, subtree: true });
