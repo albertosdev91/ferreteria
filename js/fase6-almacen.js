@@ -236,6 +236,9 @@
     Escaner.boton(i, { enter: true, titulo: 'Escanee el producto' });
     let lista2 = [];
     let stock = new Map(), asignados = new Map(), sucCache = null;
+    const PASO = 24;
+    let limite = PASO;
+    const agregados = new Set();   // productos agregados desde esta búsqueda (se marcan con ✓)
     const pintar = async () => {
       const q = txt(i.value);
       if (!q) { lista2 = []; sug.innerHTML = ''; return; }
@@ -247,25 +250,30 @@
       }
       const c = await Catalogo.cargar();
       const todos = await Catalogo.buscar(q);
-      lista2 = todos.slice(0, 12);
+      lista2 = todos.slice(0, limite);
       // Tarjetas como en "Buscar producto y stock": imagen, código, nombre y marca resaltada
       sug.innerHTML = lista2.length ? '<div class="bp-tarjetas">' + lista2.map(p => {
         const ps = asignados.get(String(p.id));
         const asig = ps && ps.estado !== 'INACTIVO';
         const marca = c.nombreMarca(p.marca_id);
         const img = Catalogo.imagen(p, c);
-        return '<button type="button" class="bp-tarjeta" data-agregar="' + esc(p.id) + '" title="Agregar a la compra">' +
+        const ya = agregados.has(String(p.id));
+        return '<button type="button" class="bp-tarjeta' + (ya ? ' agregado' : '') + '" data-agregar="' + esc(p.id) + '" title="Agregar a la lista">' +
           '<span class="bp-img">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>' +
           '<span class="bp-info"><b>' + esc(p.nombre) + '</b><small><span class="mono">' + esc(p.codigo) + '</span>' +
           (marca ? ' <span class="bp-marca">' + esc(marca) + '</span>' : '') + '</small>' +
           '<small>' + (asig ? 'Stock ' + fmt(stock.get(String(p.id)) || 0) + ' ' + esc(textoUnid(p)) : '<span class="txt-amarillo">No asignado a la sucursal</span>') + '</small></span>' +
-          '<em>+</em></button>';
-      }).join('') + '</div>' + (todos.length > lista2.length ? '<p class="nota" style="margin:6px 0 0">Se muestran 12 de ' + todos.length + '. Escriba más para filtrar.</p>' : '')
+          '<em>' + (ya ? '✓' : '+') + '</em></button>';
+      }).join('') + '</div>' +
+        '<div class="bp-pie"><span class="nota">' + (todos.length > lista2.length ? 'Se muestran ' + lista2.length + ' de ' + todos.length + '.' : todos.length + ' producto(s).') + '</span>' +
+        (todos.length > lista2.length ? '<button type="button" class="btn btn-chico btn-borde" data-bp-mas="1">Mostrar ' + Math.min(PASO, todos.length - lista2.length) + ' más</button>' +
+          '<button type="button" class="btn btn-chico btn-borde" data-bp-mas="todos">Mostrar todos (' + todos.length + ')</button>' : '') +
+        '<button type="button" class="btn btn-chico btn-borde" data-bp-limpiar="1">Cerrar búsqueda</button></div>'
         : '<p class="nota" style="margin:6px 0 0">Ningún producto coincide.</p>';
     };
     let espera = null;
-    i.oninput = () => { clearTimeout(espera); espera = setTimeout(pintar, 60); };
-    const limpiar = () => { i.value = ''; lista2 = []; sug.innerHTML = ''; i.focus(); };
+    i.oninput = () => { limite = PASO; agregados.clear(); clearTimeout(espera); espera = setTimeout(pintar, 60); };
+    const limpiar = () => { i.value = ''; lista2 = []; limite = PASO; agregados.clear(); sug.innerHTML = ''; i.focus(); };
     i.onkeydown = async ev => {
       if (ev.key === 'Escape') { limpiar(); return; }
       if (ev.key !== 'Enter') return;
@@ -277,11 +285,21 @@
       if (txt(i.value)) App.aviso(lista2.length ? 'Elija el producto de la lista.' : 'No se encontró «' + txt(i.value) + '».', 'info');
     };
     sug.addEventListener('click', async ev => {
+      const m = ev.target.closest('[data-bp-mas]');
+      if (m) { limite = m.dataset.bpMas === 'todos' ? 100000 : limite + PASO; const t = $('.bp-tarjetas', sug); const y = t ? t.scrollTop : 0; await pintar(); const t2 = $('.bp-tarjetas', sug); if (t2) t2.scrollTop = y; return; }
+      if (ev.target.closest('[data-bp-limpiar]')) { limpiar(); return; }
       const b = ev.target.closest('[data-agregar]');
       if (!b) return;
       const c = await Catalogo.cargar();
       const p = c.porId.get(String(b.dataset.agregar));
-      if (p) { op.alElegir(p, 'UNIDAD', false); limpiar(); }
+      if (!p) return;
+      // Clic en un recuadro: se agrega y la búsqueda queda abierta para agregar otros
+      op.alElegir(p, 'UNIDAD', false);
+      agregados.add(String(p.id));
+      b.classList.add('agregado');
+      const em = $('em', b);
+      if (em) em.textContent = '✓';
+      App.aviso('Agregado: ' + p.nombre, 'ok', 2);
     });
     return { foco: () => i.focus(), reiniciar: () => { sucCache = null; } };
   }
