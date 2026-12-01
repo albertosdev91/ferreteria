@@ -153,3 +153,9 @@
 .mc-muestra { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--borde); vertical-align: -2px; margin-right: 5px; }
 .mc-vista { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--borde); border-radius: 10px; background: #fafbfd; }
 .mc-vista .mc-prev { font-size: 14px; padding: 3px 10px; }
+.mc-acciones { margin-left: auto; align-self: flex-end; }
+/* Fase 7.2.2: elegir empresa / sucursal en un documento nuevo */
+.dv-donde { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.dv-donde label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--suave); font-weight: 600; }
+.dv-donde select.entrada { min-height: 34px; padding: 4px 8px; font-size: 13.5px; min-width: 170px; }
+@media (max-width: 700px) { .dv-donde { width: 100%; } .dv-donde label { flex: 1 1 140px; } .dv-donde select.entrada { min-width: 0; width: 100%; } }
