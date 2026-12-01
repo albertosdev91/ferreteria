@@ -482,10 +482,24 @@
         (base.fecha_vencimiento && String(base.fecha_vencimiento).slice(0, 10) < hoy() ? ' <b class="txt-rojo">Esa cotización venció el ' + fechaCorta(base.fecha_vencimiento) + ': revise los precios.</b>' : '') + '</div>' : '';
     const valorCli = est.cliente ? est.cliente.razon_social : (base && base.cliente_nombre && base.cliente_nombre !== 'Cliente general' ? base.cliente_nombre : '');
 
+    // Fase 7.2.2: en un documento NUEVO se elige la empresa (solo AG) y la sucursal
+    let alcanceDonde = null, dondeHtml = '';
+    if (modo === 'NUEVO') {
+      alcanceDonde = await F6.alcance();
+      const emps = alcanceDonde.empresas.filter(e => e.estado !== 'INACTIVO' || mismo(e.id, suc.empresa_id));
+      const sucsE = alcanceDonde.sucursales.filter(s => mismo(s.empresa_id, suc.empresa_id)).sort(ordenSuc);
+      const verEmp = esAG() && emps.length > 1;
+      if (verEmp || sucsE.length > 1) {
+        dondeHtml = '<div class="dv-donde">' +
+          (verEmp ? '<label>Empresa' + lista('dEmp', emps.map(e => [e.id, e.nombre]), suc.empresa_id) + '</label>' : '') +
+          '<label>Sucursal' + lista('dSuc', sucsE.map(s => [s.id, s.nombre + (s.es_central === 'SI' ? ' (central)' : '')]), suc.id) + '</label></div>';
+      }
+    }
+
     const f = modalAncho({
       titulo: titulo, cerrable: false,
       html: '<div class="dv-cabeza"><div class="dv-emp">' + (logo ? '<img src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') +
-        '<span><b>' + esc(empresa.nombre || '') + '</b><small>' + esc(suc.nombre) + '</small></span></div>' +
+        '<span><b>' + esc(empresa.nombre || '') + '</b><small>' + esc(suc.nombre) + '</small></span></div>' + dondeHtml +
         '<div class="dv-doc"><b>' + (esCot ? 'COTIZACIÓN' : 'NOTA DE VENTA') + '</b><small>N.º: se asigna al guardar · ' + fechaCorta(hoy()) + '</small>' +
         '<small>Atiende: ' + esc(Sesion.actual.nombre || '') + '</small></div></div>' + avisoModo +
         '<div class="dv-datos">' +
@@ -564,6 +578,38 @@
       elegirCliente(clientes.find(x => mismo(x.id, id)));
     };
     infoCli();
+
+    // ---------- Fase 7.2.2: cambiar empresa / sucursal (documento nuevo) ----------
+    if (op.pre) {
+      const pr = op.pre;
+      if (pr.clienteId) est.cliente = clientes.find(x => mismo(x.id, pr.clienteId)) || null;
+      iCli.value = pr.cliTexto || '';
+      iNit.value = pr.nit || '';
+      $('#dCom', f).value = pr.com || '';
+      $('#dObs', f).value = pr.obs || '';
+      if (pr.com || pr.obs) $('.dv-notas', f).open = true;
+      if (pr.dias != null && $('#dDias', f)) $('#dDias', f).value = pr.dias;
+      infoCli();
+    }
+    const selEmp = $('#dEmp', f), selSuc = $('#dSuc', f);
+    const cambiarDonde = async (empId, sucId) => {
+      const volver = () => { if (selEmp) selEmp.value = suc.empresa_id; if (selSuc) selSuc.value = suc.id; };
+      const nueva = sucId ? alcanceDonde.sucursales.find(s => mismo(s.id, sucId))
+        : alcanceDonde.sucursales.filter(s => mismo(s.empresa_id, empId)).sort(ordenSuc)[0];
+      if (!nueva) { App.aviso('Esa empresa no tiene sucursales activas.', 'error'); volver(); return; }
+      if (mismo(nueva.id, suc.id)) return;
+      if (est.lineas.length && !(await App.confirmar('Cambiar de sucursal', 'Los precios y el stock son de cada sucursal: se quitarán los ' + est.lineas.length +
+        ' producto(s) cargados y tendrá que agregarlos de nuevo. ¿Cambiar a ' + nueva.nombre + '?', 'Cambiar'))) { volver(); return; }
+      const mismaEmp = mismo(nueva.empresa_id, suc.empresa_id);
+      const pre = { com: $('#dCom', f).value, obs: $('#dObs', f).value, dias: $('#dDias', f) ? $('#dDias', f).value : null };
+      if (mismaEmp) Object.assign(pre, { clienteId: est.cliente ? est.cliente.id : '', cliTexto: iCli.value, nit: iNit.value });
+      f.remove();
+      editorDocumento({ tipo: op.tipo, suc: nueva, modo: 'NUEVO', pre: pre });
+      if (!mismaEmp) App.aviso('Empresa cambiada: elija de nuevo el cliente (los clientes son de cada empresa).', 'info', 5);
+    };
+    if (selEmp) selEmp.onchange = () => cambiarDonde(selEmp.value, '');
+    if (selSuc) selSuc.onchange = () => cambiarDonde('', selSuc.value);
+
     const dDias = $('#dDias', f);
     const ponerHasta = () => { if (!dDias) return; const d = parseInt(dDias.value, 10); $('#dHasta', f).textContent = d >= 0 ? 'Hasta el ' + fechaCorta(sumarDias(hoy(), d)) : 'Escriba los días'; };
     if (dDias) { dDias.oninput = ponerHasta; ponerHasta(); }
