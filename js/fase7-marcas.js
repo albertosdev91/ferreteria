@@ -1,13 +1,14 @@
 /**
  * ============================================================
- *  FASE 7.2: COLORES DE LAS MARCAS
+ *  FASE 7.2: MARCAS (crear, editar y colores)
  * ============================================================
  *  Cada marca puede tener 2 colores: fondo y texto (MARCAS.color_fondo y
  *  MARCAS.color_texto). Las etiquetas de marca (.bp-marca) de TODA la app
  *  se pintan solas con esos colores. Si solo tiene fondo, el texto se elige
  *  solo (blanco u oscuro) para que se lea.
  *
- *  Pantalla: #/marcas  (Productos → Colores de marcas) · ADMIN_GENERAL y ADMINISTRADOR.
+ *  Pantalla: #/marcas  (Productos → Marcas) · ADMIN_GENERAL y ADMINISTRADOR.
+ *  Fase 7.2.1: desde ahí también se CREAN y EDITAN las marcas (nombre, colores, estado).
  *  Las marcas son del catálogo GENERAL: el cambio se ve en todas las empresas.
  * ============================================================
  */
@@ -21,7 +22,7 @@
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const RX = /^#[0-9a-f]{6}$/i;
   const txt = v => String(v == null ? '' : v).trim();
-  const norm = v => txt(v).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const norm = v => txt(v).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const color = v => (RX.test(txt(v)) ? txt(v).toLowerCase() : '');
 
   // ---------- Menú ----------
@@ -29,7 +30,7 @@
     const g = App.MENU.find(x => x.items.some(it => it.id === 'buscar'));
     if (g && !App.itemMenu('marcas')) {
       const i = g.items.findIndex(it => it.id === 'buscar');
-      g.items.splice(i, 0, { id: 'marcas', t: 'Colores de marcas', i: 'book', roles: [AG, ADM] });
+      g.items.splice(i, 0, { id: 'marcas', t: 'Marcas', i: 'book', roles: [AG, ADM] });
     }
   })();
 
@@ -73,7 +74,7 @@
   window.addEventListener('hashchange', () => { if (!mapa.size) cargarMapa(); });
 
   // ============================================================
-  //  PANTALLA: COLORES DE MARCAS
+  //  PANTALLA: MARCAS (crear, editar, colores, activar / desactivar)
   // ============================================================
   /** Color sugerido (fijo para cada nombre): tonos distintos, fáciles de leer. */
   function sugerido(nombre) {
@@ -88,101 +89,149 @@
     const f = n => Math.round(255 * (ll - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))))).toString(16).padStart(2, '0');
     return '#' + f(0) + f(8) + f(4);
   }
+  const esAdm = () => Sesion.actual.rol === ADM;
+  /** Estilo de la etiqueta de vista previa. */
+  function estiloPrev(f, t) {
+    const fondo = f || 'var(--naranja)';
+    return 'background:' + fondo + ';border-color:' + fondo + ';color:' + (t || App.textoSobre(f || '#fe9f31'));
+  }
+  const etqEstado = m => m.estado === 'INACTIVO' ? '<span class="etiqueta roja">Inactiva</span>' : '<span class="etiqueta verde">Activa</span>';
+  async function pendientesMarcas() {
+    const p = {};
+    (await Sesion.local.salida()).filter(x => x.tabla === 'MARCAS').forEach(x => { p[x.clave] = x.estado; });
+    return p;
+  }
 
-  const fMar = { buscar: '', solo: '' };
+  const fMar = { buscar: '', estado: 'ACTIVO' };
 
   App.pantalla('marcas', {
     refrescar: true,
     async render(el) {
       const raiz = document.createElement('div');
       el.appendChild(raiz);
-      const marcas = (await Datos.listar('MARCAS', x => x.estado !== 'INACTIVO')).sort((a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es'));
-      const cambios = new Map();   // id → { color_fondo, color_texto }
-      const valor = (m, k) => cambios.has(String(m.id)) && k in cambios.get(String(m.id)) ? cambios.get(String(m.id))[k] : color(m[k]);
+      const marcas = (await Datos.listar('MARCAS')).sort((a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es'));
+      const usos = new Map();
+      (await Datos.listar('PRODUCTOS')).forEach(p => { if (p.marca_id) usos.set(String(p.marca_id), (usos.get(String(p.marca_id)) || 0) + 1); });
+      const pend = await pendientesMarcas();
 
-      raiz.innerHTML = '<div class="titulo"><div><h1>Colores de marcas</h1><p>Elija el color de <b>fondo</b> y de <b>letra</b> de la etiqueta de cada marca. ' +
-        'Si deja la letra en <b>Automático</b>, se elige blanca u oscura para que se lea.</p></div>' +
-        '<div class="acciones-fila"><button class="btn btn-borde" data-acc="sugerir">' + ico('sync') + 'Sugerir colores a las que no tienen</button>' +
-        '<button class="btn btn-principal" data-acc="guardar" disabled>Guardar cambios</button></div></div>' +
-        (Sesion.actual.rol === ADM ? '<div class="msg msg-aviso">Las marcas son del <b>catálogo general</b>: los colores se verán en <b>todas las empresas</b>.</div>' : '') +
+      raiz.innerHTML = '<div class="titulo"><div><h1>Marcas</h1><p>Marcas del <b>catálogo general</b>. Cada una puede tener su color de <b>fondo</b> y de <b>letra</b>: ' +
+        'así sus etiquetas se distinguen en toda la app.</p></div>' +
+        '<div class="acciones-fila"><button class="btn btn-borde" data-acc="sugerir">' + ico('sync') + 'Sugerir colores</button>' +
+        '<button class="btn btn-principal" data-acc="nueva">' + ico('book') + 'Nueva marca</button></div></div>' +
+        (esAdm() ? '<div class="msg msg-aviso">Las marcas son del <b>catálogo general</b>: los cambios se ven en <b>todas las empresas</b>.</div>' : '') +
         '<div class="filtros"><div class="campo"><label for="mcBuscar">Buscar</label><input class="entrada" id="mcBuscar" autocomplete="off" placeholder="Nombre de la marca" value="' + esc(fMar.buscar) + '"></div>' +
-        '<div class="campo corto"><label for="mcSolo">Mostrar</label><select class="entrada" id="mcSolo">' +
-        [['', 'Todas'], ['SIN', 'Sin colores'], ['CON', 'Con colores']].map(o => '<option value="' + o[0] + '"' + (fMar.solo === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
+        '<div class="campo corto"><label for="mcEstado">Mostrar</label><select class="entrada" id="mcEstado">' +
+        [['ACTIVO', 'Activas'], ['INACTIVO', 'Inactivas'], ['SIN', 'Sin colores'], ['TODAS', 'Todas']].map(o => '<option value="' + o[0] + '"' + (fMar.estado === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
         '</select></div></div><div id="mcLista"></div>';
 
-      const fila = m => {
-        const f = valor(m, 'color_fondo'), t = valor(m, 'color_texto');
-        const prev = 'background:' + (f || 'var(--naranja)') + ';color:' + (t || App.textoSobre(f || '#fe9f31')) + ';border-color:' + (f || 'var(--naranja)');
-        return '<tr data-id="' + esc(m.id) + '"' + (cambios.has(String(m.id)) ? ' class="mc-cambiada"' : '') + '><td><b>' + esc(m.nombre) + '</b></td>' +
-          '<td><span class="bp-marca mc-prev" data-mc="1" style="' + prev + '">' + esc(m.nombre) + '</span></td>' +
-          '<td><div class="mc-color"><input type="color" data-k="color_fondo" value="' + esc(f || '#fe9f31') + '" aria-label="Fondo de ' + esc(m.nombre) + '">' +
-          '<span class="mono">' + esc(f || 'normal') + '</span></div></td>' +
-          '<td><div class="mc-color"><input type="color" data-k="color_texto" value="' + esc(t || '#ffffff') + '" aria-label="Letra de ' + esc(m.nombre) + '"' + (t ? '' : ' disabled') + '>' +
-          '<label class="check chico"><input type="checkbox" data-auto' + (t ? '' : ' checked') + '><span>Automático</span></label></div></td>' +
-          '<td class="acc">' + (f || t ? '<button type="button" class="btn btn-chico btn-borde" data-quitar>Quitar colores</button>' : '') + '</td></tr>';
-      };
       const pintar = () => {
         const b = norm(fMar.buscar);
         const vista = marcas.filter(m => (!b || norm(m.nombre).indexOf(b) >= 0) &&
-          (!fMar.solo || (fMar.solo === 'CON') === !!(valor(m, 'color_fondo') || valor(m, 'color_texto'))));
-        $('#mcLista', raiz).innerHTML = !marcas.length ? '<div class="tarjeta vacio">' + ico('book') + '<p>Todavía no hay marcas. Se crean en el Catálogo general.</p></div>'
+          (fMar.estado === 'TODAS' || (fMar.estado === 'SIN' ? m.estado !== 'INACTIVO' && !color(m.color_fondo) && !color(m.color_texto)
+            : (fMar.estado === 'INACTIVO') === (m.estado === 'INACTIVO'))));
+        $('#mcLista', raiz).innerHTML = !marcas.length
+          ? '<div class="tarjeta vacio">' + ico('book') + '<p><b>Todavía no hay marcas.</b></p><button class="btn btn-principal" data-acc="nueva" style="margin-top:12px">Crear la primera</button></div>'
           : !vista.length ? '<div class="tarjeta vacio">' + ico('search') + '<p>Ninguna marca coincide.</p></div>'
-          : '<div class="tabla-env"><table class="tabla compacta mc-tabla"><thead><tr><th>Marca</th><th>Así se ve</th><th>Fondo</th><th>Letra</th><th></th></tr></thead><tbody>' +
-            vista.map(fila).join('') + '</tbody></table></div><p class="nota" style="margin-top:8px">' + vista.length + ' marca(s).</p>';
-        $('[data-acc="guardar"]', raiz).disabled = !cambios.size;
-        $('[data-acc="guardar"]', raiz).textContent = cambios.size ? 'Guardar cambios (' + cambios.size + ')' : 'Guardar cambios';
-      };
-      const cambiar = (id, k, v) => {
-        const m = marcas.find(x => String(x.id) === String(id));
-        const c = Object.assign({}, cambios.get(String(id)) || {});
-        c[k] = v;
-        if (['color_fondo', 'color_texto'].every(kk => !(kk in c) || c[kk] === color(m[kk]))) cambios.delete(String(id));
-        else cambios.set(String(id), c);
-        const tr = $('tr[data-id="' + CSS.escape(String(id)) + '"]', raiz);
-        if (tr) tr.outerHTML = fila(m);
-        $('[data-acc="guardar"]', raiz).disabled = !cambios.size;
-        $('[data-acc="guardar"]', raiz).textContent = cambios.size ? 'Guardar cambios (' + cambios.size + ')' : 'Guardar cambios';
+          : '<div class="tabla-env"><table class="tabla mc-tabla"><thead><tr><th>Marca</th><th>Así se ve</th><th>Colores</th><th class="num">Productos</th><th>Estado</th><th></th></tr></thead><tbody>' +
+            vista.map(m => {
+              const f = color(m.color_fondo), t = color(m.color_texto);
+              const envio = pend[m.id] ? (pend[m.id] === 'PENDIENTE' ? ' <span class="etiqueta amarilla">Por enviar</span>' : ' <a class="etiqueta roja" href="#/sincronizacion">No aceptado</a>') : '';
+              return '<tr class="clic' + (m.estado === 'INACTIVO' ? ' inactivo' : '') + '" data-acc="editar" data-id="' + esc(m.id) + '"><td><b>' + esc(m.nombre) + '</b>' + envio + '</td>' +
+                '<td><span class="bp-marca mc-prev" data-mc="1" style="' + estiloPrev(f, t) + '">' + esc(m.nombre) + '</span></td>' +
+                '<td>' + (f || t ? '<span class="mc-muestra" style="background:' + (f || '#fff') + '"></span><span class="mono suave">' + esc(f || '—') + '</span>' +
+                  ' · letra <span class="mono suave">' + esc(t || 'automática') + '</span>' : '<span class="suave">Normal</span>') + '</td>' +
+                '<td class="num">' + (usos.get(String(m.id)) || 0) + '</td><td>' + etqEstado(m) + '</td>' +
+                '<td class="acc"><button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(m.id) + '">Editar</button></td></tr>';
+            }).join('') + '</tbody></table></div><p class="nota" style="margin-top:8px">' + vista.length + ' marca(s).</p>';
       };
       pintar();
 
       $('#mcBuscar', raiz).oninput = e => { fMar.buscar = e.target.value; pintar(); };
-      $('#mcSolo', raiz).onchange = e => { fMar.solo = e.target.value; pintar(); };
-      raiz.addEventListener('change', ev => {
-        const tr = ev.target.closest('tr[data-id]');
-        if (!tr) return;
-        if (ev.target.matches('input[type="color"]')) cambiar(tr.dataset.id, ev.target.dataset.k, ev.target.value.toLowerCase());
-        else if (ev.target.matches('[data-auto]')) cambiar(tr.dataset.id, 'color_texto', ev.target.checked ? '' : '#ffffff');
-      });
+      $('#mcEstado', raiz).onchange = e => { fMar.estado = e.target.value; pintar(); };
       raiz.addEventListener('click', async ev => {
-        const q = ev.target.closest('[data-quitar]');
-        if (q) {
-          const id = q.closest('tr').dataset.id;
-          cambiar(id, 'color_fondo', '');
-          cambiar(id, 'color_texto', '');
-          return;
-        }
         const b = ev.target.closest('[data-acc]');
         if (!b) return;
+        ev.stopPropagation();
+        if (b.dataset.acc === 'nueva') return formMarca(null, marcas, 0);
+        if (b.dataset.acc === 'editar') { const m = marcas.find(x => String(x.id) === String(b.dataset.id)); return formMarca(m, marcas, usos.get(String(m.id)) || 0); }
         if (b.dataset.acc === 'sugerir') {
-          let n = 0;
-          marcas.forEach(m => { if (!valor(m, 'color_fondo') && !valor(m, 'color_texto')) { cambiar(m.id, 'color_fondo', sugerido(m.nombre)); n++; } });
-          pintar();
-          App.aviso(n ? n + ' marca(s) con color sugerido. Revise y pulse Guardar cambios.' : 'Todas las marcas ya tienen colores.', 'info', 5);
-        } else if (b.dataset.acc === 'guardar') {
-          if (!cambios.size) return;
-          if (Sesion.actual.rol === ADM && !(await App.confirmar('Cambiar colores de marcas', 'Las marcas son del catálogo general: estos colores se verán en todas las empresas. ¿Guardar ' + cambios.size + ' marca(s)?', 'Guardar'))) return;
-          const regs = Array.from(cambios.entries()).map(([id, c]) => {
-            const m = marcas.find(x => String(x.id) === id);
-            return { tabla: 'MARCAS', fila: { id: id, color_fondo: 'color_fondo' in c ? c.color_fondo : color(m.color_fondo), color_texto: 'color_texto' in c ? c.color_texto : color(m.color_texto) } };
-          });
-          await Datos.guardarVarios(regs);
-          App.aviso('Colores guardados (' + regs.length + ')', 'ok');
+          const sin = marcas.filter(m => m.estado !== 'INACTIVO' && !color(m.color_fondo) && !color(m.color_texto));
+          if (!sin.length) { App.aviso('Todas las marcas activas ya tienen colores.', 'info'); return; }
+          if (!(await App.confirmar('Sugerir colores', 'Se asigna un color de fondo distinto a ' + sin.length + ' marca(s) que no tienen colores (la letra queda automática). ' +
+            'Después puede cambiar cualquiera con Editar.' + (esAdm() ? ' Se verá en todas las empresas.' : ''), 'Asignar colores'))) return;
+          await Datos.guardarVarios(sin.map(m => ({ tabla: 'MARCAS', fila: { id: m.id, color_fondo: sugerido(m.nombre), color_texto: '' } })));
+          App.aviso('Colores asignados a ' + sin.length + ' marca(s)', 'ok');
           await cargarMapa();
           App.refrescarContexto();
         }
       });
     }
   });
+
+  /** Crear o editar una marca: nombre, colores y estado. */
+  function formMarca(m, marcas, nProductos) {
+    const nueva = !m;
+    m = m || {};
+    const f0 = color(m.color_fondo), t0 = color(m.color_texto);
+    const f = App.modal({
+      titulo: nueva ? 'Nueva marca' : 'Editar marca',
+      html: '<div class="form-2">' +
+        '<div class="campo todo"><label for="mNombre">Nombre de la marca <span class="req">*</span></label>' +
+        '<input class="entrada" id="mNombre" maxlength="60" autocomplete="off" value="' + esc(m.nombre || '') + '" placeholder="Ej. Stanley">' +
+        (!nueva && nProductos ? '<span class="ayuda">La usan ' + nProductos + ' producto(s): si cambia el nombre, se ve el nombre nuevo en todos.</span>' : '') + '</div>' +
+        '<div class="campo"><label>Color de fondo</label><div class="mc-color">' +
+        '<input type="color" id="mFondo" value="' + esc(f0 || sugerido(m.nombre || 'marca')) + '"' + (f0 ? '' : ' disabled') + '>' +
+        '<label class="check chico"><input type="checkbox" id="mSinFondo"' + (f0 ? '' : ' checked') + '><span>Color normal</span></label></div></div>' +
+        '<div class="campo"><label>Color de letra</label><div class="mc-color">' +
+        '<input type="color" id="mTexto" value="' + esc(t0 || '#ffffff') + '"' + (t0 ? '' : ' disabled') + '>' +
+        '<label class="check chico"><input type="checkbox" id="mAuto"' + (t0 ? '' : ' checked') + '><span>Automático</span></label></div></div>' +
+        '<div class="campo todo"><label>Vista previa</label><div class="mc-vista"><span class="bp-marca mc-prev" data-mc="1" id="mPrev"></span>' +
+        '<span class="suave">así se ve en el buscador, en las ventas y en los productos</span></div></div>' +
+        (nueva ? '' : '<div class="campo"><label for="mEstado">Estado</label><select class="entrada" id="mEstado">' +
+          '<option value="ACTIVO"' + (m.estado !== 'INACTIVO' ? ' selected' : '') + '>Activa</option>' +
+          '<option value="INACTIVO"' + (m.estado === 'INACTIVO' ? ' selected' : '') + '>Inactiva (no se ofrece para productos nuevos)</option></select></div>') +
+        '</div>' + (esAdm() ? '<p class="nota">Las marcas son del catálogo general: el cambio se ve en todas las empresas.</p>' : '') + '<div class="f-msg"></div>',
+      botones: [{ t: 'Cancelar' }, { t: nueva ? 'Crear marca' : 'Guardar', clase: 'btn-principal', accion: mm => guardar(mm) }]
+    });
+    const iN = $('#mNombre', f), iF = $('#mFondo', f), iT = $('#mTexto', f), cSin = $('#mSinFondo', f), cAuto = $('#mAuto', f), prev = $('#mPrev', f);
+    const valores = () => ({ fondo: cSin.checked ? '' : iF.value.toLowerCase(), texto: cAuto.checked ? '' : iT.value.toLowerCase() });
+    const vista = () => {
+      const v = valores();
+      prev.textContent = txt(iN.value) || 'Marca';
+      prev.setAttribute('style', estiloPrev(v.fondo, v.texto));
+    };
+    iN.addEventListener('input', () => { $('.f-msg', f).innerHTML = ''; vista(); });
+    iF.addEventListener('input', vista);
+    iT.addEventListener('input', vista);
+    cSin.onchange = () => { iF.disabled = cSin.checked; vista(); };
+    cAuto.onchange = () => { iT.disabled = cAuto.checked; vista(); };
+    vista();
+    setTimeout(() => iN.focus(), 60);
+
+    async function guardar(mm) {
+      const msg = t => { $('.f-msg', mm).innerHTML = '<div class="msg msg-error">' + esc(t) + '</div>'; return false; };
+      try {
+        const nombre = txt(iN.value).replace(/\s+/g, ' ');
+        if (!nombre) return msg('Escriba el nombre de la marca.');
+        const igual = marcas.find(x => String(x.id) !== String(m.id) && norm(x.nombre) === norm(nombre));
+        if (igual) return msg('Ya existe la marca «' + igual.nombre + '»' + (igual.estado === 'INACTIVO' ? ' (inactiva: búsquela en "Inactivas" y actívela)' : '') + '.');
+        const v = valores();
+        const fila = { nombre: nombre, color_fondo: v.fondo, color_texto: v.texto };
+        if (nueva) Object.assign(fila, { id: U.uuid(), estado: 'ACTIVO' });
+        else {
+          fila.id = m.id;
+          fila.estado = $('#mEstado', mm).value;
+          if (fila.estado === 'INACTIVO' && m.estado !== 'INACTIVO' && nProductos &&
+            !(await App.confirmar('Desactivar marca', 'La usan ' + nProductos + ' producto(s). Ellos la conservan, pero ya no se ofrecerá para productos nuevos.', 'Desactivar', 'btn-peligro'))) return false;
+        }
+        await Datos.guardar('MARCAS', fila);
+        App.aviso(nueva ? 'Marca «' + nombre + '» creada' : 'Marca guardada', 'ok');
+        await cargarMapa();
+        App.refrescarContexto();
+        return true;
+      } catch (e) { return msg(e.message || String(e)); }
+    }
+  }
 
   window.F7Marcas = { recargar: cargarMapa, sugerido: sugerido };
 })();
