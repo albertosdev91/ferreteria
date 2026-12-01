@@ -994,6 +994,7 @@
       cobro.pagos.forEach(p => regs.push({ tabla: 'VENTAS_PAGOS', fila: { id: U.uuid(), venta_id: id, caja_id: cajaId, metodo_pago: p.metodo, monto: p.monto, referencia: p.referencia } }));
       if (modo === 'CONVERTIR') regs.push({ tabla: 'COTIZACIONES', fila: { id: base.id, estado: 'CONVERTIDA', venta_id: id } });
       await Datos.guardarVarios(regs);
+      subirComprobante(cobro.archivo, nombreComprobante(numero, fecha), 'VENTAS', id);
       App.aviso('Nota de venta ' + numero + ' guardada' + (cobro.cambio > 0 ? ' · Cambio: ' + bs(cobro.cambio) : ''), 'ok', 7);
       refrescarPantalla();
       setTimeout(() => verDocumento('VENTA', id, { cambio: cobro.cambio }), 60);
@@ -1005,6 +1006,85 @@
   function refrescarPantalla() {
     if (['ventas', 'cotizaciones', 'caja', 'pagos', 'clientes'].indexOf(App.actual()) >= 0) App.refrescarContexto();
   }
+
+  // ============================================================
+  //  Fase 7.3: COMPROBANTES DE PAGO (imagen en Drive: Mi Unidad > APP-WEB > IMAGENES > PAGOS > VENTAS)
+  //  Se guarda la ruta en VENTAS.comprobante_url (pagos al vender) o PAGOS_CLIENTES.comprobante_url (abonos).
+  // ============================================================
+  const CARPETA_PAGOS_VENTAS = 'IMAGENES/PAGOS/VENTAS';
+  /** Achica la foto (máx. 1600 px) y la devuelve como JPG en base64. */
+  async function imagenJpg(archivo) {
+    if (!/^image\//.test(String(archivo.type))) throw new Error('Elija una imagen (foto o captura de pantalla).');
+    const url = URL.createObjectURL(archivo);
+    try {
+      const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo leer la imagen.')); i.src = url; });
+      const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+      const g = cv.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      g.drawImage(img, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.82));
+      return await new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => mal(new Error('No se pudo leer la imagen.')); r.readAsDataURL(blob); });
+    } finally { URL.revokeObjectURL(url); }
+  }
+  /** Nombre del archivo: número de la venta (o del pago) + fecha del pago. Ej. V-SUC01-D02-000015_2026-11-30 */
+  const nombreComprobante = (numero, fechaIso) => String(numero || 'PAGO') + '_' + String(fechaIso || U.ahoraISO()).slice(0, 10);
+  /**
+   * Sube la imagen sin bloquear la pantalla y al terminar guarda la ruta en tabla.comprobante_url.
+   * Sin internet: el pago queda guardado sin imagen (se puede subir después con "Subir comprobante").
+   */
+  function subirComprobante(archivo, nombre, tabla, id) {
+    if (!archivo) return;
+    if (!navigator.onLine || !Sesion.actual.token) {
+      App.aviso('Sin internet: el pago quedó guardado SIN imagen. Súbala después con "Subir comprobante".', 'info', 9);
+      return;
+    }
+    const caja = document.createElement('div');
+    caja.className = 'subida-fondo';
+    caja.innerHTML = '<span class="subida-giro"></span><span><b>Subiendo comprobante del pago…</b><small>Puede seguir trabajando. No cierre la app.</small></span>';
+    document.body.appendChild(caja);
+    (async () => {
+      try {
+        const datos = await imagenJpg(archivo);
+        let r;
+        try {
+          r = await Api.llamar('subirArchivo', { carpeta: CARPETA_PAGOS_VENTAS, nombre: nombre, tipo: 'image/jpeg', datos: datos }, Sesion.actual.token, { segundos: 120 });
+        } catch (e) {
+          if (e.codigo === 'DATOS' && /Carpeta no permitida/.test(e.message)) throw new Error('el servidor todavía no acepta comprobantes de ventas: actualice Api.gs (2.15)');
+          throw e;
+        }
+        await Sesion.local.guardarDelServidor({ ARCHIVOS: [r.archivo] }, false);
+        await Datos.guardar(tabla, { id: id, comprobante_url: r.ruta });
+        caja.classList.add('ok');
+        caja.innerHTML = '<span>✔</span><span><b>Comprobante guardado</b><small>' + esc(r.ruta.split('/').pop()) + '</small></span>';
+        setTimeout(() => caja.remove(), 3500);
+      } catch (e) {
+        caja.remove();
+        App.aviso('No se pudo subir la imagen (' + (e.message || e) + '). El pago sí quedó guardado: use "Subir comprobante" más tarde.', 'error', 10);
+      }
+    })();
+  }
+  /** Ventana con la imagen del comprobante. */
+  async function verComprobante(ruta, titulo) {
+    const a = await Datos.obtener('ARCHIVOS', ruta);
+    if (!a || !a.archivo_id) { App.aviso('La imagen todavía no llegó a este equipo. Sincronice e intente de nuevo.', 'info'); return; }
+    App.modal({ titulo: titulo || 'Comprobante de pago',
+      html: '<div class="comp-grande"><img src="https://lh3.googleusercontent.com/d/' + esc(a.archivo_id) + '" alt="Comprobante"></div>' +
+        '<p class="nota" style="text-align:center">' + esc(ruta.split('/').pop()) + ' · <a href="https://drive.google.com/file/d/' + esc(a.archivo_id) + '/view" target="_blank" rel="noopener">Abrir en Drive</a></p>' });
+  }
+  /** Elegir una imagen y subirla para un pago ya guardado. */
+  function pedirComprobante(nombre, tabla, id, alTerminar) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) { subirComprobante(f, nombre, tabla, id); if (alTerminar) setTimeout(alTerminar, 300); } };
+    inp.click();
+  }
+  /** Campo "Comprobante (opcional)" para los formularios de cobro. */
+  const campoComprobante = id => '<div class="campo todo comp-campo"><label for="' + id + '">Comprobante del pago <small class="suave">(opcional)</small></label>' +
+    '<input type="file" class="entrada" id="' + id + '" accept="image/*">' +
+    '<span class="ayuda" id="' + id + 'Ayuda">Foto o captura del pago por QR / transferencia / tarjeta. En efectivo, puede fotografiar el recibo firmado. ' +
+    'Se guarda en Drive con el número de la venta y la fecha (necesita internet).</span></div>';
 
   // ============================================================
   //  COBRO: contado (pago mixto) o crédito (con pago inicial opcional)
@@ -1028,7 +1108,7 @@
           '<h3 class="sub-titulo" id="cbTit">Pagos</h3><div id="cbPagos"></div>' +
           '<button type="button" class="btn btn-chico btn-borde" id="cbMas">' + ic('mas') + '<span>Otro método (pago mixto)</span></button>' +
           '<div class="form-2 cb-recibido" id="cbRecCampo">' + campoNum('cbRecibido', 'Efectivo recibido (para calcular el cambio)', '', { idAyuda: 'cbCambio', ayuda: '&nbsp;' }) + '</div>' +
-          '<div id="cbResumen"></div>' +
+          '<div id="cbResumen"></div>' + campoComprobante('cbComp') +
           (caja ? '<p class="nota" style="margin-top:10px">Se registra en la caja <b>' + esc(caja.numero) + '</b> (abierta).</p>'
             : '<div class="msg msg-aviso" style="margin-top:10px">No hay caja abierta en ' + esc(op.suc.nombre) + '. Si hay un pago, al guardar se le pedirá abrirla.</div>') +
           '<div class="f-msg"></div>',
@@ -1047,6 +1127,8 @@
       };
       const resumen = () => {
         const s = suma();
+        const hayQr = pagos.some(p => ['QR', 'TRANSFERENCIA', 'TARJETA'].indexOf(p.metodo) >= 0 && n0(p.monto) > 0);
+        $('.comp-campo', f).classList.toggle('resaltado', hayQr);
         const ef = red(pagos.filter(p => p.metodo === 'EFECTIVO').reduce((x, p) => x + n0(p.monto), 0), 2);
         $('#cbRecCampo', f).classList.toggle('oculto', !(ef > 0));
         const rec = num($('#cbRecibido', f).value);
@@ -1125,7 +1207,7 @@
             if (!cajaUsar) return mensaje(m, 'Para registrar el pago hay que abrir la caja de la sucursal.');
           }
           listo({ tipo: tipo, pagos: pagos.map(p => ({ metodo: p.metodo, monto: red(n0(p.monto), 2), referencia: txt(p.ref) })), pagado: s, vence: vence,
-            caja: cajaUsar, cambio: rec !== null && ef > 0 ? red(rec - ef, 2) : 0 });
+            caja: cajaUsar, cambio: rec !== null && ef > 0 ? red(rec - ef, 2) : 0, archivo: ($('#cbComp', m).files || [])[0] || null });
           return true;
         } catch (e) { return mensaje(m, e.message || String(e)); }
       }
@@ -1236,6 +1318,11 @@
       '<label class="check chico" style="margin-top:12px"><input type="checkbox" id="vImg"' + (prefImagenes() ? ' checked' : '') + '><span>Incluir las imágenes de los productos en el PDF</span></label>';
 
     const botones = [{ t: 'PDF / Imprimir', clase: 'btn-azul', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); imprimirDocumento(tipo, id, img); return false; } }];
+    // Fase 7.3: comprobante del pago (imagen)
+    if (!esCot && doc.comprobante_url) botones.push({ t: 'Ver comprobante', clase: 'btn-borde', accion: () => { verComprobante(doc.comprobante_url, 'Comprobante · ' + doc.numero); return false; } });
+    else if (!esCot && !anulado(doc) && !porCobrar(doc) && d.pagos.length && puedeCobrar()) {
+      botones.push({ t: 'Subir comprobante', clase: 'btn-borde', accion: () => { pedirComprobante(nombreComprobante(doc.numero, (d.pagos[0] || {}).creado_en || doc.cobrado_en || doc.fecha), 'VENTAS', doc.id); return false; } });
+    }
     const a = await F6.alcance();
     const suc = a.sucursales.find(s => mismo(s.id, doc.sucursal_id));
     if (esCot && (estado === 'VIGENTE' || estado === 'VENCIDA') && suc) {
@@ -1292,6 +1379,7 @@
     });
     cobro.pagos.forEach(p => regs.push({ tabla: 'VENTAS_PAGOS', fila: { id: U.uuid(), venta_id: v.id, caja_id: cajaId, metodo_pago: p.metodo, monto: p.monto, referencia: p.referencia } }));
     await Datos.guardarVarios(regs);
+    subirComprobante(cobro.archivo, nombreComprobante(v.numero, fecha), 'VENTAS', v.id);
     App.aviso('Nota ' + v.numero + ' cobrada' + (cobro.cambio > 0 ? ' · Cambio: ' + bs(cobro.cambio) : ''), 'ok', 7);
     refrescarPantalla();
     setTimeout(() => verDocumento('VENTA', v.id, { cambio: cobro.cambio }), 60);
@@ -1414,6 +1502,69 @@
       console.error(e);
       try { w.close(); } catch (e2) { /* nada */ }
       App.aviso('No se pudo preparar el documento: ' + (e.message || e), 'error', 7);
+    }
+  }
+
+  /**
+   * Fase 7.3: RECIBO de un pago de cliente (abono). Constancia para el cliente y copia firmada para la empresa
+   * (en efectivo es la prueba del pago: dos copias, cada una con firma de quien entrega y quien recibe).
+   */
+  async function imprimirRecibo(pagoId) {
+    const w = window.open('', '_blank');
+    if (!w) { App.aviso('El navegador bloqueó la ventana nueva. Permita las ventanas emergentes para esta app.', 'error', 8); return; }
+    try {
+      const p = await Datos.obtener('PAGOS_CLIENTES', pagoId);
+      if (!p) throw new Error('No se encontró el pago.');
+      const suc = await Datos.obtener('SUCURSALES', p.sucursal_id) || {};
+      const e = await Datos.obtener('EMPRESAS', p.empresa_id || suc.empresa_id) || {};
+      const cli = await Datos.obtener('CLIENTES', p.cliente_id) || {};
+      const nomUsu = await nombresUsuarios();
+      const metodos = await metodosPago();
+      const ab = await abonosPorVenta();
+      const det = await Datos.listar('PAGOS_CLIENTES_DETALLE', d => mismo(d.pago_id, p.id));
+      const filas = [];
+      for (const d of det) {
+        const v = await Datos.obtener('VENTAS', d.venta_id);
+        filas.push({ numero: v ? v.numero : '', fecha: v ? v.fecha : '', monto: n0(d.monto_aplicado), saldo: v ? saldoVenta(v, ab) : 0 });
+      }
+      const c1 = App.colorValido(e.color_principal) || '#0f132e', c2 = App.colorValido(e.color_secundario) || '#fe9f31';
+      const t1 = App.textoSobre(c1);
+      const logo = e.logo_url ? Catalogo.urlImagen(e.logo_url) : '';
+      const corto = String(p.numero || '').split('-').pop();
+      const copia = etq => '<div class="rec">' +
+        '<div class="cab" style="background:' + c1 + ';color:' + t1 + '">' + (logo ? '<img src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') +
+        '<div class="emp"><b>' + esc(e.nombre || '') + '</b><span>' + esc(suc.nombre || '') + (suc.telefono || e.telefono ? ' · Tel. ' + esc(suc.telefono || e.telefono) : '') + '</span></div>' +
+        '<div class="doc"><b>RECIBO DE PAGO</b><span>N.º ' + esc(corto) + '</span><span>' + esc(U.fechaCorta(p.fecha)) + '</span></div></div>' +
+        '<div class="linea" style="background:' + c2 + '"></div>' +
+        (anulado(p) ? '<div class="anulado">PAGO ANULADO</div>' : '') +
+        '<p class="txt">Recibimos de <b>' + esc(cli.razon_social || '') + '</b>' + (cli.nit_ci ? ' (NIT/CI ' + esc(cli.nit_ci) + ')' : '') +
+        ' la suma de <b>' + U.bs(p.monto) + '</b> — ' + enLetras(p.monto) + ', por <b>' + esc(nombreMetodo(metodos, p.metodo_pago)) + '</b>' +
+        (p.referencia ? ' (ref. ' + esc(p.referencia) + ')' : '') + ', a cuenta de:</p>' +
+        '<table><thead><tr><th>Nota de venta</th><th>Fecha</th><th class="num">Pagado</th><th class="num">Saldo actual</th></tr></thead><tbody>' +
+        filas.map(f => '<tr><td>' + esc(f.numero) + '</td><td>' + esc(fechaCorta(f.fecha)) + '</td><td class="num">' + U.bs(f.monto) + '</td><td class="num">' + U.bs(f.saldo) + '</td></tr>').join('') +
+        '</tbody></table>' + (p.observacion ? '<p class="obs">' + esc(p.observacion) + '</p>' : '') +
+        '<div class="firmas"><div>Entregué conforme<small>' + esc(cli.razon_social || 'Cliente') + '</small></div><div>Recibí conforme<small>' + esc(nomUsu(p.creado_por) || 'Cajero') + '</small></div></div>' +
+        '<div class="pie"><span>' + etq + '</span><span>' + esc(e.slogan || '') + '</span></div></div>';
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc('Recibo ' + corto + ' - ' + (cli.razon_social || '')) + '</title><style>' +
+        '@page{size:letter;margin:10mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1d2033;font-size:12px;background:#e9ebf1}' +
+        '.barra{position:sticky;top:0;display:flex;justify-content:center;gap:10px;padding:10px;background:#0f132e;color:#fff}' +
+        '.barra button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:9px 16px;background:#fe9f31;color:#0f132e;cursor:pointer}' +
+        '.hoja{width:216mm;margin:12px auto;padding:8mm;background:#fff}.rec{border:1px solid #d5d8e2;border-radius:10px;padding:0 0 8px;margin-bottom:8mm;page-break-inside:avoid}' +
+        '.cab{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:10px 10px 0 0}.cab img{width:48px;height:48px;object-fit:contain;background:#fff;border-radius:8px;padding:2px}' +
+        '.emp{flex:1}.emp b{display:block;font-size:17px}.emp span{font-size:11px;opacity:.9}.doc{background:#fff;color:#1d2033;border-radius:8px;padding:6px 10px;text-align:right}' +
+        '.doc b{display:block;color:' + c1 + ';font-size:13px}.doc span{display:block;font-size:11px}.linea{height:4px;margin-bottom:8px}.txt{margin:6px 14px;line-height:1.6}' +
+        'table{width:calc(100% - 28px);margin:6px 14px;border-collapse:collapse}th{background:' + c1 + ';color:' + t1 + ';text-align:left;padding:5px;font-size:10px}td{padding:5px;border-bottom:1px solid #e3e5ec}' +
+        '.num{text-align:right}.obs{margin:6px 14px;color:#4a4f6a}.anulado{margin:6px 14px;padding:6px;border:2px solid #d93025;color:#d93025;font-weight:700;text-align:center;border-radius:6px}' +
+        '.firmas{display:flex;justify-content:space-around;gap:30px;margin:34px 14px 6px}.firmas div{flex:1;max-width:220px;border-top:1px solid #8a8fa6;padding-top:3px;text-align:center;font-size:11px}' +
+        '.firmas small{display:block;color:#6b708a}.pie{display:flex;justify-content:space-between;margin:6px 14px 0;font-size:10px;color:#6b708a;font-style:italic}' +
+        '@media print{body{background:#fff}.barra{display:none}.hoja{width:auto;margin:0;padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+        '</style></head><body><div class="barra"><span>Recibo · 2 copias (cliente y empresa)</span><button onclick="window.print()">Imprimir / Guardar como PDF</button></div>' +
+        '<div class="hoja">' + copia('Copia: CLIENTE') + copia('Copia: EMPRESA (firmada por el cliente)') + '</div></body></html>');
+      w.document.close();
+    } catch (err) {
+      try { w.close(); } catch (e2) { /* nada */ }
+      App.aviso('No se pudo preparar el recibo: ' + (err.message || err), 'error', 7);
     }
   }
 
@@ -1722,7 +1873,7 @@
         campo('pRef', 'Referencia', '', { ph: 'N.º de transferencia, comprobante…', attrs: ' maxlength="60"' }) +
         (sucs.length > 1 ? campoLista('pSuc', 'Se cobra en la caja de', sucs.map(s => [s.id, s.nombre]), suc0.id) : '') +
         campo('pObs', 'Observación', '', { clase: 'todo', attrs: ' maxlength="150"' }) +
-        '</div><div id="pReparto"></div><div id="pCaja"></div><div class="f-msg"></div>',
+        campoComprobante('pComp') + '</div><div id="pReparto"></div><div id="pCaja"></div><div class="f-msg"></div>',
       botones: [{ t: 'Cancelar' }, { t: 'Registrar pago', clase: 'btn-principal', accion: m => guardar(m) }]
     });
     const sucActual = () => sucs.find(s => mismo(s.id, $('#pSuc', f) ? $('#pSuc', f).value : suc0.id)) || suc0;
@@ -1753,14 +1904,22 @@
         const caja = (await cajaAbierta(suc.id)) || await abrirCaja(suc);
         if (!caja) return mensaje(m, 'Para registrar el cobro hay que abrir la caja de la sucursal.');
         const reparto = repartir(monto);
-        const id = U.uuid();
-        const regs = [{ tabla: 'PAGOS_CLIENTES', fila: { id: id, numero: await Datos.numero('PCL', suc.id), empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: caja.id,
-          cliente_id: op.cliente.id, fecha: U.ahoraISO(), monto: monto, metodo_pago: $('#pMetodo', m).value, referencia: txt($('#pRef', m).value),
+        const id = U.uuid(), numPago = await Datos.numero('PCL', suc.id), fechaPago = U.ahoraISO();
+        const regs = [{ tabla: 'PAGOS_CLIENTES', fila: { id: id, numero: numPago, empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: caja.id,
+          cliente_id: op.cliente.id, fecha: fechaPago, monto: monto, metodo_pago: $('#pMetodo', m).value, referencia: txt($('#pRef', m).value),
           observacion: txt($('#pObs', m).value), estado: 'ACTIVO' } }];
         reparto.forEach(r => regs.push({ tabla: 'PAGOS_CLIENTES_DETALLE', fila: { id: U.uuid(), pago_id: id, venta_id: r.v.id, monto_aplicado: r.monto } }));
         await Datos.guardarVarios(regs);
+        const archivo = ($('#pComp', m).files || [])[0] || null;
+        subirComprobante(archivo, nombreComprobante(reparto.length === 1 ? reparto[0].v.numero : numPago, fechaPago), 'PAGOS_CLIENTES', id);
         App.aviso('Cobro registrado: ' + bs(monto) + (reparto.length > 1 ? ' en ' + reparto.length + ' ventas' : ''), 'ok');
         refrescarPantalla();
+        // Constancia: recibo para imprimir / firmar (sobre todo en efectivo)
+        setTimeout(() => App.modal({ titulo: 'Cobro registrado · ' + numPago,
+          html: '<p style="margin:0 0 8px;line-height:1.5">Se registró el pago de <b>' + bs(monto) + '</b> de ' + esc(op.cliente.razon_social) + '.</p>' +
+            '<p class="nota" style="margin:0">Imprima el <b>recibo</b> y entréguelo al cliente; puede guardar una copia firmada por el cliente como constancia' +
+            (archivo ? '.' : ' (y fotografiarla con "Subir comprobante").') + '</p>',
+          botones: [{ t: 'Cerrar' }, { t: 'Imprimir recibo', clase: 'btn-principal', accion: () => { imprimirRecibo(id); } }] }), 80);
         return true;
       } catch (e) { return mensaje(m, e.message || String(e)); }
     }
@@ -1865,7 +2024,7 @@
   // ============================================================
   //  PANTALLA: VENTAS (notas de venta)
   // ============================================================
-  const fVen = { empresaId: '', sucursalId: '', tipo: '', estado: 'VIGENTE', buscar: '', desde: '', hasta: '', limite: 50 };
+  const fVen = { empresaId: '', sucursalId: '', tipo: '', estado: 'VIGENTE', buscar: '', desde: '', hasta: '', vendedor: '', limite: 50 };
 
   App.pantalla('ventas', {
     refrescar: true,
@@ -1903,6 +2062,8 @@
         (puedeCobrar() ? '<a class="tarjeta tile" href="#/caja">' : '<div class="tarjeta tile">') + '<span>Caja' + (sucT ? ' · ' + esc(sucT.nombre) : '') + '</span><b class="cifra chica' + (caja ? ' verde' : ' roja') + '">' + (caja ? 'Abierta' : 'Cerrada') + '</b>' + (puedeCobrar() ? '</a>' : '</div>') + '</div>' +
         '<div class="filtros">' + selectorHtml(fVen, a, { todas: true }) +
         '<div class="campo"><label for="vnBuscar">Buscar</label><input class="entrada" id="vnBuscar" value="' + esc(fVen.buscar) + '" autocomplete="off" placeholder="Número, cliente, NIT o producto"></div>' +
+        '<div class="campo corto"><label for="vnVen">Vendedor</label>' + lista('vnVen', [['', 'Todos']].concat(Array.from(new Set(ventas.map(x => String(x.creado_por || '')))).filter(Boolean)
+          .map(idU => [idU, nomUsu(idU) || idU]).sort((p, q) => p[1].localeCompare(q[1], 'es'))), fVen.vendedor) + '</div>' +
         '<div class="campo corto"><label for="vnTipo">Tipo</label>' + lista('vnTipo', [['', 'Todas'], ['CONTADO', 'Contado'], ['CREDITO', 'Crédito'], ['DEBEN', 'Crédito con saldo']], fVen.tipo) + '</div>' +
         '<div class="campo corto"><label for="vnEstado">Estado</label>' + lista('vnEstado', [['VIGENTE', 'Vigentes'], ['POR_COBRAR', 'Por cobrar'], ['ANULADA', 'Anuladas'], ['TODAS', 'Todas']], fVen.estado) + '</div>' +
         '<div class="campo corto"><label for="vnPeriodo">Periodo</label>' + lista('vnPeriodo', PERIODOS, '') + '</div>' +
@@ -1914,6 +2075,7 @@
         const pal = norm(fVen.buscar).split(/\s+/).filter(Boolean);
         const vista = ventas.filter(x => {
           if (fVen.estado === 'POR_COBRAR' ? !porCobrar(x) : (fVen.estado !== 'TODAS' && (fVen.estado === 'ANULADA') !== anulado(x))) return false;
+          if (fVen.vendedor && !mismo(x.creado_por, fVen.vendedor)) return false;
           if (fVen.tipo === 'DEBEN' ? !(saldoVenta(x, ab) > 0.005) : (fVen.tipo && x.tipo_venta !== fVen.tipo)) return false;
           const f0 = String(x.fecha).slice(0, 10);
           if (fVen.desde && f0 < fVen.desde) return false;
@@ -1940,7 +2102,7 @@
       pintar();
       const iB = $('#vnBuscar', raiz);
       iB.oninput = () => { fVen.buscar = iB.value; fVen.limite = 50; pintar(); };
-      [['vnTipo', 'tipo'], ['vnEstado', 'estado'], ['vnDesde', 'desde'], ['vnHasta', 'hasta']].forEach(([id, k]) => { $('#' + id, raiz).onchange = e => { fVen[k] = e.target.value; fVen.limite = 50; pintar(); }; });
+      [['vnVen', 'vendedor'], ['vnTipo', 'tipo'], ['vnEstado', 'estado'], ['vnDesde', 'desde'], ['vnHasta', 'hasta']].forEach(([id, k]) => { $('#' + id, raiz).onchange = e => { fVen[k] = e.target.value; fVen.limite = 50; pintar(); }; });
       $('#vnPeriodo', raiz).onchange = e => {
         const r = rangoPeriodo(e.target.value);
         if (!r) return;
@@ -2164,7 +2326,7 @@
   // ============================================================
   //  PANTALLA: PAGOS Y DEUDAS (cuentas por cobrar)
   // ============================================================
-  const fPag = { empresaId: '', sucursalId: '', cliente: '', vista: 'PENDIENTES', limite: 50 };
+  const fPag = { empresaId: '', sucursalId: '', cliente: '', vendedor: null, vista: 'PENDIENTES', limite: 50 };
 
   App.pantalla('pagos', {
     refrescar: true,
@@ -2179,7 +2341,17 @@
       const nomCli = id => (clientes.find(x => mismo(x.id, id)) || {}).razon_social || '';
       const nomSuc = id => (a.sucursales.find(s => mismo(s.id, id)) || {}).nombre || '';
       const ab = await abonosPorVenta();
-      const creditos = (await Datos.listar('VENTAS', x => ids.has(String(x.sucursal_id)) && x.tipo_venta === 'CREDITO' && !anulado(x)))
+      // Fase 7.3: la deuda queda a nombre del usuario que hizo la venta (VENTAS.creado_por). El vendedor ve las suyas por defecto.
+      if (fPag.vendedor === null) fPag.vendedor = rol() === VEN ? String(Sesion.actual.usuario_id) : '';
+      const nomUsuP = await nombresUsuarios();
+      const todosCred = (await Datos.listar('VENTAS', x => ids.has(String(x.sucursal_id)) && x.tipo_venta === 'CREDITO' && !anulado(x)));
+      const vendedores = Array.from(new Set(todosCred.map(x => String(x.creado_por || '')))).filter(Boolean)
+        .map(idU => [idU, nomUsuP(idU) || idU]).sort((p, q) => p[1].localeCompare(q[1], 'es'));
+      if (fPag.vendedor && !vendedores.some(v => v[0] === fPag.vendedor)) vendedores.push([fPag.vendedor, nomUsuP(fPag.vendedor) || 'Yo']);
+      const porVendedor = new Map();
+      todosCred.forEach(x => { const sv = saldoVenta(x, ab); if (sv <= 0.005) return; const k = String(x.creado_por || ''); const g = porVendedor.get(k) || { id: k, n: 0, saldo: 0, clientes: new Set() };
+        g.n++; g.saldo = red(g.saldo + sv, 2); g.clientes.add(String(x.cliente_id)); porVendedor.set(k, g); });
+      const creditos = todosCred.filter(x => !fPag.vendedor || mismo(x.creado_por, fPag.vendedor))
         .map(x => ({ x: x, saldo: saldoVenta(x, ab), dias: x.fecha_vencimiento ? diasHasta(x.fecha_vencimiento) : 9999 }))
         .sort((p, q) => p.dias - q.dias || String(p.x.fecha).localeCompare(String(q.x.fecha)));
       const pend = creditos.filter(o => o.saldo > 0.005);
@@ -2193,10 +2365,12 @@
         g.n++; g.saldo = red(g.saldo + o.saldo, 2); if (o.dias < 0) g.vencido = red(g.vencido + o.saldo, 2);
         porCli.set(k, g);
       });
-      const pagos = (await Datos.listar('PAGOS_CLIENTES', p => ids.has(String(p.sucursal_id)))).sort((p, q) => String(q.fecha).localeCompare(String(p.fecha)));
       const aplicado = new Map();
       (await Datos.listar('PAGOS_CLIENTES_DETALLE')).forEach(dd => { const k = String(dd.pago_id); aplicado.set(k, (aplicado.get(k) || []).concat([dd.venta_id])); });
       const numVenta = new Map(creditos.map(o => [String(o.x.id), o.x.numero]));
+      const pagos = (await Datos.listar('PAGOS_CLIENTES', p => ids.has(String(p.sucursal_id))))
+        .filter(p => !fPag.vendedor || (aplicado.get(String(p.id)) || []).some(v => numVenta.has(String(v))))
+        .sort((p, q) => String(q.fecha).localeCompare(String(p.fecha)));
       const metodos = await metodosPago();
       const pendEnvio = await pendientesDe('PAGOS_CLIENTES');
 
@@ -2211,7 +2385,13 @@
             '<td class="num">' + (g.vencido ? '<b class="txt-rojo">' + bs(g.vencido) + '</b>' : '—') + '</td><td class="num"><b>' + bs(g.saldo) + '</b></td>' +
             '<td class="acc">' + (puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrarCli" data-id="' + esc(g.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>').join('') +
           '</tbody></table></div></div>' : '') +
+        (!fPag.vendedor && porVendedor.size > 1 ? '<div class="tarjeta bloque"><h3>' + ico('users') + 'Deuda por vendedor <small class="suave">(quién hizo la venta)</small></h3><div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Vendedor</th>' +
+          '<th class="num">Clientes</th><th class="num">Ventas</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
+          Array.from(porVendedor.values()).sort((p, q) => q.saldo - p.saldo).map(g => '<tr><td><b>' + esc(nomUsuP(g.id) || '—') + '</b></td><td class="num">' + g.clientes.size + '</td><td class="num">' + g.n + '</td>' +
+            '<td class="num"><b>' + bs(g.saldo) + '</b></td><td class="acc"><button class="btn btn-chico btn-borde" data-acc="verVendedor" data-id="' + esc(g.id) + '">Ver</button></td></tr>').join('') +
+          '</tbody></table></div></div>' : '') +
         '<div class="filtros">' + selectorHtml(fPag, a, { todas: true }) +
+        '<div class="campo corto"><label for="pgVen">Vendedor</label>' + lista('pgVen', [['', 'Todos']].concat(vendedores), fPag.vendedor) + '</div>' +
         '<div class="campo corto"><label for="pgCli">Cliente</label>' + lista('pgCli', [['', 'Todos']].concat(clientes.map(x => [x.id, x.razon_social])), fPag.cliente) + '</div>' +
         '<div class="campo corto"><label for="pgVista">Mostrar</label>' + lista('pgVista', [['PENDIENTES', 'Con saldo'], ['VENCIDAS', 'Vencidas'], ['PAGADAS', 'Pagadas'],
           ['TODAS', 'Todas las ventas a crédito'], ['PAGOS', 'Pagos registrados']], fPag.vista) + '</div></div>' +
@@ -2230,7 +2410,10 @@
               '<td>' + esc(nomCli(p.cliente_id)) + '</td><td class="mono">' + esc((aplicado.get(String(p.id)) || []).map(v => numVenta.get(String(v)) || '').filter(Boolean).join(', ')) + '</td>' +
               '<td>' + esc(nombreMetodo(metodos, p.metodo_pago)) + (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num"><b>' + bs(p.monto) + '</b></td>' +
               '<td>' + (anulado(p) ? '<span class="etiqueta roja">Anulado</span><span class="sub">' + esc(p.motivo_anulacion) + '</span>' : '<span class="etiqueta verde">Vigente</span>') + '</td>' +
-              '<td class="acc">' + (anulado(p) || !esAdmin() ? '' : '<button class="btn btn-chico btn-peligro" data-acc="anularPago" data-id="' + esc(p.id) + '">Anular</button>') + '</td></tr>').join('') +
+              '<td class="acc"><div class="acciones-fila">' + '<button class="btn btn-chico btn-borde" data-acc="recibo" data-id="' + esc(p.id) + '">Recibo</button>' +
+                (p.comprobante_url ? '<button class="btn btn-chico btn-borde" data-acc="verComp" data-id="' + esc(p.id) + '">Ver comprobante</button>'
+                  : !anulado(p) && puedeCobrar() ? '<button class="btn btn-chico btn-borde" data-acc="subirComp" data-id="' + esc(p.id) + '">Subir comprobante</button>' : '') +
+                (anulado(p) || !esAdmin() ? '' : '<button class="btn btn-chico btn-peligro" data-acc="anularPago" data-id="' + esc(p.id) + '">Anular</button>') + '</div></td></tr>').join('') +
             '</tbody></table></div>' + (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más</button></div>' :
               '<p class="nota" style="margin-top:10px">' + vista.length + ' pago(s) · ' + bs(vista.filter(p => !anulado(p)).reduce((s, p) => s + n0(p.monto), 0)) + ' cobrado.</p>');
           return;
@@ -2240,14 +2423,14 @@
         if (!vista.length) { cont.innerHTML = vacio('check', fPag.vista === 'PENDIENTES' ? 'No hay deudas pendientes. ✔' : 'No hay ventas en esta vista.'); return; }
         const mostrar = vista.slice(0, fPag.limite);
         cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Venta</th><th>Cliente</th>' + (sucs.length > 1 ? '<th>Sucursal</th>' : '') +
-          '<th>Vence</th><th class="num">Total</th><th class="num">Pagado</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
+          '<th>Vendió</th><th>Vence</th><th class="num">Total</th><th class="num">Pagado</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
           mostrar.map(o => {
             const x = o.x;
             const venceTxt = !x.fecha_vencimiento ? '—' : o.saldo <= 0.005 ? fechaCorta(x.fecha_vencimiento) :
               o.dias < 0 ? '<b class="txt-rojo">Vencida hace ' + (-o.dias) + ' día(s)</b>' : o.dias === 0 ? '<b class="txt-amarillo">Vence hoy</b>' : 'En ' + o.dias + ' día(s)';
             return '<tr class="clic" data-acc="ver" data-id="' + esc(x.id) + '"><td><b class="mono">' + esc(x.numero) + '</b><span class="sub">' + fechaCorta(x.fecha) + '</span></td>' +
               '<td>' + esc(nomCli(x.cliente_id) || x.cliente_nombre) + '</td>' + (sucs.length > 1 ? '<td>' + esc(nomSuc(x.sucursal_id)) + '</td>' : '') +
-              '<td>' + venceTxt + (x.fecha_vencimiento && o.saldo > 0.005 ? '<span class="sub">' + fechaCorta(x.fecha_vencimiento) + '</span>' : '') + '</td>' +
+              '<td>' + esc(nomUsuP(x.creado_por)) + '</td><td>' + venceTxt + (x.fecha_vencimiento && o.saldo > 0.005 ? '<span class="sub">' + fechaCorta(x.fecha_vencimiento) + '</span>' : '') + '</td>' +
               '<td class="num">' + bs(x.total) + '</td><td class="num">' + bs(red(n0(x.total) - o.saldo, 2)) + '</td>' +
               '<td class="num">' + (o.saldo > 0.005 ? '<b class="' + (o.dias < 0 ? 'txt-rojo' : '') + '">' + bs(o.saldo) + '</b>' : '<span class="etiqueta verde">Pagada</span>') + '</td>' +
  '<td class="acc">' + (o.saldo > 0.005 && puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>';
@@ -2257,6 +2440,7 @@
       };
       pintar();
       $('#pgCli', raiz).onchange = e => { fPag.cliente = e.target.value; fPag.limite = 50; pintar(); };
+      $('#pgVen', raiz).onchange = e => { fPag.vendedor = e.target.value; fPag.limite = 50; App.refrescarContexto(); };
       $('#pgVista', raiz).onchange = e => { fPag.vista = e.target.value; fPag.limite = 50; App.refrescarContexto(); };
       enlazarSelector(raiz, fPag, () => App.refrescarContexto());
       raiz.onclick = async ev => {
@@ -2276,6 +2460,15 @@
             const cl = clientes.find(x => mismo(x.id, b.dataset.id));
             return cl ? formAbono({ cliente: cl, ventas: pend.filter(o => mismo(o.x.cliente_id, cl.id)).map(o => o.x) }) : null;
           }
+          case 'verVendedor': fPag.vendedor = b.dataset.id; return App.refrescarContexto();
+          case 'recibo': return imprimirRecibo(b.dataset.id);
+          case 'verComp': { const p = pagos.find(y => mismo(y.id, b.dataset.id)); return verComprobante(p.comprobante_url, 'Comprobante · ' + p.numero); }
+          case 'subirComp': {
+            const p = pagos.find(y => mismo(y.id, b.dataset.id));
+            const vs = (aplicado.get(String(p.id)) || []);
+            return pedirComprobante(nombreComprobante(vs.length === 1 && numVenta.get(String(vs[0])) ? numVenta.get(String(vs[0])) : p.numero, p.fecha), 'PAGOS_CLIENTES', p.id,
+              () => setTimeout(() => App.refrescarContexto(), 4000));
+          }
           case 'anularPago': {
             const p = pagos.find(y => mismo(y.id, b.dataset.id));
             const r = await pedirMotivo('Anular pago ' + p.numero, 'El monto (' + bs(p.monto) + ') vuelve a quedar como deuda y deja de contarse en la caja.');
@@ -2294,6 +2487,7 @@
     editorDocumento: editorDocumento, verDocumento: verDocumento, imprimirDocumento: imprimirDocumento, documentoVenta: documentoVenta,
     formCliente: formCliente, formAbono: formAbono, abrirCaja: abrirCaja, cajaAbierta: cajaAbierta, resumenCaja: resumenCaja,
     abonosPorVenta: abonosPorVenta, saldoVenta: saldoVenta, deudaCliente: deudaCliente, enLetras: enLetras,
-    cobrarNota: cobrarNota, anularNota: anularNota, puedeCobrar: puedeCobrar
+    cobrarNota: cobrarNota, anularNota: anularNota, puedeCobrar: puedeCobrar,
+    imprimirRecibo: imprimirRecibo, subirComprobante: subirComprobante, verComprobante: verComprobante
   };
 })();
