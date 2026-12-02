@@ -82,6 +82,12 @@
   const fmtNum = v => (v === '' || v == null ? '' : String(v));
   const porNombre = (a, b) => txt(a.razon_social || a.nombre).localeCompare(txt(b.razon_social || b.nombre), 'es');
   const ordenSuc = (a, b) => (b.es_central === 'SI') - (a.es_central === 'SI') || porNombre(a, b);
+  // ---------- Fase 7.4: cuenta semanal (semana de lunes a domingo; las ventas vencen el sábado) ----------
+  const esSemanal = c => !!c && c.cuenta_semanal === 'SI';
+  const lunesDe = iso => { const f = String(iso || hoy()).slice(0, 10); const d = new Date(f + 'T12:00:00'); return sumarDias(f, -((d.getDay() + 6) % 7)); };
+  const sabadoDe = iso => sumarDias(lunesDe(iso), 5);
+  const dm = iso => String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7);
+  const textoSemana = lunes => dm(lunes) + ' – ' + dm(sumarDias(lunes, 6)) + '/' + String(sumarDias(lunes, 6)).slice(0, 4);
   const diasHasta = d => Math.round((Date.parse(String(d).slice(0, 10) + 'T12:00:00') - Date.parse(hoy() + 'T12:00:00')) / 86400000);
   const horaCorta = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }); };
   const NOMBRE_PRES = { UNIDAD: 'Unidad', PAQUETE: 'Paquete', CAJA: 'Caja' };
@@ -533,13 +539,19 @@
 
     // ---------- Cliente ----------
     const iCli = $('#dCli', f), iNit = $('#dNit', f), sugCli = $('#dCliSug', f);
+    const botonGuardar = () => $$('footer button', f)[1];
+    const textoBoton = () => esCot ? 'Guardar cotización' : esSemanal(est.cliente) ? 'Guardar a cuenta semanal' : (puedeCobrar() ? 'Cobrar y guardar' : 'Enviar a caja');
     const infoCli = async () => {
       const el = $('#dCliInfo', f);
+      const bg = botonGuardar();
+      if (bg) bg.textContent = textoBoton();
       if (est.cliente) {
         const deuda = await deudaCliente(est.cliente.id);
         const lim = n0(est.cliente.limite_credito);
         el.innerHTML = '<span class="etiqueta verde">Registrado</span>' + (txt(est.cliente.telefono) ? ' Tel. ' + esc(est.cliente.telefono) : '') +
-          (deuda > 0 ? ' · Debe <b class="' + (lim > 0 && deuda > lim ? 'txt-rojo' : '') + '">' + bs(deuda) + '</b>' : '') + (lim > 0 ? ' · Límite ' + bs(lim) : '');
+          (deuda > 0 ? ' · Debe <b class="' + (lim > 0 && deuda > lim ? 'txt-rojo' : '') + '">' + bs(deuda) + '</b>' : '') + (lim > 0 ? ' · Límite ' + bs(lim) : '') +
+          (esSemanal(est.cliente) ? '<br><span class="etiqueta naranja">Cuenta semanal</span> ' + (esCot ? 'Al venderle, la nota se carga a su deuda de la semana.'
+            : 'Esta nota se guarda <b>a crédito</b> en su cuenta (no pasa por caja) y vence el <b>sábado ' + dm(sabadoDe(hoy())) + '</b>.') : '');
       } else {
         el.textContent = 'Cliente general (no registrado)' + (esCot ? '.' : '. Para vender a crédito, elija o registre un cliente.');
       }
@@ -942,6 +954,40 @@
       return true;
     }
 
+    /** Fase 7.4: cliente con cuenta semanal → venta a crédito directa (cualquier rol), descuenta stock, vence el sábado. */
+    async function guardarACuentaSemanal(m, t, cli, textos) {
+      const lim = n0(cli.cliente.limite_credito);
+      if (lim > 0) {
+        const deuda = await deudaCliente(cli.cliente.id);
+        if (deuda + t.total > lim + 0.005 && !(await App.confirmar('Supera el límite de deuda', cli.cliente.razon_social + ' quedaría debiendo ' + bs(red(deuda + t.total, 2)) +
+          ' (límite ' + bs(lim) + '). Es solo un aviso: puede guardar igual y se avisará al administrador.', 'Guardar igual'))) return false;
+      }
+      const id = U.uuid(), numero = await Datos.numero('V', suc.id), fecha = U.ahoraISO();
+      const vence = sabadoDe(fecha) < hoy() ? hoy() : sabadoDe(fecha);
+      const regs = [{ tabla: 'VENTAS', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: '',
+        cliente_id: cli.cliente.id, cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, tipo_venta: 'CREDITO', fecha_vencimiento: vence,
+        subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total, pagado_inicial: 0,
+        cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: 'ACTIVO' } }];
+      est.lineas.forEach((l, i) => {
+        const k = t.calc[i];
+        const det = filaDetalle(l, k, i, 'venta_id', id);
+        det.costo_unitario = '';
+        regs.push({ tabla: 'VENTAS_DETALLE', fila: det });
+        if (l.p && l.tipoItem === 'SUCURSAL' && k.unidades > 0) {
+          regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: fecha, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: l.p.id, tipo: 'VENTA',
+            cantidad: red(-k.unidades, 3), costo_unitario: '', precio_unitario: red(k.subtotal / k.unidades, 4), documento_tipo: 'VENTA', documento_id: id,
+            documento_numero: numero, detalle_id: det.id, anula_movimiento_id: '', observacion: cli.nombre } });
+        }
+      });
+      if (modo === 'CONVERTIR') regs.push({ tabla: 'COTIZACIONES', fila: { id: base.id, estado: 'CONVERTIDA', venta_id: id } });
+      await Datos.guardarVarios(regs);
+      if (navigator.onLine && window.Sync && !Sync.corriendo) { try { Sync.ejecutar(); } catch (e) { /* se enviará después */ } }
+      App.aviso('Nota ' + numero + ' cargada a la cuenta semanal de ' + cli.cliente.razon_social + ' (' + bs(t.total) + ', vence el sábado ' + dm(vence) + ').', 'ok', 7);
+      refrescarPantalla();
+      setTimeout(() => verDocumento('VENTA', id), 60);
+      return true;
+    }
+
     /** Fase 7.2: el vendedor no cobra; la nota queda POR COBRAR y la cobra el cajero. */
     async function enviarACaja(m, t, cli, textos) {
       const id = U.uuid(), numero = await Datos.numero('V', suc.id), fecha = U.ahoraISO();
@@ -971,6 +1017,7 @@
       porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-9) faltan.push(o.l.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
       if (faltan.length && !(await App.confirmar('Vender sin stock suficiente', 'No alcanza el stock de: ' + faltan.join('; ') +
         '. El stock quedará negativo y se avisará al administrador. Si lo consiguió para este cliente, marque "No descontar del stock" en ese producto. ¿Vender igual?', 'Vender igual'))) return false;
+      if (esSemanal(cli.cliente)) return await guardarACuentaSemanal(m, t, cli, textos);
       if (!puedeCobrar()) return await enviarACaja(m, t, cli, textos);
       const cobro = await formCobro({ total: t.total, cliente: cli.cliente, suc: suc });
       if (!cobro) return false;
@@ -1527,6 +1574,15 @@
         const v = await Datos.obtener('VENTAS', d.venta_id);
         filas.push({ numero: v ? v.numero : '', fecha: v ? v.fecha : '', monto: n0(d.monto_aplicado), saldo: v ? saldoVenta(v, ab) : 0 });
       }
+      // Fase 7.4: cliente con cuenta semanal → el recibo resume por semana
+      const semanal = esSemanal(cli);
+      let filasSem = [];
+      if (semanal) {
+        const g = new Map();
+        filas.forEach(fl => { const k = lunesDe(fl.fecha); const x = g.get(k) || { k: k, n: 0, monto: 0, saldo: 0 }; x.n++; x.monto = red(x.monto + fl.monto, 2); x.saldo = red(x.saldo + fl.saldo, 2); g.set(k, x); });
+        filasSem = Array.from(g.values()).sort((a, b) => a.k.localeCompare(b.k));
+      }
+      const saldoTotal = semanal ? (await estadoSemanal(cli.id)).saldo : 0;
       const c1 = App.colorValido(e.color_principal) || '#0f132e', c2 = App.colorValido(e.color_secundario) || '#fe9f31';
       const t1 = App.textoSobre(c1);
       const logo = e.logo_url ? Catalogo.urlImagen(e.logo_url) : '';
@@ -1540,9 +1596,12 @@
         '<p class="txt">Recibimos de <b>' + esc(cli.razon_social || '') + '</b>' + (cli.nit_ci ? ' (NIT/CI ' + esc(cli.nit_ci) + ')' : '') +
         ' la suma de <b>' + U.bs(p.monto) + '</b> — ' + enLetras(p.monto) + ', por <b>' + esc(nombreMetodo(metodos, p.metodo_pago)) + '</b>' +
         (p.referencia ? ' (ref. ' + esc(p.referencia) + ')' : '') + ', a cuenta de:</p>' +
-        '<table><thead><tr><th>Nota de venta</th><th>Fecha</th><th class="num">Pagado</th><th class="num">Saldo actual</th></tr></thead><tbody>' +
+        (semanal ? '<table><thead><tr><th>Semana</th><th class="num">Notas</th><th class="num">Pagado</th><th class="num">Queda de esa semana</th></tr></thead><tbody>' +
+          filasSem.map(x => '<tr><td>' + textoSemana(x.k) + '</td><td class="num">' + x.n + '</td><td class="num">' + U.bs(x.monto) + '</td><td class="num">' + U.bs(x.saldo) + '</td></tr>').join('') +
+          '</tbody></table><p class="txt">Saldo total pendiente: <b>' + U.bs(saldoTotal) + '</b></p>'
+        : '<table><thead><tr><th>Nota de venta</th><th>Fecha</th><th class="num">Pagado</th><th class="num">Saldo actual</th></tr></thead><tbody>' +
         filas.map(f => '<tr><td>' + esc(f.numero) + '</td><td>' + esc(fechaCorta(f.fecha)) + '</td><td class="num">' + U.bs(f.monto) + '</td><td class="num">' + U.bs(f.saldo) + '</td></tr>').join('') +
-        '</tbody></table>' + (p.observacion ? '<p class="obs">' + esc(p.observacion) + '</p>' : '') +
+        '</tbody></table>') + (p.observacion ? '<p class="obs">' + esc(p.observacion) + '</p>' : '') +
         '<div class="firmas"><div>Entregué conforme<small>' + esc(cli.razon_social || 'Cliente') + '</small></div><div>Recibí conforme<small>' + esc(nomUsu(p.creado_por) || 'Cajero') + '</small></div></div>' +
         '<div class="pie"><span>' + etq + '</span><span>' + esc(e.slogan || '') + '</span></div></div>';
       w.document.open();
@@ -1741,7 +1800,8 @@
               (x.nit_ci ? '<span class="sub">NIT/CI ' + esc(x.nit_ci) + '</span>' : '') + '</td><td>' + esc(x.telefono || '—') + '</td>' +
               '<td class="num">' + (lim ? bs(lim) : '—') + '</td><td class="num">' + (n0(x.plazo_pago_dias) ? fmt(x.plazo_pago_dias) + ' días' : '—') + '</td>' +
               '<td class="num">' + (dd > 0 ? '<b class="' + (vv > 0 || (lim && dd > lim) ? 'txt-rojo' : 'txt-amarillo') + '">' + bs(dd) + '</b>' + (vv > 0 ? '<span class="sub txt-rojo">vencido ' + bs(vv) + '</span>' : '') : '<span class="suave">—</span>') + '</td>' +
-              '<td>' + (x.estado === 'INACTIVO' ? '<span class="etiqueta roja">Inactivo</span>' : '<span class="etiqueta verde">Activo</span>') + '</td>' +
+              '<td>' + (x.estado === 'INACTIVO' ? '<span class="etiqueta roja">Inactivo</span>' : '<span class="etiqueta verde">Activo</span>') +
+                (esSemanal(x) ? ' <span class="etiqueta naranja">Cuenta semanal</span>' : '') + '</td>' +
               '<td class="acc"><div class="acciones-fila">' + (dd > 0 && puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">Cobrar</button>' : '') +
               '<button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(x.id) + '">Editar</button></div></td></tr>';
           }).join('') + '</tbody></table></div>' +
@@ -1786,8 +1846,11 @@
           campo('kEmail', 'Correo', cl.email, { tipo: 'email', attrs: ' maxlength="80"' }) +
           campo('kDir', 'Dirección', cl.direccion, { attrs: ' maxlength="150"' }) +
           '<div class="seccion-form">Crédito</div>' +
-          campoNum('kLim', 'Límite de crédito (Bs)', cl.limite_credito, { ayuda: 'Si la deuda lo supera, solo se avisa (no se bloquea). Vacío = sin límite.' }) +
+          campoNum('kLim', 'Límite de crédito (Bs)', cl.limite_credito, { ayuda: 'Si la deuda lo supera, solo se avisa (no se bloquea). Vacío o 0 = sin límite.' }) +
           campoNum('kPlazo', 'Plazo de pago (días)', cl.plazo_pago_dias, { ayuda: 'Para la fecha de vencimiento de sus ventas a crédito.' }) +
+          '<div class="campo todo"><label class="check"><input type="checkbox" id="kSem"' + (esSemanal(cl) ? ' checked' : '') + (esAdmin() ? '' : ' disabled') + '>' +
+          '<span><b>Cuenta semanal</b><small>Para un cliente que retira mercadería y paga por semana (ej. un revendedor). Sus ventas se guardan directo a crédito ' +
+          '(sin pasar por caja, también las del vendedor), vencen el sábado y se ven por semana (lunes a domingo).' + (esAdmin() ? '' : ' Solo un administrador lo cambia.') + '</small></span></label></div>' +
           (nuevo ? '' : campoLista('kEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo']], cl.estado || 'ACTIVO')) +
           '</div><div class="f-msg"></div>',
         botones: [{ t: 'Cancelar', accion: () => listo(null) }, { t: 'Guardar', clase: 'btn-principal', accion: async m => {
@@ -1800,6 +1863,7 @@
             if (nit && otros.some(x => txt(x.nit_ci) === nit) && !(await App.confirmar('NIT / CI repetido', 'Otro cliente tiene el NIT/CI ' + nit + '. ¿Guardar igual?', 'Guardar'))) return false;
             const fila = { razon_social: razon, nit_ci: nit, telefono: txt($('#kTel', m).value), email: txt($('#kEmail', m).value), direccion: txt($('#kDir', m).value),
               limite_credito: leerNumero(m, 'kLim', 'el límite de crédito'), plazo_pago_dias: leerNumero(m, 'kPlazo', 'el plazo', { dec: 0 }) };
+            if (esAdmin()) fila.cuenta_semanal = $('#kSem', m).checked ? 'SI' : 'NO';
             if (nuevo) Object.assign(fila, { id: U.uuid(), empresa_id: empresaId, estado: 'ACTIVO' });
             else Object.assign(fila, { id: cl.id, estado: $('#kEstado', m).value });
             await Datos.guardar('CLIENTES', fila);
@@ -1837,11 +1901,139 @@
         pagos.slice(0, 40).map(p => '<tr' + (anulado(p) ? ' class="inactivo"' : '') + '><td class="mono">' + esc(p.numero) + '</td><td>' + fechaCorta(p.fecha) + '</td><td>' + esc(nombreMetodo(metodos, p.metodo_pago)) +
           '</td><td class="num">' + bs(p.monto) + (anulado(p) ? ' <span class="etiqueta roja">Anulado</span>' : '') + '</td></tr>').join('') + '</tbody></table></div>' : '');
     const botones = [];
+    if (esSemanal(cl)) botones.push({ t: 'Estado semanal', clase: 'btn-borde', accion: () => { verEstadoSemanal(cl); return false; } });
     if (deuda > 0 && puedeCobrar()) botones.push({ t: 'Cobrar', clase: 'btn-azul', accion: () => { cobrarCliente(cl); } });
     botones.push({ t: 'Editar', clase: 'btn-borde', accion: async () => { if (await formCliente(cl, cl.empresa_id)) App.refrescarContexto(); } });
     botones.push({ t: 'Cerrar', clase: 'btn-principal' });
     const f = modalAncho({ titulo: cl.razon_social, html: html, botones: botones });
     f.addEventListener('click', ev => { const tr = ev.target.closest('[data-venta]'); if (tr) verDocumento('VENTA', tr.dataset.venta); });
+  }
+
+  // ============================================================
+  //  Fase 7.4: ESTADO DE CUENTA SEMANAL
+  //  Por semana (lunes a domingo): vendido (ventas a crédito), pagado (pago inicial + abonos hechos esa semana),
+  //  saldo anterior y saldo. El saldo que queda pasa a la semana siguiente.
+  // ============================================================
+  async function estadoSemanal(clienteId) {
+    const ventas = (await Datos.listar('VENTAS', v => mismo(v.cliente_id, clienteId) && v.tipo_venta === 'CREDITO' && !anulado(v) && !porCobrar(v)))
+      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    const pagos = (await Datos.listar('PAGOS_CLIENTES', p => mismo(p.cliente_id, clienteId) && !anulado(p)))
+      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    const mapa = new Map();
+    const sem = k => { if (!mapa.has(k)) mapa.set(k, { lunes: k, ventas: [], pagos: [], vendido: 0, pagado: 0 }); return mapa.get(k); };
+    ventas.forEach(v => {
+      const x = sem(lunesDe(v.fecha));
+      x.ventas.push(v); x.vendido = red(x.vendido + n0(v.total), 2);
+      if (n0(v.pagado_inicial) > 0) { x.pagos.push({ inicial: true, numero: v.numero, fecha: v.fecha, monto: n0(v.pagado_inicial), metodo: 'Pago al vender' }); x.pagado = red(x.pagado + n0(v.pagado_inicial), 2); }
+    });
+    pagos.forEach(p => { const x = sem(lunesDe(p.fecha)); x.pagos.push({ pago: p, numero: p.numero, fecha: p.fecha, monto: n0(p.monto), metodo: p.metodo_pago }); x.pagado = red(x.pagado + n0(p.monto), 2); });
+    let anterior = 0;
+    const semanas = Array.from(mapa.values()).sort((a, b) => a.lunes.localeCompare(b.lunes)).map(x => {
+      x.anterior = anterior; x.saldo = red(anterior + x.vendido - x.pagado, 2); anterior = x.saldo; return x;
+    });
+    return { semanas: semanas, saldo: anterior };
+  }
+
+  const fEst = { todas: false };
+  async function verEstadoSemanal(cl) {
+    const e = await estadoSemanal(cl.id);
+    const metodos = await metodosPago();
+    const nomUsu = await nombresUsuarios();
+    const hoyL = lunesDe(hoy());
+    const lim = n0(cl.limite_credito);
+    const f = modalAncho({
+      titulo: 'Estado de cuenta semanal · ' + cl.razon_social,
+      html: '<div class="tiles"><div class="tarjeta tile"><span>Saldo total</span><b class="cifra chica' + (e.saldo > 0.005 ? ' amarilla' : '') + '">' + bs(e.saldo) + '</b></div>' +
+        '<div class="tarjeta tile"><span>Esta semana vence</span><b class="cifra chica">Sáb ' + dm(sabadoDe(hoy())) + '</b></div>' +
+        '<div class="tarjeta tile"><span>Límite de deuda</span><b class="cifra chica' + (lim > 0 && e.saldo > lim ? ' roja' : '') + '">' + (lim > 0 ? bs(lim) : 'Sin límite') + '</b></div></div>' +
+        '<p class="nota">Semana de <b>lunes a domingo</b>. Vendido = ventas a crédito de la semana. Pagado = pagos registrados esa semana. Lo que falta pasa a la semana siguiente como <b>saldo anterior</b>. ' +
+        'Un pago se aplica primero a las ventas más antiguas.</p><div id="esLista"></div>',
+      botones: [{ t: 'PDF / Imprimir', clase: 'btn-azul', accion: () => { imprimirEstadoSemanal(cl); return false; } }]
+        .concat(e.saldo > 0.005 && puedeCobrar() ? [{ t: 'Registrar pago', clase: 'btn-borde', accion: () => { cobrarCliente(cl); } }] : [])
+        .concat([{ t: 'Cerrar', clase: 'btn-principal' }])
+    });
+    const pintar = () => {
+      const lista = e.semanas.slice().reverse();
+      const ver = fEst.todas ? lista : lista.slice(0, 12);
+      $('#esLista', f).innerHTML = !lista.length ? vacio('wallet', 'Este cliente todavía no tiene ventas a crédito.')
+        : '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Semana</th><th class="num">Notas</th><th class="num">Saldo anterior</th><th class="num">Vendido</th>' +
+          '<th class="num">Pagado</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
+          ver.map(x => '<tr class="clic' + (x.lunes === hoyL ? ' es-actual' : '') + '" data-sem="' + x.lunes + '"><td><b>' + textoSemana(x.lunes) + '</b>' + (x.lunes === hoyL ? ' <span class="etiqueta naranja">Esta semana</span>' : '') + '</td>' +
+            '<td class="num">' + x.ventas.length + '</td><td class="num">' + (x.anterior ? bs(x.anterior) : '—') + '</td><td class="num">' + bs(x.vendido) + '</td>' +
+            '<td class="num">' + (x.pagado ? '<span class="txt-verde">' + bs(x.pagado) + '</span>' : '—') + '</td>' +
+            '<td class="num"><b class="' + (x.saldo > 0.005 ? (x.lunes < hoyL ? 'txt-rojo' : '') : 'txt-verde') + '">' + bs(x.saldo) + '</b></td>' +
+            '<td class="acc"><button type="button" class="btn btn-chico btn-borde" data-sem="' + x.lunes + '">Ver</button></td></tr>').join('') +
+          '</tbody></table></div>' + (lista.length > ver.length ? '<div class="mas-centro"><button type="button" class="btn btn-borde" data-es-todas="1">Mostrar las ' + lista.length + ' semanas</button></div>' : '');
+    };
+    pintar();
+    f.addEventListener('click', ev => {
+      if (ev.target.closest('[data-es-todas]')) { fEst.todas = true; return pintar(); }
+      const r = ev.target.closest('[data-sem]');
+      if (!r) return;
+      const x = e.semanas.find(y => y.lunes === r.dataset.sem);
+      if (!x) return;
+      const m = modalAncho({
+        titulo: 'Semana ' + textoSemana(x.lunes) + ' · ' + cl.razon_social,
+        html: '<div class="tiles"><div class="tarjeta tile"><span>Saldo anterior</span><b class="cifra chica">' + bs(x.anterior) + '</b></div>' +
+          '<div class="tarjeta tile"><span>Vendido (' + x.ventas.length + ' notas)</span><b class="cifra chica">' + bs(x.vendido) + '</b></div>' +
+          '<div class="tarjeta tile"><span>Pagado</span><b class="cifra chica verde">' + bs(x.pagado) + '</b></div>' +
+          '<div class="tarjeta tile"><span>Saldo de la semana</span><b class="cifra chica' + (x.saldo > 0.005 ? ' amarilla' : '') + '">' + bs(x.saldo) + '</b></div></div>' +
+          '<h3 class="sub-titulo">Notas de venta</h3>' + (x.ventas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Fecha</th><th>Vendió</th><th class="num">Total</th></tr></thead><tbody>' +
+            x.ventas.map(v => '<tr class="clic" data-venta="' + esc(v.id) + '"><td class="mono">' + esc(v.numero) + '</td><td>' + esc(U.fechaCorta(v.fecha)) + '</td><td>' + esc(nomUsu(v.creado_por)) + '</td><td class="num">' + bs(v.total) + '</td></tr>').join('') +
+            '</tbody></table></div>' : '<p class="nota">Sin ventas esta semana.</p>') +
+          '<h3 class="sub-titulo">Pagos</h3>' + (x.pagos.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Fecha</th><th>Método</th><th class="num">Monto</th><th></th></tr></thead><tbody>' +
+            x.pagos.map(p => '<tr><td class="mono">' + esc(p.numero) + '</td><td>' + esc(U.fechaCorta(p.fecha)) + '</td><td>' + esc(p.inicial ? p.metodo : nombreMetodo(metodos, p.metodo)) + '</td>' +
+              '<td class="num">' + bs(p.monto) + '</td><td class="acc">' + (p.pago ? '<button type="button" class="btn btn-chico btn-borde" data-recibo="' + esc(p.pago.id) + '">Recibo</button>' : '') + '</td></tr>').join('') +
+            '</tbody></table></div>' : '<p class="nota">Sin pagos esta semana.</p>'),
+        botones: [{ t: 'Cerrar', clase: 'btn-principal' }]
+      });
+      m.addEventListener('click', ev2 => {
+        const tv = ev2.target.closest('[data-venta]'); if (tv) return verDocumento('VENTA', tv.dataset.venta);
+        const rb = ev2.target.closest('[data-recibo]'); if (rb) return imprimirRecibo(rb.dataset.recibo);
+      });
+    });
+  }
+
+  /** PDF del estado de cuenta semanal (resumen de todas las semanas + detalle de las últimas 8). */
+  async function imprimirEstadoSemanal(cl) {
+    const w = window.open('', '_blank');
+    if (!w) { App.aviso('El navegador bloqueó la ventana nueva. Permita las ventanas emergentes para esta app.', 'error', 8); return; }
+    try {
+      const e = await estadoSemanal(cl.id);
+      const emp = await Datos.obtener('EMPRESAS', cl.empresa_id) || {};
+      const metodos = await metodosPago();
+      const c1 = App.colorValido(emp.color_principal) || '#0f132e', c2 = App.colorValido(emp.color_secundario) || '#fe9f31', t1 = App.textoSobre(c1);
+      const logo = emp.logo_url ? Catalogo.urlImagen(emp.logo_url) : '';
+      const det = e.semanas.slice(-8).reverse();
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc('Estado de cuenta - ' + cl.razon_social + ' - ' + hoy()) + '</title><style>' +
+        '@page{size:letter;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1d2033;font-size:11.5px;background:#e9ebf1}' +
+        '.barra{position:sticky;top:0;display:flex;justify-content:center;gap:10px;padding:10px;background:#0f132e;color:#fff}.barra button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:9px 16px;background:#fe9f31;color:#0f132e;cursor:pointer}' +
+        '.hoja{width:216mm;margin:12px auto;padding:12mm;background:#fff}.cab{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:10px 10px 0 0;background:' + c1 + ';color:' + t1 + '}' +
+        '.cab img{width:52px;height:52px;object-fit:contain;background:#fff;border-radius:8px;padding:2px}.cab .e{flex:1}.cab .e b{display:block;font-size:18px}.cab .d{background:#fff;color:#1d2033;border-radius:8px;padding:6px 10px;text-align:right}' +
+        '.cab .d b{display:block;color:' + c1 + '}.linea{height:4px;background:' + c2 + ';margin-bottom:10px}.datos{display:flex;justify-content:space-between;gap:10px;margin-bottom:10px}' +
+        '.saldo{font-size:18px;font-weight:700}table{width:100%;border-collapse:collapse;margin-bottom:10px}th{background:' + c1 + ';color:' + t1 + ';text-align:left;padding:5px;font-size:10px}' +
+        'td{padding:5px;border-bottom:1px solid #e3e5ec}.num{text-align:right}h3{margin:14px 0 4px;font-size:13px;color:' + c1 + '}.sem{page-break-inside:avoid}' +
+        '@media print{body{background:#fff}.barra{display:none}.hoja{width:auto;margin:0;padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>' +
+        '<div class="barra"><span>Estado de cuenta semanal</span><button onclick="window.print()">Imprimir / Guardar como PDF</button></div><div class="hoja">' +
+        '<div class="cab">' + (logo ? '<img src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') + '<div class="e"><b>' + esc(emp.nombre || '') + '</b>' + esc(emp.slogan || '') + '</div>' +
+        '<div class="d"><b>ESTADO DE CUENTA</b>al ' + esc(fechaCorta(hoy())) + '</div></div><div class="linea"></div>' +
+        '<div class="datos"><div>Cliente: <b>' + esc(cl.razon_social) + '</b>' + (cl.nit_ci ? ' · NIT/CI ' + esc(cl.nit_ci) : '') + '<br>Semana de lunes a domingo · las ventas vencen el sábado.</div>' +
+        '<div class="num">Saldo total<br><span class="saldo">' + U.bs(e.saldo) + '</span></div></div>' +
+        '<table><thead><tr><th>Semana</th><th class="num">Notas</th><th class="num">Saldo anterior</th><th class="num">Vendido</th><th class="num">Pagado</th><th class="num">Saldo</th></tr></thead><tbody>' +
+        e.semanas.slice().reverse().map(x => '<tr><td>' + textoSemana(x.lunes) + '</td><td class="num">' + x.ventas.length + '</td><td class="num">' + U.bs(x.anterior) + '</td><td class="num">' + U.bs(x.vendido) +
+          '</td><td class="num">' + U.bs(x.pagado) + '</td><td class="num"><b>' + U.bs(x.saldo) + '</b></td></tr>').join('') + '</tbody></table>' +
+        det.map(x => '<div class="sem"><h3>Semana ' + textoSemana(x.lunes) + ' · saldo ' + U.bs(x.saldo) + '</h3><table><thead><tr><th>Nota de venta</th><th>Fecha</th><th class="num">Total</th></tr></thead><tbody>' +
+          (x.ventas.map(v => '<tr><td>' + esc(v.numero) + '</td><td>' + esc(fechaCorta(v.fecha)) + '</td><td class="num">' + U.bs(v.total) + '</td></tr>').join('') || '<tr><td colspan="3">Sin ventas</td></tr>') +
+          '</tbody></table>' + (x.pagos.length ? '<table><thead><tr><th>Pago</th><th>Fecha</th><th>Método</th><th class="num">Monto</th></tr></thead><tbody>' +
+            x.pagos.map(p => '<tr><td>' + esc(p.numero) + '</td><td>' + esc(fechaCorta(p.fecha)) + '</td><td>' + esc(p.inicial ? p.metodo : nombreMetodo(metodos, p.metodo)) + '</td><td class="num">' + U.bs(p.monto) + '</td></tr>').join('') +
+            '</tbody></table>' : '') + '</div>').join('') +
+        '</div></body></html>');
+      w.document.close();
+    } catch (err) {
+      try { w.close(); } catch (e2) { /* nada */ }
+      App.aviso('No se pudo preparar el estado de cuenta: ' + (err.message || err), 'error', 7);
+    }
   }
 
   async function cobrarCliente(cl) {
@@ -1884,6 +2076,15 @@
     const pintar = async () => {
       const mo = num($('#pMonto', f).value) || 0;
       const r = repartir(mo);
+      if (esSemanal(op.cliente) && mo > 0) {
+        const g = new Map();
+        ventas.forEach(o => { const k = lunesDe(o.v.fecha); const x = r.find(y => y.v === o.v); const s0 = g.get(k) || { k: k, debe: 0, paga: 0 };
+          s0.debe = red(s0.debe + o.saldo, 2); s0.paga = red(s0.paga + (x ? x.monto : 0), 2); g.set(k, s0); });
+        $('#pReparto', f).innerHTML = '<div class="tabla-env" style="margin-bottom:10px"><table class="tabla compacta"><thead><tr><th>Semana</th><th class="num">Debía</th><th class="num">Se paga</th><th class="num">Queda</th></tr></thead><tbody>' +
+          Array.from(g.values()).sort((a, b) => a.k.localeCompare(b.k)).map(x => '<tr><td>' + textoSemana(x.k) + '</td><td class="num">' + bs(x.debe) + '</td><td class="num"><b>' + (x.paga ? bs(x.paga) : '—') + '</b></td>' +
+            '<td class="num' + (red(x.debe - x.paga, 2) > 0.005 ? ' txt-rojo' : ' txt-verde') + '">' + bs(red(x.debe - x.paga, 2)) + '</td></tr>').join('') + '</tbody></table></div>' +
+          (mo > total + 0.005 ? '<div class="msg msg-error">El monto es mayor que el saldo (' + bs(total) + ').</div>' : '');
+      } else
       $('#pReparto', f).innerHTML = (varias && mo > 0 ? '<div class="tabla-env" style="margin-bottom:10px"><table class="tabla compacta"><thead><tr><th>Venta</th><th>Vence</th><th class="num">Saldo</th><th class="num">Se paga</th></tr></thead><tbody>' +
         ventas.map(o => { const x = r.find(y => y.v === o.v); return '<tr><td class="mono">' + esc(o.v.numero) + '</td><td>' + fechaCorta(o.v.fecha_vencimiento) + '</td><td class="num">' + bs(o.saldo) +
           '</td><td class="num"><b>' + (x ? bs(x.monto) : '—') + '</b></td></tr>'; }).join('') + '</tbody></table></div>' : '') +
@@ -2383,7 +2584,8 @@
           '<th class="num">Vencido</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
           Array.from(porCli.values()).sort((p, q) => q.saldo - p.saldo).map(g => '<tr><td><b>' + esc(nomCli(g.id) || '—') + '</b></td><td class="num">' + g.n + '</td>' +
             '<td class="num">' + (g.vencido ? '<b class="txt-rojo">' + bs(g.vencido) + '</b>' : '—') + '</td><td class="num"><b>' + bs(g.saldo) + '</b></td>' +
-            '<td class="acc">' + (puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrarCli" data-id="' + esc(g.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>').join('') +
+            '<td class="acc"><div class="acciones-fila">' + (esSemanal(clientes.find(x => mismo(x.id, g.id))) ? '<button class="btn btn-chico btn-borde" data-acc="semanas" data-id="' + esc(g.id) + '">Por semana</button>' : '') +
+              (puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrarCli" data-id="' + esc(g.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</div></td></tr>').join('') +
           '</tbody></table></div></div>' : '') +
         (!fPag.vendedor && porVendedor.size > 1 ? '<div class="tarjeta bloque"><h3>' + ico('users') + 'Deuda por vendedor <small class="suave">(quién hizo la venta)</small></h3><div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Vendedor</th>' +
           '<th class="num">Clientes</th><th class="num">Ventas</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
@@ -2461,6 +2663,7 @@
             return cl ? formAbono({ cliente: cl, ventas: pend.filter(o => mismo(o.x.cliente_id, cl.id)).map(o => o.x) }) : null;
           }
           case 'verVendedor': fPag.vendedor = b.dataset.id; return App.refrescarContexto();
+          case 'semanas': { const cl = clientes.find(x => mismo(x.id, b.dataset.id)); return cl ? verEstadoSemanal(cl) : null; }
           case 'recibo': return imprimirRecibo(b.dataset.id);
           case 'verComp': { const p = pagos.find(y => mismo(y.id, b.dataset.id)); return verComprobante(p.comprobante_url, 'Comprobante · ' + p.numero); }
           case 'subirComp': {
@@ -2488,6 +2691,7 @@
     formCliente: formCliente, formAbono: formAbono, abrirCaja: abrirCaja, cajaAbierta: cajaAbierta, resumenCaja: resumenCaja,
     abonosPorVenta: abonosPorVenta, saldoVenta: saldoVenta, deudaCliente: deudaCliente, enLetras: enLetras,
     cobrarNota: cobrarNota, anularNota: anularNota, puedeCobrar: puedeCobrar,
+    estadoSemanal: estadoSemanal, verEstadoSemanal: verEstadoSemanal, imprimirEstadoSemanal: imprimirEstadoSemanal,
     imprimirRecibo: imprimirRecibo, subirComprobante: subirComprobante, verComprobante: verComprobante
   };
 })();
