@@ -1851,8 +1851,13 @@
     pre = pre || {};
     // Fase 7.5: sucursal a la que pertenece el cliente (de su misma empresa)
     const a = await F6.alcance();
-    const sucsEmp = (await Datos.listar('SUCURSALES', s => mismo(s.empresa_id, empresaId) && s.estado !== 'INACTIVO')).sort(ordenSuc);
-    const permitidas = esAdmin() ? sucsEmp : sucsEmp.filter(s => a.sucursales.some(x => mismo(x.id, s.id)));
+    // Fase 7.5.1: el ADMIN_GENERAL elige la empresa del cliente nuevo (después no se cambia)
+    const elegirEmpresa = esAG() && !cl && !pre.sucursalId && a.empresas.length > 1;   // desde una venta: la empresa del documento
+    const empresasAG = elegirEmpresa ? a.empresas.filter(e => e.estado !== 'INACTIVO').slice().sort(porNombre) : [];
+    const todasSucs = (await Datos.listar('SUCURSALES', s => s.estado !== 'INACTIVO')).sort(ordenSuc);
+    const sucsDeEmpresa = empId => todasSucs.filter(s => mismo(s.empresa_id, empId) && (esAdmin() || a.sucursales.some(x => mismo(x.id, s.id))));
+    const permitidas = sucsDeEmpresa(empresaId);
+    const nomEmpresa = ((a.empresas.find(e => mismo(e.id, empresaId)) || {}).nombre) || '';
     const ctxSuc = App.contexto.sucursal && permitidas.find(s => mismo(s.id, App.contexto.sucursal.id));
     const sucIni = cl ? txt(cl.sucursal_id) : (pre.sucursalId && permitidas.some(s => mismo(s.id, pre.sucursalId)) ? pre.sucursalId : ((ctxSuc || permitidas[0] || {}).id || ''));
     const sucOpts = (cl && !txt(cl.sucursal_id) ? [['', '— Sin sucursal (toda la empresa) —']] : [])
@@ -1860,9 +1865,13 @@
     return new Promise(listo => {
       const nuevo = !cl;
       cl = cl || {};
-      App.modal({
+      const fm = App.modal({
         titulo: nuevo ? 'Nuevo cliente' : 'Editar cliente', cerrable: false,
         html: '<div class="form-2">' +
+          (elegirEmpresa ? campoLista('kEmp', 'Empresa del cliente', empresasAG.map(e => [e.id, e.nombre]), empresaId,
+            { clase: 'todo', ayuda: 'El cliente queda en esa empresa: después no se puede pasar a otra.' })
+            : esAG() ? '<div class="campo todo"><label>Empresa del cliente</label><div class="entrada" style="background:#f6f7fb">' + esc(nomEmpresa) + '</div>' +
+              (nuevo ? '' : '<span class="ayuda">Un cliente no se cambia de empresa.</span>') + '</div>' : '') +
           campo('kRazon', 'Nombre o razón social', nuevo ? (pre.razon || '') : cl.razon_social, { req: true, clase: 'todo', attrs: ' maxlength="100" autocomplete="off"' }) +
           campo('kNit', 'NIT / CI', nuevo ? (pre.nit || '') : cl.nit_ci, { attrs: ' maxlength="20" autocomplete="off"' }) +
           campo('kTel', 'Teléfono / celular', cl.telefono, { tipo: 'tel', attrs: ' maxlength="30"' }) +
@@ -1882,7 +1891,8 @@
           try {
             const razon = txt($('#kRazon', m).value);
             if (!razon) return mensaje(m, 'Escriba el nombre o razón social.');
-            const otros = (await clientesDe(empresaId, true)).filter(x => !mismo(x.id, cl.id));
+            const empDestino = $('#kEmp', m) ? $('#kEmp', m).value : empresaId;
+            const otros = (await clientesDe(empDestino, true)).filter(x => !mismo(x.id, cl.id));
             if (otros.some(x => norm(x.razon_social) === norm(razon)) && !(await App.confirmar('Nombre repetido', 'Ya hay un cliente llamado «' + razon + '». ¿Guardar igual?', 'Guardar'))) return false;
             const nit = txt($('#kNit', m).value);
             if (nit && otros.some(x => txt(x.nit_ci) === nit) && !(await App.confirmar('NIT / CI repetido', 'Otro cliente tiene el NIT/CI ' + nit + '. ¿Guardar igual?', 'Guardar'))) return false;
@@ -1891,15 +1901,23 @@
             if (esAdmin()) fila.cuenta_semanal = $('#kSem', m).checked ? 'SI' : 'NO';
             fila.sucursal_id = $('#kSuc', m).value;
             if (nuevo && !fila.sucursal_id) return mensaje(m, 'Elija la sucursal del cliente.');
-            if (nuevo) Object.assign(fila, { id: U.uuid(), empresa_id: empresaId, estado: 'ACTIVO' });
+            if (fila.sucursal_id && !todasSucs.some(x => mismo(x.id, fila.sucursal_id) && mismo(x.empresa_id, nuevo ? empDestino : cl.empresa_id))) return mensaje(m, 'La sucursal debe ser de la empresa del cliente.');
+            if (nuevo) Object.assign(fila, { id: U.uuid(), empresa_id: empDestino, estado: 'ACTIVO' });
             else Object.assign(fila, { id: cl.id, estado: $('#kEstado', m).value });
             await Datos.guardar('CLIENTES', fila);
             App.aviso('Cliente guardado', 'ok');
+            if (nuevo && !mismo(empDestino, fCli.empresaId)) fCli.empresaId = empDestino;   // la lista de Clientes pasa a esa empresa
             listo(fila.id);
             return true;
           } catch (e) { return mensaje(m, e.message || String(e)); }
         } }]
       });
+      const selEmp = $('#kEmp', fm);
+      if (selEmp) selEmp.onchange = () => {
+        const ops = sucsDeEmpresa(selEmp.value);
+        $('#kSuc', fm).innerHTML = ops.length ? ops.map(s => '<option value="' + esc(s.id) + '">' + esc(s.nombre + (s.es_central === 'SI' ? ' (central)' : '')) + '</option>').join('')
+          : '<option value="">— La empresa no tiene sucursales —</option>';
+      };
     });
   }
 
