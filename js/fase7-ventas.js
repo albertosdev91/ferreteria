@@ -540,6 +540,8 @@
     // ---------- Cliente ----------
     const iCli = $('#dCli', f), iNit = $('#dNit', f), sugCli = $('#dCliSug', f);
     const botonGuardar = () => $$('footer button', f)[1];
+    /** Fase 7.5: nombre de la sucursal del cliente si NO es la de este documento ('' si es la misma o no tiene). */
+    const otraSucCli = x => x && txt(x.sucursal_id) && !mismo(x.sucursal_id, suc.id) ? ((sucsEmp.get(String(x.sucursal_id)) || {}).nombre || 'Otra sucursal') : '';
     const textoBoton = () => esCot ? 'Guardar cotización' : esSemanal(est.cliente) ? 'Guardar a cuenta semanal' : (puedeCobrar() ? 'Cobrar y guardar' : 'Enviar a caja');
     const infoCli = async () => {
       const el = $('#dCliInfo', f);
@@ -548,7 +550,7 @@
       if (est.cliente) {
         const deuda = await deudaCliente(est.cliente.id);
         const lim = n0(est.cliente.limite_credito);
-        el.innerHTML = '<span class="etiqueta verde">Registrado</span>' + (txt(est.cliente.telefono) ? ' Tel. ' + esc(est.cliente.telefono) : '') +
+        el.innerHTML = '<span class="etiqueta verde">Registrado</span>' + (otraSucCli(est.cliente) ? ' <span class="etiqueta naranja">Cliente de ' + esc(otraSucCli(est.cliente)) + '</span>' : '') + (txt(est.cliente.telefono) ? ' Tel. ' + esc(est.cliente.telefono) : '') +
           (deuda > 0 ? ' · Debe <b class="' + (lim > 0 && deuda > lim ? 'txt-rojo' : '') + '">' + bs(deuda) + '</b>' : '') + (lim > 0 ? ' · Límite ' + bs(lim) : '') +
           (esSemanal(est.cliente) ? '<br><span class="etiqueta naranja">Cuenta semanal</span> ' + (esCot ? 'Al venderle, la nota se carga a su deuda de la semana.'
             : 'Esta nota se guarda <b>a crédito</b> en su cuenta (no pasa por caja) y vence el <b>sábado ' + dm(sabadoDe(hoy())) + '</b>.') : '');
@@ -569,7 +571,8 @@
       if (!q) { sugCli.innerHTML = ''; return; }
       const pal = q.split(/\s+/).filter(Boolean);
       const r = clientes.filter(x => pal.every(w => norm([x.razon_social, x.nit_ci, x.telefono].join(' ')).indexOf(w) >= 0)).slice(0, 8);
-      sugCli.innerHTML = r.map(x => '<button type="button" data-cli="' + esc(x.id) + '"><b>' + esc(x.razon_social) + '</b><small>' +
+      sugCli.innerHTML = r.map(x => '<button type="button" data-cli="' + esc(x.id) + '"><b>' + esc(x.razon_social) + '</b>' +
+        (otraSucCli(x) ? ' <span class="etiqueta naranja">' + esc(otraSucCli(x)) + '</span>' : '') + '<small>' +
         esc([x.nit_ci ? 'NIT/CI ' + x.nit_ci : '', x.telefono].filter(Boolean).join(' · ') || 'Cliente registrado') + '</small></button>').join('');
     };
     iCli.onblur = () => setTimeout(() => { sugCli.innerHTML = ''; }, 180);
@@ -584,7 +587,7 @@
       elegirCliente(clientes.find(x => mismo(x.id, b.dataset.cli)));
     });
     $('#dCliNuevo', f).onclick = async () => {
-      const id = await formCliente(null, suc.empresa_id, { razon: est.cliente ? '' : txt(iCli.value), nit: est.cliente ? '' : txt(iNit.value) });
+      const id = await formCliente(null, suc.empresa_id, { razon: est.cliente ? '' : txt(iCli.value), nit: est.cliente ? '' : txt(iNit.value), sucursalId: suc.id });
       if (!id) return;
       clientes = await clientesDe(suc.empresa_id);
       elegirCliente(clientes.find(x => mismo(x.id, id)));
@@ -1754,7 +1757,9 @@
   // ============================================================
   //  PANTALLA: CLIENTES
   // ============================================================
-  const fCli = { empresaId: '', buscar: '', estado: 'ACTIVO', limite: 50 };
+  const fCli = { empresaId: '', buscar: '', estado: 'ACTIVO', sucursal: '', limite: 50 };
+  /** Fase 7.5: ¿el usuario puede modificar este cliente? (administradores, o el cliente es de una de sus sucursales / sin sucursal) */
+  const puedeEditarCliente = (x, a) => esAdmin() || !txt(x.sucursal_id) || a.sucursales.some(s => mismo(s.id, x.sucursal_id));
 
   App.pantalla('clientes', {
     refrescar: true,
@@ -1775,35 +1780,44 @@
       });
       const pend = await pendientesDe('CLIENTES');
       const conDeuda = clientes.filter(x => deuda.get(String(x.id)) > 0);
-      raiz.innerHTML = '<div class="titulo"><div><h1>Clientes</h1><p>Son de toda la empresa (todas las sucursales). Para vender a crédito el cliente debe estar registrado.</p></div>' +
+      const sucsEmpC = (await Datos.listar('SUCURSALES', s => mismo(s.empresa_id, fCli.empresaId))).sort(ordenSuc);
+      const nomSucC = id => (sucsEmpC.find(s => mismo(s.id, id)) || {}).nombre || '';
+      const aquiId = App.contexto.sucursal && sucsEmpC.some(s => mismo(s.id, App.contexto.sucursal.id)) ? String(App.contexto.sucursal.id) : '';
+      raiz.innerHTML = '<div class="titulo"><div><h1>Clientes</h1><p>Clientes de la empresa: los ven todos sus usuarios. Cada cliente pertenece a una sucursal ' +
+        '(si no es de la suya, se muestra de cuál es). Para vender a crédito el cliente debe estar registrado.</p></div>' +
         '<div class="acciones-fila"><button class="btn btn-principal" data-acc="nuevo">' + ic('mas') + 'Nuevo cliente</button></div></div>' +
         '<div class="tiles"><div class="tarjeta tile"><span>Clientes activos</span><b class="cifra">' + clientes.filter(x => x.estado !== 'INACTIVO').length + '</b></div>' +
         '<button class="tarjeta tile' + (fCli.estado === 'DEUDA' ? ' elegida' : '') + '" data-vista="DEUDA"><span>Con deuda</span><b class="cifra' + (conDeuda.length ? ' amarilla' : '') + '">' + conDeuda.length + '</b></button>' +
         '<a class="tarjeta tile" href="#/pagos"><span>Total por cobrar</span><b class="cifra chica">' + bs(Array.from(deuda.values()).reduce((s, x) => s + x, 0)) + '</b></a></div>' +
         '<div class="filtros">' + selectorHtml(fCli, a, { soloEmpresa: true }) +
         '<div class="campo"><label for="clBuscar">Buscar</label><input class="entrada" id="clBuscar" value="' + esc(fCli.buscar) + '" autocomplete="off" placeholder="Nombre, NIT/CI o teléfono"></div>' +
+        '<div class="campo corto"><label for="clSuc">Sucursal del cliente</label>' + lista('clSuc', [['', 'Todas']].concat(sucsEmpC.filter(s => s.estado !== 'INACTIVO').map(s => [s.id, s.nombre]), [['__SIN', 'Sin sucursal']]), fCli.sucursal) + '</div>' +
         '<div class="campo corto"><label for="clEstado">Mostrar</label>' + lista('clEstado', [['ACTIVO', 'Activos'], ['DEUDA', 'Con deuda'], ['INACTIVO', 'Inactivos'], ['TODOS', 'Todos']], fCli.estado) + '</div></div>' +
         '<div id="clLista"></div>';
       const pintar = () => {
         const pal = norm(fCli.buscar).split(/\s+/).filter(Boolean);
         const vista = clientes.filter(x => (fCli.estado === 'TODOS' || (fCli.estado === 'DEUDA' ? deuda.get(String(x.id)) > 0 : (fCli.estado === 'INACTIVO') === (x.estado === 'INACTIVO'))) &&
-          pal.every(w => norm([x.razon_social, x.nit_ci, x.telefono].join(' ')).indexOf(w) >= 0));
+          pal.every(w => norm([x.razon_social, x.nit_ci, x.telefono].join(' ')).indexOf(w) >= 0) &&
+          (!fCli.sucursal || (fCli.sucursal === '__SIN' ? !txt(x.sucursal_id) : mismo(x.sucursal_id, fCli.sucursal))));
         const cont = $('#clLista', raiz);
         if (!clientes.length) { cont.innerHTML = vacio('user', '<b>Todavía no hay clientes.</b><br>Regístrelos aquí o desde una venta.', '<button class="btn btn-principal" data-acc="nuevo" style="margin-top:12px">' + ic('mas') + 'Nuevo cliente</button>'); return; }
         if (!vista.length) { cont.innerHTML = vacio('search', 'Ningún cliente coincide.'); return; }
         const mostrar = vista.slice(0, fCli.limite);
-        cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Cliente</th><th>Teléfono</th><th class="num">Límite de crédito</th><th class="num">Plazo</th>' +
+        cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Cliente</th><th>Sucursal</th><th>Teléfono</th><th class="num">Límite de crédito</th><th class="num">Plazo</th>' +
           '<th class="num">Deuda</th><th>Estado</th><th></th></tr></thead><tbody>' +
           mostrar.map(x => {
             const dd = deuda.get(String(x.id)) || 0, vv = vencido.get(String(x.id)) || 0, lim = n0(x.limite_credito);
             return '<tr class="clic' + (x.estado === 'INACTIVO' ? ' inactivo' : '') + '" data-acc="ver" data-id="' + esc(x.id) + '"><td><b>' + esc(x.razon_social) + '</b>' + etiquetaEnvio(pend[x.id]) +
-              (x.nit_ci ? '<span class="sub">NIT/CI ' + esc(x.nit_ci) + '</span>' : '') + '</td><td>' + esc(x.telefono || '—') + '</td>' +
+              (x.nit_ci ? '<span class="sub">NIT/CI ' + esc(x.nit_ci) + '</span>' : '') + '</td>' +
+              '<td>' + (!txt(x.sucursal_id) ? '<span class="suave">Sin sucursal</span>' : aquiId && !mismo(x.sucursal_id, aquiId)
+                ? '<span class="etiqueta naranja">' + esc(nomSucC(x.sucursal_id)) + '</span>' : esc(nomSucC(x.sucursal_id))) + '</td>' +
+              '<td>' + esc(x.telefono || '—') + '</td>' +
               '<td class="num">' + (lim ? bs(lim) : '—') + '</td><td class="num">' + (n0(x.plazo_pago_dias) ? fmt(x.plazo_pago_dias) + ' días' : '—') + '</td>' +
               '<td class="num">' + (dd > 0 ? '<b class="' + (vv > 0 || (lim && dd > lim) ? 'txt-rojo' : 'txt-amarillo') + '">' + bs(dd) + '</b>' + (vv > 0 ? '<span class="sub txt-rojo">vencido ' + bs(vv) + '</span>' : '') : '<span class="suave">—</span>') + '</td>' +
               '<td>' + (x.estado === 'INACTIVO' ? '<span class="etiqueta roja">Inactivo</span>' : '<span class="etiqueta verde">Activo</span>') +
                 (esSemanal(x) ? ' <span class="etiqueta naranja">Cuenta semanal</span>' : '') + '</td>' +
               '<td class="acc"><div class="acciones-fila">' + (dd > 0 && puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">Cobrar</button>' : '') +
-              '<button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(x.id) + '">Editar</button></div></td></tr>';
+              (puedeEditarCliente(x, a) ? '<button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(x.id) + '">Editar</button>' : '') + '</div></td></tr>';
           }).join('') + '</tbody></table></div>' +
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' + (vista.length - mostrar.length) + ')</button></div>'
             : '<p class="nota" style="margin-top:10px">' + vista.length + ' cliente(s).</p>');
@@ -1812,6 +1826,7 @@
       const iB = $('#clBuscar', raiz);
       iB.oninput = () => { fCli.buscar = iB.value; fCli.limite = 50; pintar(); };
       $('#clEstado', raiz).onchange = e => { fCli.estado = e.target.value; fCli.limite = 50; App.refrescarContexto(); };
+      $('#clSuc', raiz).onchange = e => { fCli.sucursal = e.target.value; fCli.limite = 50; pintar(); };
       enlazarSelector(raiz, fCli, () => App.refrescarContexto());
       raiz.onclick = async ev => {
         const t = ev.target.closest('[data-vista]');
@@ -1832,8 +1847,16 @@
   });
 
   /** Crear / editar cliente. pre: { razon, nit } para un cliente nuevo. Devuelve el id (o null). */
-  function formCliente(cl, empresaId, pre) {
+  async function formCliente(cl, empresaId, pre) {
     pre = pre || {};
+    // Fase 7.5: sucursal a la que pertenece el cliente (de su misma empresa)
+    const a = await F6.alcance();
+    const sucsEmp = (await Datos.listar('SUCURSALES', s => mismo(s.empresa_id, empresaId) && s.estado !== 'INACTIVO')).sort(ordenSuc);
+    const permitidas = esAdmin() ? sucsEmp : sucsEmp.filter(s => a.sucursales.some(x => mismo(x.id, s.id)));
+    const ctxSuc = App.contexto.sucursal && permitidas.find(s => mismo(s.id, App.contexto.sucursal.id));
+    const sucIni = cl ? txt(cl.sucursal_id) : (pre.sucursalId && permitidas.some(s => mismo(s.id, pre.sucursalId)) ? pre.sucursalId : ((ctxSuc || permitidas[0] || {}).id || ''));
+    const sucOpts = (cl && !txt(cl.sucursal_id) ? [['', '— Sin sucursal (toda la empresa) —']] : [])
+      .concat(permitidas.map(s => [s.id, s.nombre + (s.es_central === 'SI' ? ' (central)' : '')]));
     return new Promise(listo => {
       const nuevo = !cl;
       cl = cl || {};
@@ -1845,6 +1868,8 @@
           campo('kTel', 'Teléfono / celular', cl.telefono, { tipo: 'tel', attrs: ' maxlength="30"' }) +
           campo('kEmail', 'Correo', cl.email, { tipo: 'email', attrs: ' maxlength="80"' }) +
           campo('kDir', 'Dirección', cl.direccion, { attrs: ' maxlength="150"' }) +
+          campoLista('kSuc', 'Sucursal del cliente', sucOpts.length ? sucOpts : [['', '—']], sucIni, { ayuda: 'Todos los usuarios de la empresa ven al cliente; se muestra a qué sucursal pertenece.' +
+            (esAdmin() ? '' : ' Solo puede elegir sus sucursales.') }) +
           '<div class="seccion-form">Crédito</div>' +
           campoNum('kLim', 'Límite de crédito (Bs)', cl.limite_credito, { ayuda: 'Si la deuda lo supera, solo se avisa (no se bloquea). Vacío o 0 = sin límite.' }) +
           campoNum('kPlazo', 'Plazo de pago (días)', cl.plazo_pago_dias, { ayuda: 'Para la fecha de vencimiento de sus ventas a crédito.' }) +
@@ -1864,6 +1889,8 @@
             const fila = { razon_social: razon, nit_ci: nit, telefono: txt($('#kTel', m).value), email: txt($('#kEmail', m).value), direccion: txt($('#kDir', m).value),
               limite_credito: leerNumero(m, 'kLim', 'el límite de crédito'), plazo_pago_dias: leerNumero(m, 'kPlazo', 'el plazo', { dec: 0 }) };
             if (esAdmin()) fila.cuenta_semanal = $('#kSem', m).checked ? 'SI' : 'NO';
+            fila.sucursal_id = $('#kSuc', m).value;
+            if (nuevo && !fila.sucursal_id) return mensaje(m, 'Elija la sucursal del cliente.');
             if (nuevo) Object.assign(fila, { id: U.uuid(), empresa_id: empresaId, estado: 'ACTIVO' });
             else Object.assign(fila, { id: cl.id, estado: $('#kEstado', m).value });
             await Datos.guardar('CLIENTES', fila);
@@ -1885,8 +1912,11 @@
     const comprado = red(vig.reduce((s, v) => s + n0(v.total), 0), 2);
     const pagos = (await Datos.listar('PAGOS_CLIENTES', p => mismo(p.cliente_id, cl.id))).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
     const metodos = await metodosPago();
+    const sucCl = cl.sucursal_id ? await Datos.obtener('SUCURSALES', cl.sucursal_id) : null;
+    const aCl = await F6.alcance();
     const html = '<div class="rejilla" style="margin-bottom:12px"><div class="tarjeta">' +
       '<div class="dato"><span>NIT / CI</span><b>' + esc(cl.nit_ci || '—') + '</b></div><div class="dato"><span>Teléfono</span><b>' + esc(cl.telefono || '—') + '</b></div>' +
+      '<div class="dato"><span>Sucursal</span><b>' + esc(sucCl ? sucCl.nombre : 'Sin sucursal (toda la empresa)') + '</b></div>' +
       '<div class="dato"><span>Correo</span><b>' + esc(cl.email || '—') + '</b></div><div class="dato"><span>Dirección</span><b>' + esc(cl.direccion || '—') + '</b></div></div>' +
       '<div class="tarjeta"><div class="dato"><span>Compras (vigentes)</span><b>' + vig.length + ' · ' + bs(comprado) + '</b></div>' +
       '<div class="dato"><span>Deuda</span><b class="' + (deuda > 0 ? 'txt-rojo' : 'txt-verde') + '">' + bs(deuda) + '</b></div>' +
@@ -1903,7 +1933,7 @@
     const botones = [];
     if (esSemanal(cl)) botones.push({ t: 'Estado semanal', clase: 'btn-borde', accion: () => { verEstadoSemanal(cl); return false; } });
     if (deuda > 0 && puedeCobrar()) botones.push({ t: 'Cobrar', clase: 'btn-azul', accion: () => { cobrarCliente(cl); } });
-    botones.push({ t: 'Editar', clase: 'btn-borde', accion: async () => { if (await formCliente(cl, cl.empresa_id)) App.refrescarContexto(); } });
+    if (puedeEditarCliente(cl, aCl)) botones.push({ t: 'Editar', clase: 'btn-borde', accion: async () => { if (await formCliente(cl, cl.empresa_id)) App.refrescarContexto(); } });
     botones.push({ t: 'Cerrar', clase: 'btn-principal' });
     const f = modalAncho({ titulo: cl.razon_social, html: html, botones: botones });
     f.addEventListener('click', ev => { const tr = ev.target.closest('[data-venta]'); if (tr) verDocumento('VENTA', tr.dataset.venta); });
