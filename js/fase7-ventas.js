@@ -552,6 +552,8 @@
         const lim = n0(est.cliente.limite_credito);
         el.innerHTML = '<span class="etiqueta verde">Registrado</span>' + (otraSucCli(est.cliente) ? ' <span class="etiqueta naranja">Cliente de ' + esc(otraSucCli(est.cliente)) + '</span>' : '') + (txt(est.cliente.telefono) ? ' Tel. ' + esc(est.cliente.telefono) : '') +
           (deuda > 0 ? ' · Debe <b class="' + (lim > 0 && deuda > lim ? 'txt-rojo' : '') + '">' + bs(deuda) + '</b>' : '') + (lim > 0 ? ' · Límite ' + bs(lim) : '') +
+          (await (async () => { const dv = await deudaVencida(est.cliente.id); return dv ? '<div class="msg msg-error" style="margin:6px 0 0">⚠ <b>Deuda vencida: ' + bs(dv.monto) + '</b> (' + dv.n +
+            ' venta(s), la más antigua venció hace ' + dv.dias + ' día(s)). Cobre antes de seguir vendiendo a crédito.</div>' : ''; })()) +
           (esSemanal(est.cliente) ? '<br><span class="etiqueta naranja">Cuenta semanal</span> ' + (esCot ? 'Al venderle, la nota se carga a su deuda de la semana.'
             : 'Esta nota se guarda <b>a crédito</b> en su cuenta (no pasa por caja) y vence el <b>sábado ' + dm(sabadoDe(hoy())) + '</b>.') : '');
       } else {
@@ -1145,6 +1147,7 @@
     const diasCred = op.cliente && n0(op.cliente.plazo_pago_dias) > 0 ? n0(op.cliente.plazo_pago_dias) : (parseInt(await Datos.config('dias_credito_venta', '30'), 10) || 30);
     const deuda = op.cliente ? await deudaCliente(op.cliente.id) : 0;
     const limite = op.cliente ? n0(op.cliente.limite_credito) : 0;
+    const vencida = op.cliente ? await deudaVencida(op.cliente.id) : null;
     return new Promise(listo => {
       let tipo = 'CONTADO';
       let pagos = [{ metodo: 'EFECTIVO', monto: op.total, ref: '' }];
@@ -1154,7 +1157,7 @@
           '<div class="checks dos"><label class="check"><input type="radio" name="cbTipo" value="CONTADO" checked><span><b>Contado</b><small>Paga todo ahora. Puede combinar efectivo, QR, transferencia y tarjeta.</small></span></label>' +
           '<label class="check' + (op.cliente ? '' : ' deshabilitado') + '"><input type="radio" name="cbTipo" value="CREDITO"' + (op.cliente ? '' : ' disabled') + '><span><b>Crédito</b><small>' +
           (op.cliente ? 'Queda como deuda de ' + esc(op.cliente.razon_social) + (deuda > 0 ? ' (ya debe ' + bs(deuda) + ')' : '') + '.' : 'Para vender a crédito elija un cliente registrado.') + '</small></span></label></div>' +
-          '<div id="cbCredito" class="oculto"><div class="form-2">' + campo('cbVence', 'Vence el', sumarDias(hoy(), diasCred), { tipo: 'date', ayuda: 'Plazo: ' + diasCred + ' día(s).' }) + '</div><div id="cbLimite"></div></div>' +
+          '<div id="cbCredito" class="oculto">' + (vencida ? '<div class="msg msg-error">⚠ <b>El cliente tiene deuda vencida: ' + bs(vencida.monto) + '</b> (hace ' + vencida.dias + ' día(s)). Se puede vender igual.</div>' : '') + '<div class="form-2">' + campo('cbVence', 'Vence el', sumarDias(hoy(), diasCred), { tipo: 'date', ayuda: 'Plazo: ' + diasCred + ' día(s).' }) + '</div><div id="cbLimite"></div></div>' +
           '<h3 class="sub-titulo" id="cbTit">Pagos</h3><div id="cbPagos"></div>' +
           '<button type="button" class="btn btn-chico btn-borde" id="cbMas">' + ic('mas') + '<span>Otro método (pago mixto)</span></button>' +
           '<div class="form-2 cb-recibido" id="cbRecCampo">' + campoNum('cbRecibido', 'Efectivo recibido (para calcular el cambio)', '', { idAyuda: 'cbCambio', ayuda: '&nbsp;' }) + '</div>' +
@@ -1367,7 +1370,9 @@
         '</tbody></table></div>' : '') +
       '<label class="check chico" style="margin-top:12px"><input type="checkbox" id="vImg"' + (prefImagenes() ? ' checked' : '') + '><span>Incluir las imágenes de los productos en el PDF</span></label>';
 
-    const botones = [{ t: 'PDF / Imprimir', clase: 'btn-azul', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); imprimirDocumento(tipo, id, img); return false; } }];
+    const botones = [{ t: 'PDF / Imprimir', clase: 'btn-azul', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); imprimirDocumento(tipo, id, img); return false; } },
+      { t: 'Ticket', clase: 'btn-borde', accion: () => { ticketDocumento(tipo, id); return false; } },
+      { t: 'WhatsApp', clase: 'btn-borde', accion: () => { whatsappDocumento(tipo, id); return false; } }];
     // Fase 7.3: comprobante del pago (imagen)
     if (!esCot && doc.comprobante_url) botones.push({ t: 'Ver comprobante', clase: 'btn-borde', accion: () => { verComprobante(doc.comprobante_url, 'Comprobante · ' + doc.numero); return false; } });
     else if (!esCot && !anulado(doc) && !porCobrar(doc) && d.pagos.length && puedeCobrar()) {
@@ -1628,6 +1633,200 @@
       try { w.close(); } catch (e2) { /* nada */ }
       App.aviso('No se pudo preparar el recibo: ' + (err.message || err), 'error', 7);
     }
+  }
+
+  // ============================================================
+  //  Fase 7.6: TICKET TÉRMICO (80 mm o 58 mm), CIERRE DE CAJA IMPRESO y WHATSAPP
+  // ============================================================
+  const PREF_TICKET = 'ferreteria_ticket_mm';
+  const prefTicket = () => { try { return localStorage.getItem(PREF_TICKET) === '58' ? '58' : '80'; } catch (e) { return '80'; } };
+  function ventanaNueva() {
+    const w = window.open('', '_blank');
+    if (!w) { App.aviso('El navegador bloqueó la ventana nueva. Permita las ventanas emergentes para esta app.', 'error', 8); return null; }
+    try { w.document.write('<p style="font-family:Arial;padding:16px">Preparando…</p>'); } catch (e) { /* nada */ }
+    return w;
+  }
+  /** Página de ticket: el ancho (80 / 58 mm) se elige arriba y se recuerda en este equipo. */
+  function paginaTicket(titulo, cuerpo) {
+    const mm = prefTicket();
+    return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + esc(titulo) + '</title>' +
+      '<style id="pg">@page{size:' + mm + 'mm auto;margin:0}</style><style>' +
+      '*{box-sizing:border-box}body{margin:0;background:#e9ebf1;font-family:"Courier New",Consolas,monospace;color:#000}' +
+      '.barra{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:10px;background:#0f132e;color:#fff;font-family:Arial;font-size:13px}' +
+      '.barra button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;background:#fff;color:#0f132e}.barra button.si{background:#fe9f31}' +
+      '.tk{margin:12px auto;background:#fff;padding:3mm;font-size:12px;line-height:1.3}body[data-mm="80"] .tk{width:80mm}body[data-mm="58"] .tk{width:58mm;font-size:10.5px}' +
+      '.c{text-align:center}.b{font-weight:700}.g{font-size:1.25em}.r{text-align:right}.sep{border-top:1px dashed #000;margin:4px 0}' +
+      '.fila{display:flex;justify-content:space-between;gap:6px}.fila span:last-child{text-align:right;white-space:nowrap}.it{margin:3px 0}.chico{font-size:.88em}' +
+      '.firma{margin-top:28px;border-top:1px solid #000;text-align:center;font-size:.9em;padding-top:2px}img.logo{max-width:40mm;max-height:18mm;display:block;margin:0 auto 3px}' +
+      '@media print{body{background:#fff}.barra{display:none}.tk{margin:0;width:auto!important;padding:1mm 2mm}}' +
+      '</style></head><body data-mm="' + mm + '"><div class="barra"><span>Ticket</span>' +
+      '<button data-mm="80"' + (mm === '80' ? ' class="si"' : '') + '>80 mm</button><button data-mm="58"' + (mm === '58' ? ' class="si"' : '') + '>58 mm</button>' +
+      '<button onclick="window.print()" class="si">Imprimir</button></div><div class="tk">' + cuerpo + '</div>' +
+      '<script>document.querySelectorAll("[data-mm]").forEach(function(b){if(b.tagName!=="BUTTON")return;b.onclick=function(){var m=b.getAttribute("data-mm");' +
+      'document.body.setAttribute("data-mm",m);document.getElementById("pg").textContent="@page{size:"+m+"mm auto;margin:0}";' +
+      'document.querySelectorAll(".barra [data-mm]").forEach(function(x){x.className=x===b?"si":"";});try{localStorage.setItem("' + PREF_TICKET + '",m);}catch(e){}};});' +
+      'setTimeout(function(){window.focus();window.print();},400);<\/script></body></html>';
+  }
+  const tkFila = (a, b, cls) => '<div class="fila' + (cls ? ' ' + cls : '') + '"><span>' + a + '</span><span>' + b + '</span></div>';
+  function tkCabecera(e, suc, titulo, numero, fecha) {
+    const logo = e.logo_url ? Catalogo.urlImagen(e.logo_url) : '';
+    return (logo ? '<img class="logo" src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') +
+      '<div class="c b g">' + esc(e.nombre || '') + '</div><div class="c">' + esc(suc.nombre || '') + '</div>' +
+      ((suc.direccion || e.direccion) ? '<div class="c chico">' + esc(suc.direccion || e.direccion) + '</div>' : '') +
+      ((suc.telefono || e.telefono) ? '<div class="c chico">Tel. ' + esc(suc.telefono || e.telefono) + '</div>' : '') +
+      '<div class="sep"></div><div class="c b">' + titulo + '</div><div class="c">N.º ' + esc(String(numero || '').split('-').pop()) + ' · ' + esc(U.fechaCorta(fecha)) + '</div><div class="sep"></div>';
+  }
+  /** Ticket de nota de venta o cotización. */
+  async function ticketDocumento(tipo, id) {
+    const w = ventanaNueva(); if (!w) return;
+    try {
+      const d = await datosDocumento(tipo, id);
+      const esCot = tipo === 'COT', doc = d.doc;
+      const items = d.det.map(x => '<div class="it"><div>' + esc(x.descripcion) + '</div>' +
+        tkFila(fmt(x.cantidad) + ' ' + esc(x.presentacion && x.presentacion !== 'UNIDAD' ? NOMBRE_PRES[x.presentacion].toLowerCase() : (x.unidad || 'u').toLowerCase()) + ' x ' + U.bs(x.precio_unitario), U.bs(x.subtotal), 'chico') +
+        (x.extra_descripcion ? '<div class="chico">  ' + esc(x.extra_descripcion) + '</div>' : '') + '</div>').join('');
+      const pago = esCot ? '' : porCobrar(doc) ? '<div>Forma de pago: por cobrar en caja</div>'
+        : doc.tipo_venta === 'CREDITO' ? '<div>Crédito · vence ' + esc(fechaCorta(doc.fecha_vencimiento)) + '</div>' + (n0(doc.pagado_inicial) ? tkFila('A cuenta', U.bs(doc.pagado_inicial)) : '') + tkFila('Saldo', U.bs(d.saldo), 'b')
+        : '<div>Contado</div>' + d.pagos.map(p => tkFila(esc(nombreMetodo(d.metodos, p.metodo_pago)), U.bs(p.monto))).join('');
+      const cuerpo = tkCabecera(d.empresa, d.suc, esCot ? 'COTIZACIÓN' : 'NOTA DE VENTA', doc.numero, doc.fecha) +
+        (anulado(doc) ? '<div class="c b">*** ANULADA ***</div>' : '') +
+        '<div>Cliente: ' + esc(doc.cliente_nombre || 'Cliente general') + '</div>' + (doc.cliente_nit ? '<div>NIT/CI: ' + esc(doc.cliente_nit) + '</div>' : '') +
+        '<div>Atendió: ' + esc(d.vendedor) + '</div><div class="sep"></div>' + items + '<div class="sep"></div>' +
+        tkFila('Subtotal', U.bs(doc.subtotal)) + (n0(doc.descuento_monto) ? tkFila('Descuento', '- ' + U.bs(doc.descuento_monto)) : '') +
+        tkFila('TOTAL', U.bs(doc.total), 'b g') + '<div class="chico">Son: ' + enLetras(doc.total) + '</div><div class="sep"></div>' + pago +
+        (esCot && doc.fecha_vencimiento ? '<div>Válida hasta: ' + esc(fechaCorta(doc.fecha_vencimiento)) + '</div>' : '') +
+        (doc.comentario ? '<div class="sep"></div><div class="chico">' + esc(doc.comentario) + '</div>' : '') +
+        '<div class="sep"></div><div class="c">' + esc(d.empresa.slogan || '¡Gracias por su compra!') + '</div>';
+      w.document.open(); w.document.write(paginaTicket((esCot ? 'Cotizacion ' : 'Nota ') + String(doc.numero).split('-').pop(), cuerpo)); w.document.close();
+    } catch (err) { try { w.close(); } catch (e2) { /* nada */ } App.aviso('No se pudo preparar el ticket: ' + (err.message || err), 'error', 7); }
+  }
+  /** Ticket del recibo de un pago de cliente. */
+  async function ticketRecibo(pagoId) {
+    const w = ventanaNueva(); if (!w) return;
+    try {
+      const p = await Datos.obtener('PAGOS_CLIENTES', pagoId);
+      const suc = await Datos.obtener('SUCURSALES', p.sucursal_id) || {};
+      const e = await Datos.obtener('EMPRESAS', p.empresa_id || suc.empresa_id) || {};
+      const cli = await Datos.obtener('CLIENTES', p.cliente_id) || {};
+      const nomUsu = await nombresUsuarios(), metodos = await metodosPago(), ab = await abonosPorVenta();
+      const det = await Datos.listar('PAGOS_CLIENTES_DETALLE', x => mismo(x.pago_id, p.id));
+      let lineas = '';
+      for (const x of det) { const v = await Datos.obtener('VENTAS', x.venta_id); lineas += tkFila(esc(v ? String(v.numero).split('-').pop() : '—') + ' (queda ' + U.bs(v ? saldoVenta(v, ab) : 0) + ')', U.bs(x.monto_aplicado), 'chico'); }
+      const saldoCli = await deudaCliente(cli.id);
+      const cuerpo = tkCabecera(e, suc, 'RECIBO DE PAGO', p.numero, p.fecha) + (anulado(p) ? '<div class="c b">*** ANULADO ***</div>' : '') +
+        '<div>Recibimos de: ' + esc(cli.razon_social || '') + '</div>' + (cli.nit_ci ? '<div>NIT/CI: ' + esc(cli.nit_ci) + '</div>' : '') +
+        '<div class="sep"></div>' + tkFila('MONTO', U.bs(p.monto), 'b g') + '<div class="chico">Son: ' + enLetras(p.monto) + '</div>' +
+        tkFila('Método', esc(nombreMetodo(metodos, p.metodo_pago))) + (p.referencia ? tkFila('Ref.', esc(p.referencia)) : '') +
+        '<div class="sep"></div><div class="b">Aplicado a:</div>' + lineas + '<div class="sep"></div>' + tkFila('Deuda total pendiente', U.bs(saldoCli), 'b') +
+        '<div class="firma">Recibí conforme: ' + esc(nomUsu(p.creado_por) || '') + '</div><div class="firma">Entregué conforme: ' + esc(cli.razon_social || '') + '</div>';
+      w.document.open(); w.document.write(paginaTicket('Recibo ' + String(p.numero).split('-').pop(), cuerpo)); w.document.close();
+    } catch (err) { try { w.close(); } catch (e2) { /* nada */ } App.aviso('No se pudo preparar el ticket: ' + (err.message || err), 'error', 7); }
+  }
+  /** Cierre (o resumen parcial si sigue abierta) de una caja: 'carta' o 'ticket'. */
+  async function imprimirCierre(caja, formato) {
+    const w = ventanaNueva(); if (!w) return;
+    try {
+      const r = await resumenCaja(caja);
+      const suc = await Datos.obtener('SUCURSALES', caja.sucursal_id) || {};
+      const e = await Datos.obtener('EMPRESAS', caja.empresa_id || suc.empresa_id) || {};
+      const nomUsu = await nombresUsuarios(), metodos = await metodosPago();
+      const abierta = caja.estado !== 'CERRADA';
+      const titulo = abierta ? 'RESUMEN DE CAJA (ABIERTA)' : 'CIERRE DE CAJA';
+      const dif = n0(caja.diferencia_caja);
+      const difTxt = abierta ? '' : Math.abs(dif) < 0.005 ? 'Cuadra' : (dif > 0 ? 'Sobran ' : 'Faltan ') + U.bs(Math.abs(dif));
+      const totMet = m => red((r.ventasMet[m] || 0) + (r.cobrosMet[m] || 0) + (r.ingresosMet[m] || 0) - (r.egresosMet[m] || 0), 2);
+      if (formato === 'ticket') {
+        const cuerpo = tkCabecera(e, suc, titulo, caja.numero, abierta ? U.ahoraISO() : caja.cierre_en) +
+          '<div>Abrió: ' + esc(nomUsu(caja.usuario_id || caja.creado_por)) + '</div><div class="chico">' + esc(U.fechaCorta(caja.apertura_en)) + '</div>' +
+          (abierta ? '' : '<div>Cerró: ' + esc(nomUsu(caja.cerrado_por)) + '</div>') + '<div class="sep"></div>' +
+          tkFila('Efectivo inicial', U.bs(caja.monto_apertura)) + tkFila('Cobrado en ventas', U.bs(r.totalVentas)) + tkFila('Cobros de deudas', U.bs(r.totalCobros)) +
+          tkFila('Ingresos', U.bs(r.totalIngresos)) + tkFila('Egresos', '- ' + U.bs(r.totalEgresos)) + '<div class="sep"></div><div class="b">Por método</div>' +
+          r.metodos.map(m => tkFila(esc(nombreMetodo(metodos, m)), U.bs(totMet(m)))).join('') + '<div class="sep"></div><div class="b">Por vendedor</div>' +
+          r.porVendedor.map(x => tkFila(esc(nomUsu(x.id) || '—') + ' (' + x.n + ')', U.bs(red(x.ventas + x.cobros, 2)), 'chico')).join('') + '<div class="sep"></div>' +
+          tkFila('Efectivo esperado', U.bs(abierta ? r.esperado : caja.esperado_efectivo), 'b') +
+          (abierta ? '' : tkFila('Efectivo contado', U.bs(caja.contado_efectivo), 'b') + tkFila('Diferencia', difTxt, 'b')) +
+          (caja.observacion ? '<div class="chico">Obs.: ' + esc(caja.observacion) + '</div>' : '') +
+          '<div class="firma">Cajero</div><div class="firma">Administrador</div>';
+        w.document.open(); w.document.write(paginaTicket('Caja ' + String(caja.numero).split('-').pop(), cuerpo)); w.document.close();
+        return;
+      }
+      const c1 = App.colorValido(e.color_principal) || '#0f132e', c2 = App.colorValido(e.color_secundario) || '#fe9f31', t1 = App.textoSobre(c1);
+      const logo = e.logo_url ? Catalogo.urlImagen(e.logo_url) : '';
+      const filaT = (a, b, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + a + '</td><td class="num">' + b + '</td></tr>';
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc((abierta ? 'Resumen caja ' : 'Cierre caja ') + String(caja.numero).split('-').pop() + ' - ' + (suc.nombre || '')) + '</title><style>' +
+        '@page{size:letter;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#1d2033;font-size:12px;background:#e9ebf1}' +
+        '.barra{position:sticky;top:0;display:flex;justify-content:center;gap:10px;padding:10px;background:#0f132e;color:#fff}.barra button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:9px 16px;background:#fe9f31;color:#0f132e;cursor:pointer}' +
+        '.hoja{width:216mm;margin:12px auto;padding:12mm;background:#fff}.cab{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:10px 10px 0 0;background:' + c1 + ';color:' + t1 + '}' +
+        '.cab img{width:50px;height:50px;object-fit:contain;background:#fff;border-radius:8px;padding:2px}.cab .e{flex:1}.cab .e b{display:block;font-size:18px}.cab .d{background:#fff;color:#1d2033;border-radius:8px;padding:6px 10px;text-align:right}' +
+        '.cab .d b{display:block;color:' + c1 + '}.linea{height:4px;background:' + c2 + ';margin-bottom:12px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}' +
+        'table{width:100%;border-collapse:collapse;margin-bottom:10px}th{background:' + c1 + ';color:' + t1 + ';text-align:left;padding:5px;font-size:10.5px}td{padding:5px;border-bottom:1px solid #e3e5ec}' +
+        '.num{text-align:right}.tot td{font-weight:700;font-size:13px}h3{margin:6px 0;font-size:13px;color:' + c1 + '}.dif{font-size:16px;font-weight:700}' +
+        '.firmas{display:flex;justify-content:space-around;gap:30px;margin-top:50px}.firmas div{flex:1;max-width:220px;border-top:1px solid #8a8fa6;padding-top:4px;text-align:center}' +
+        '@media print{body{background:#fff}.barra{display:none}.hoja{width:auto;margin:0;padding:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>' +
+        '<div class="barra"><span>' + titulo + '</span><button onclick="window.print()">Imprimir / Guardar como PDF</button></div><div class="hoja">' +
+        '<div class="cab">' + (logo ? '<img src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') + '<div class="e"><b>' + esc(e.nombre || '') + '</b>' + esc(suc.nombre || '') + '</div>' +
+        '<div class="d"><b>' + titulo + '</b>N.º ' + esc(String(caja.numero).split('-').pop()) + '</div></div><div class="linea"></div>' +
+        '<div class="cols"><table><tbody>' + filaT('Apertura', esc(U.fechaCorta(caja.apertura_en)) + ' · ' + esc(nomUsu(caja.usuario_id || caja.creado_por))) +
+        filaT(abierta ? 'Impreso' : 'Cierre', esc(U.fechaCorta(abierta ? U.ahoraISO() : caja.cierre_en)) + (abierta ? '' : ' · ' + esc(nomUsu(caja.cerrado_por)))) +
+        filaT('Efectivo inicial', U.bs(caja.monto_apertura)) + '</tbody></table>' +
+        '<table><tbody>' + filaT('Efectivo esperado', U.bs(abierta ? r.esperado : caja.esperado_efectivo), 'tot') +
+        (abierta ? '' : filaT('Efectivo contado', U.bs(caja.contado_efectivo), 'tot') + filaT('Diferencia', '<span class="dif">' + difTxt + '</span>', 'tot')) + '</tbody></table></div>' +
+        '<h3>Por método de pago</h3><table><thead><tr><th>Método</th><th class="num">Ventas</th><th class="num">Cobros</th><th class="num">Ingresos</th><th class="num">Egresos</th><th class="num">Total</th></tr></thead><tbody>' +
+        r.metodos.map(m => '<tr><td>' + esc(nombreMetodo(metodos, m)) + '</td><td class="num">' + U.bs(r.ventasMet[m] || 0) + '</td><td class="num">' + U.bs(r.cobrosMet[m] || 0) + '</td><td class="num">' +
+          U.bs(r.ingresosMet[m] || 0) + '</td><td class="num">' + U.bs(r.egresosMet[m] || 0) + '</td><td class="num"><b>' + U.bs(totMet(m)) + '</b></td></tr>').join('') + '</tbody></table>' +
+        '<h3>Por vendedor</h3><table><thead><tr><th>Vendedor</th><th class="num">Ventas</th><th class="num">Cobrado en ventas</th><th class="num">Cobros de deudas</th><th class="num">En efectivo</th></tr></thead><tbody>' +
+        (r.porVendedor.map(x => '<tr><td>' + esc(nomUsu(x.id) || '—') + '</td><td class="num">' + x.n + '</td><td class="num">' + U.bs(x.ventas) + '</td><td class="num">' + U.bs(x.cobros) + '</td><td class="num">' + U.bs(x.efectivo) + '</td></tr>').join('') ||
+          '<tr><td colspan="5">Sin cobros</td></tr>') + '</tbody></table>' +
+        (r.movs.length ? '<h3>Ingresos y egresos</h3><table><thead><tr><th>Tipo</th><th>Concepto</th><th>Método</th><th class="num">Monto</th></tr></thead><tbody>' +
+          r.movs.map(mv => '<tr><td>' + (mv.tipo === 'EGRESO' ? 'Egreso' : 'Ingreso') + '</td><td>' + esc(mv.concepto) + '</td><td>' + esc(nombreMetodo(metodos, mv.metodo_pago)) + '</td><td class="num">' + U.bs(mv.monto) + '</td></tr>').join('') + '</tbody></table>' : '') +
+        (caja.observacion ? '<p><b>Observación:</b> ' + esc(caja.observacion) + '</p>' : '') +
+        '<div class="firmas"><div>Cajero</div><div>Administrador</div></div></div>' +
+        '<script>setTimeout(function(){window.focus();window.print();},400);<\/script></body></html>');
+      w.document.close();
+    } catch (err) { try { w.close(); } catch (e2) { /* nada */ } App.aviso('No se pudo preparar el cierre: ' + (err.message || err), 'error', 7); }
+  }
+  /** WhatsApp: abre el chat del cliente con el detalle del documento (el PDF se adjunta a mano si se quiere). */
+  async function whatsappDocumento(tipo, id) {
+    let d;
+    try { d = await datosDocumento(tipo, id); } catch (e) { App.aviso(e.message, 'error'); return; }
+    const esCot = tipo === 'COT', doc = d.doc;
+    const lineas = ['*' + (d.empresa.nombre || '') + '*' + (d.suc.nombre ? ' — ' + d.suc.nombre : ''),
+      (esCot ? '*COTIZACIÓN* N.º ' : '*NOTA DE VENTA* N.º ') + String(doc.numero).split('-').pop() + ' · ' + fechaCorta(doc.fecha),
+      'Cliente: ' + (doc.cliente_nombre || 'Cliente general'), ''];
+    d.det.forEach(x => lineas.push('• ' + fmt(x.cantidad) + ' ' + (x.presentacion && x.presentacion !== 'UNIDAD' ? NOMBRE_PRES[x.presentacion].toLowerCase() : (x.unidad || 'u').toLowerCase()) +
+      ' ' + x.descripcion + ' — ' + U.bs(x.subtotal) + (x.extra_descripcion ? '\n   _' + x.extra_descripcion + '_' : '')));
+    lineas.push('');
+    if (n0(doc.descuento_monto)) lineas.push('Descuento: -' + U.bs(doc.descuento_monto));
+    lineas.push('*TOTAL: ' + U.bs(doc.total) + '*');
+    if (esCot && doc.fecha_vencimiento) lineas.push('Válida hasta el ' + fechaCorta(doc.fecha_vencimiento));
+    if (!esCot && doc.tipo_venta === 'CREDITO') lineas.push('Crédito · vence el ' + fechaCorta(doc.fecha_vencimiento) + ' · saldo ' + U.bs(d.saldo));
+    if (doc.comentario) lineas.push('', doc.comentario);
+    if (d.empresa.slogan) lineas.push('', '_' + d.empresa.slogan + '_');
+    const texto = lineas.join('\n');
+    let tel = String((d.cliente && d.cliente.telefono) || '').replace(/\D/g, '');
+    if (tel.length === 8) tel = '591' + tel;
+    App.modal({
+      titulo: 'Enviar por WhatsApp',
+      html: '<div class="campo"><label for="waTel">Número de WhatsApp</label><input class="entrada" id="waTel" inputmode="tel" value="' + esc(tel) + '" placeholder="Ej. 59171234567 (vacío = elegir el contacto en WhatsApp)">' +
+        '<span class="ayuda">Con código de país (591 para Bolivia). Si escribe 8 dígitos se agrega 591.</span></div>' +
+        '<div class="campo"><label for="waTxt">Mensaje</label><textarea class="entrada" id="waTxt" rows="10">' + esc(texto) + '</textarea></div>' +
+        '<p class="nota">Si quiere enviar también el PDF: use "PDF / Imprimir" → "Guardar como PDF" y adjúntelo en el chat.</p>',
+      botones: [{ t: 'Cancelar' }, { t: 'Abrir WhatsApp', clase: 'btn-principal', accion: m => {
+        let n = txt($('#waTel', m).value).replace(/\D/g, '');
+        if (n.length === 8) n = '591' + n;
+        window.open('https://wa.me/' + n + '?text=' + encodeURIComponent($('#waTxt', m).value), '_blank');
+      } }]
+    });
+  }
+  /** Fase 7.6: deuda VENCIDA de un cliente (ventas a crédito con saldo y fecha de vencimiento pasada). */
+  async function deudaVencida(clienteId) {
+    const ab = await abonosPorVenta();
+    const vs = (await Datos.listar('VENTAS', v => mismo(v.cliente_id, clienteId) && v.tipo_venta === 'CREDITO' && !anulado(v) && v.fecha_vencimiento && diasHasta(v.fecha_vencimiento) < 0))
+      .map(v => ({ v: v, s: saldoVenta(v, ab) })).filter(o => o.s > 0.005);
+    if (!vs.length) return null;
+    const desde = vs.map(o => String(o.v.fecha_vencimiento).slice(0, 10)).sort()[0];
+    return { monto: red(vs.reduce((a, o) => a + o.s, 0), 2), n: vs.length, desde: desde, dias: -diasHasta(desde) };
   }
 
   /** Número en letras (para "Son: … 00/100 bolivianos"). */
@@ -2168,7 +2367,8 @@
           html: '<p style="margin:0 0 8px;line-height:1.5">Se registró el pago de <b>' + bs(monto) + '</b> de ' + esc(op.cliente.razon_social) + '.</p>' +
             '<p class="nota" style="margin:0">Imprima el <b>recibo</b> y entréguelo al cliente; puede guardar una copia firmada por el cliente como constancia' +
             (archivo ? '.' : ' (y fotografiarla con "Subir comprobante").') + '</p>',
-          botones: [{ t: 'Cerrar' }, { t: 'Imprimir recibo', clase: 'btn-principal', accion: () => { imprimirRecibo(id); } }] }), 80);
+          botones: [{ t: 'Cerrar' }, { t: 'Ticket', clase: 'btn-borde', accion: () => { ticketRecibo(id); return false; } },
+            { t: 'Imprimir recibo', clase: 'btn-principal', accion: () => { imprimirRecibo(id); } }] }), 80);
         return true;
       } catch (e) { return mensaje(m, e.message || String(e)); }
     }
@@ -2432,7 +2632,8 @@
       raiz.innerHTML = '<div class="titulo"><div><h1>Caja diaria</h1><p>Una caja por sucursal. El <b>cajero</b> la abre, cobra las notas que envían los vendedores y la cierra contando el efectivo. ' +
         'Cajero de ' + esc(suc.nombre) + ': <b>' + (cajeros.length ? esc(cajeros.map(x => x.nombre).join(', ')) : 'ninguno asignado (cobra un administrador)') + '</b>' +
         (cajeros.length > 1 ? ' <span class="etiqueta amarilla">Se recomienda uno solo</span>' : '') + '.</p></div>' +
-        '<div class="acciones-fila">' + (caja ? '<button class="btn btn-borde" data-acc="ingreso">' + ic('mas') + 'Ingreso</button>' +
+        '<div class="acciones-fila">' + (caja ? '<button class="btn btn-borde" data-acc="imprimirCaja">' + ic('pdf') + 'Imprimir resumen</button>' +
+          '<button class="btn btn-borde" data-acc="ingreso">' + ic('mas') + 'Ingreso</button>' +
           '<button class="btn btn-borde" data-acc="egreso">' + icoX('quitar') + 'Egreso / gasto</button>' +
           (puedeCerrar ? '<button class="btn btn-principal" data-acc="cerrar">' + ico('lock') + 'Cerrar caja</button>' : '') : '<button class="btn btn-principal" data-acc="abrir">' + ico('cash') + 'Abrir caja</button>') + '</div></div>' +
         (selectorHtml(fCaja, a) ? '<div class="filtros">' + selectorHtml(fCaja, a) + '</div>' : '') +
@@ -2464,6 +2665,7 @@
           case 'abrir': if (await abrirCaja(suc)) App.refrescarContexto(); return;
           case 'ingreso': return movimientoCaja(caja, 'INGRESO');
           case 'egreso': return movimientoCaja(caja, 'EGRESO');
+          case 'imprimirCaja': return elegirFormatoCaja(caja);
           case 'cerrar': return puedeCerrar ? cerrarCaja(caja, suc) : App.aviso('La caja la cierra quien la abrió o un administrador.', 'error');
           case 'ver': return verDocumento('VENTA', b.dataset.id);
           case 'cobrarNota': ev.stopPropagation(); return cobrarNota(notasPC.find(x => mismo(x.id, b.dataset.id)));
@@ -2537,6 +2739,10 @@
             cerrado_por: Sesion.actual.usuario_id, estado: 'CERRADA' };
           Object.keys(CAMPO_CAJA).forEach(k => { fila[CAMPO_CAJA[k]] = red((r.ventasMet[k] || 0) + (r.cobrosMet[k] || 0), 2); });
           await Datos.guardar('CAJAS', fila);
+          setTimeout(async () => { const cj = await Datos.obtener('CAJAS', caja.id); App.modal({ titulo: 'Caja ' + caja.numero + ' cerrada',
+            html: '<p style="margin:0;line-height:1.5">Imprima el cierre y guárdelo firmado por el cajero y el administrador.</p>',
+            botones: [{ t: 'Cerrar' }, { t: 'Ticket', clase: 'btn-borde', accion: () => { imprimirCierre(cj, 'ticket'); return false; } },
+              { t: 'Imprimir cierre (carta)', clase: 'btn-principal', accion: () => { imprimirCierre(cj, 'carta'); return false; } }] }); }, 120);
           App.aviso('Caja ' + caja.numero + ' cerrada · ' + (Math.abs(dif) < 0.005 ? 'cuadra' : (dif > 0 ? 'sobran ' : 'faltan ') + bs(Math.abs(dif))), 'ok', 6);
           App.refrescarContexto();
           return true;
@@ -2549,6 +2755,14 @@
       const dif = v === null ? null : red(v - r.esperado, 2);
       $('#ccDif', f).innerHTML = dif === null ? '&nbsp;' : Math.abs(dif) < 0.005 ? '<b class="txt-verde">Cuadra ✔</b>' : '<b class="txt-rojo">' + (dif > 0 ? 'Sobran ' : 'Faltan ') + bs(Math.abs(dif)) + '</b>';
     });
+  }
+
+  function elegirFormatoCaja(caja) {
+    App.modal({ titulo: (caja.estado === 'CERRADA' ? 'Imprimir cierre · ' : 'Imprimir resumen · ') + caja.numero,
+      html: '<p style="margin:0;line-height:1.5">' + (caja.estado === 'CERRADA' ? 'Cierre de la caja con cuadre del efectivo, por método y por vendedor.'
+        : 'La caja sigue <b>abierta</b>: se imprime el resumen hasta este momento (corte parcial).') + '</p>',
+      botones: [{ t: 'Cancelar' }, { t: 'Ticket', clase: 'btn-borde', accion: () => { imprimirCierre(caja, 'ticket'); } },
+        { t: 'Carta / PDF', clase: 'btn-principal', accion: () => { imprimirCierre(caja, 'carta'); } }] });
   }
 
   async function verCaja(caja) {
@@ -2568,7 +2782,8 @@
         (caja.observacion ? '<div class="dato"><span>Observación</span><b>' + esc(caja.observacion) + '</b></div>' : '') + '</div>' +
         '<p class="nota">Detalle recalculado con los datos actuales (incluye ventas anuladas después del cierre como no cobradas).</p>' +
         '<div class="rejilla">' + tablaMetodos(r, metodos, caja) + tablaVendedores(r, nomUsu) + '</div>',
-      botones: [{ t: 'Cerrar', clase: 'btn-principal' }]
+      botones: [{ t: 'Ticket', clase: 'btn-borde', accion: () => { imprimirCierre(caja, 'ticket'); return false; } },
+        { t: 'Imprimir cierre', clase: 'btn-azul', accion: () => { imprimirCierre(caja, 'carta'); return false; } }, { t: 'Cerrar', clase: 'btn-principal' }]
     });
   }
 
@@ -2661,6 +2876,7 @@
               '<td>' + esc(nombreMetodo(metodos, p.metodo_pago)) + (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num"><b>' + bs(p.monto) + '</b></td>' +
               '<td>' + (anulado(p) ? '<span class="etiqueta roja">Anulado</span><span class="sub">' + esc(p.motivo_anulacion) + '</span>' : '<span class="etiqueta verde">Vigente</span>') + '</td>' +
               '<td class="acc"><div class="acciones-fila">' + '<button class="btn btn-chico btn-borde" data-acc="recibo" data-id="' + esc(p.id) + '">Recibo</button>' +
+                '<button class="btn btn-chico btn-borde" data-acc="reciboTk" data-id="' + esc(p.id) + '">Ticket</button>' +
                 (p.comprobante_url ? '<button class="btn btn-chico btn-borde" data-acc="verComp" data-id="' + esc(p.id) + '">Ver comprobante</button>'
                   : !anulado(p) && puedeCobrar() ? '<button class="btn btn-chico btn-borde" data-acc="subirComp" data-id="' + esc(p.id) + '">Subir comprobante</button>' : '') +
                 (anulado(p) || !esAdmin() ? '' : '<button class="btn btn-chico btn-peligro" data-acc="anularPago" data-id="' + esc(p.id) + '">Anular</button>') + '</div></td></tr>').join('') +
@@ -2713,6 +2929,7 @@
           case 'verVendedor': fPag.vendedor = b.dataset.id; return App.refrescarContexto();
           case 'semanas': { const cl = clientes.find(x => mismo(x.id, b.dataset.id)); return cl ? verEstadoSemanal(cl) : null; }
           case 'recibo': return imprimirRecibo(b.dataset.id);
+          case 'reciboTk': return ticketRecibo(b.dataset.id);
           case 'verComp': { const p = pagos.find(y => mismo(y.id, b.dataset.id)); return verComprobante(p.comprobante_url, 'Comprobante · ' + p.numero); }
           case 'subirComp': {
             const p = pagos.find(y => mismo(y.id, b.dataset.id));
@@ -2734,12 +2951,66 @@
     }
   });
 
+  // ============================================================
+  //  Fase 7.6: VENTAS DEL DÍA en la pantalla de INICIO
+  // ============================================================
+  async function htmlVentasHoy() {
+    const r = Sesion.actual && Sesion.actual.rol;
+    if (!r || r === 'CONTADOR' || r === 'ALMACEN') return '';
+    const a = await F6.alcance();
+    const sucs = App.contexto && App.contexto.sucursal ? [App.contexto.sucursal] : a.sucursales;
+    const ids = new Set(sucs.map(x => String(x.id)));
+    const yo = String(Sesion.actual.usuario_id), soloYo = r === 'VENDEDOR';
+    const ventas = await Datos.listar('VENTAS', v => !anulado(v) && ids.has(String(v.sucursal_id)) && String(v.fecha || '').slice(0, 10) === hoy() && (!soloYo || String(v.creado_por) === yo));
+    const cobrado = v => porCobrar(v) ? 0 : v.tipo_venta === 'CREDITO' ? n0(v.pagado_inicial) : n0(v.total);
+    const nomUsu = await nombresUsuarios();
+    const grupos = new Map();
+    ventas.forEach(v => { const k = String(v.creado_por || ''); const g = grupos.get(k) || { n: 0, total: 0, cobrado: 0, credito: 0, porCobrar: 0 };
+      g.n++; g.total += n0(v.total); g.cobrado += cobrado(v); if (porCobrar(v)) g.porCobrar += n0(v.total); else if (v.tipo_venta === 'CREDITO') g.credito += red(n0(v.total) - n0(v.pagado_inicial), 2);
+      grupos.set(k, g); });
+    const lista = [...grupos.entries()].sort((x, y) => y[1].total - x[1].total);
+    const tot = lista.reduce((t, [, g]) => ({ n: t.n + g.n, total: t.total + g.total, cobrado: t.cobrado + g.cobrado, credito: t.credito + g.credito, porCobrar: t.porCobrar + g.porCobrar }), { n: 0, total: 0, cobrado: 0, credito: 0, porCobrar: 0 });
+    const donde = sucs.length === 1 ? esc(sucs[0].nombre || '') : sucs.length + ' sucursales';
+    let html = '<section class="tarjeta vh-panel" id="f7VentasHoy"><h3 class="sub-titulo" style="margin-top:0">' + (soloYo ? 'Mis ventas de hoy' : 'Ventas de hoy por vendedor') +
+      ' <small>· ' + donde + '</small></h3>' +
+      '<div class="vh-kpis"><div><span>Notas</span><b>' + tot.n + '</b></div><div><span>Total vendido</span><b>' + bs(tot.total) + '</b></div>' +
+      '<div><span>Cobrado</span><b>' + bs(tot.cobrado) + '</b></div><div><span>A crédito</span><b>' + bs(tot.credito) + '</b></div>' +
+      (tot.porCobrar ? '<div class="vh-alerta"><span>Por cobrar en caja</span><b>' + bs(tot.porCobrar) + '</b></div>' : '') + '</div>';
+    if (!soloYo) html += lista.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Vendedor</th><th class="num">Notas</th><th class="num">Total</th><th class="num">Cobrado</th><th class="num">Crédito</th><th class="num">Por cobrar</th></tr></thead><tbody>' +
+      lista.map(([k, g]) => '<tr><td>' + esc(nomUsu(k) || '—') + '</td><td class="num">' + g.n + '</td><td class="num"><b>' + bs(g.total) + '</b></td><td class="num">' + bs(g.cobrado) +
+        '</td><td class="num">' + bs(g.credito) + '</td><td class="num">' + (g.porCobrar ? '<span class="txt-rojo">' + bs(g.porCobrar) + '</span>' : '—') + '</td></tr>').join('') + '</tbody></table></div>'
+      : '<p class="nota" style="margin:0">Todavía no hay ventas hoy.</p>';
+    return html + '</section>';
+  }
+  let pintandoInicio = false;
+  async function pintarInicio() {
+    if (pintandoInicio || App.actual() !== 'inicio') return;
+    const cont = document.getElementById('contenido');
+    if (!cont || !cont.firstChild || cont.querySelector('#f7VentasHoy')) return;
+    pintandoInicio = true;
+    try {
+      const html = await htmlVentasHoy();
+      if (html && App.actual() === 'inicio' && !cont.querySelector('#f7VentasHoy')) {
+        const t = document.createElement('div'); t.innerHTML = html;
+        const ref = cont.querySelector('.tarjeta, section, .rejilla');
+        if (ref && ref.parentNode) ref.parentNode.insertBefore(t.firstChild, ref.nextSibling); else cont.appendChild(t.firstChild);
+      }
+    } catch (e) { console.warn('Ventas de hoy:', e); } finally { pintandoInicio = false; }
+  }
+  (function () {
+    let p = false;
+    new MutationObserver(() => { if (p) return; p = true; setTimeout(() => { p = false; pintarInicio(); }, 150); })
+      .observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener('sync-estado', () => { const x = document.getElementById('f7VentasHoy'); if (x && App.actual() === 'inicio') { x.remove(); pintarInicio(); } });
+  })();
+
   window.F7 = {
     editorDocumento: editorDocumento, verDocumento: verDocumento, imprimirDocumento: imprimirDocumento, documentoVenta: documentoVenta,
     formCliente: formCliente, formAbono: formAbono, abrirCaja: abrirCaja, cajaAbierta: cajaAbierta, resumenCaja: resumenCaja,
     abonosPorVenta: abonosPorVenta, saldoVenta: saldoVenta, deudaCliente: deudaCliente, enLetras: enLetras,
     cobrarNota: cobrarNota, anularNota: anularNota, puedeCobrar: puedeCobrar,
     estadoSemanal: estadoSemanal, verEstadoSemanal: verEstadoSemanal, imprimirEstadoSemanal: imprimirEstadoSemanal,
+    ticketDocumento: ticketDocumento, ticketRecibo: ticketRecibo, imprimirCierre: imprimirCierre, whatsappDocumento: whatsappDocumento, deudaVencida: deudaVencida,
     imprimirRecibo: imprimirRecibo, subirComprobante: subirComprobante, verComprobante: verComprobante
   };
 })();
