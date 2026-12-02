@@ -165,3 +165,13 @@
 .comp-campo.resaltado label { color: #b45309; }
 /* Fase 7.4: estado de cuenta semanal */
 .tabla tr.es-actual td { background: #fff8ee; }
+
+/* ===== Fase 7.6: ventas de hoy en Inicio ===== */
+.vh-panel{margin:14px 0}
+.vh-panel small{font-weight:400;color:var(--texto-suave,#6b7088);font-size:.85em}
+.vh-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:8px 0 12px}
+.vh-kpis div{background:var(--fondo-suave,#f3f4f8);border-radius:10px;padding:8px 12px}
+.vh-kpis span{display:block;font-size:.8em;color:var(--texto-suave,#6b7088)}
+.vh-kpis b{font-size:1.15em}
+.vh-kpis .vh-alerta{background:#fdecec}
+.vh-kpis .vh-alerta b{color:#c0392b}
