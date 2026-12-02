@@ -163,3 +163,5 @@
 .comp-campo input[type="file"] { padding: 6px; }
 .comp-campo.resaltado { padding: 8px 10px; border: 2px dashed var(--naranja); border-radius: 10px; background: #fff8ee; }
 .comp-campo.resaltado label { color: #b45309; }
+/* Fase 7.4: estado de cuenta semanal */
+.tabla tr.es-actual td { background: #fff8ee; }
