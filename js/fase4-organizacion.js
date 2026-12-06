@@ -812,6 +812,13 @@
       (ag ? campoLista('uEmpresa', 'Empresa', [['', '— Elija —']].concat(empresas.map(e => [e.id, e.nombre])), empIni,
         { idCampo: 'uEmpCampo', attrs: yo ? ' disabled' : '' }) : '') +
       '<div class="campo todo" id="uSucBloque"></div>' +
+      // Fase 7.7: descuento máximo propio y vendedor que cobra
+      '<div class="campo" id="uDescCampo"><label for="uDesc">Descuento máximo (%)</label><input class="entrada" id="uDesc" inputmode="decimal" maxlength="6" value="' +
+        esc(x.descuento_max_pct == null ? '' : String(x.descuento_max_pct)) + '" placeholder="El de su rol"' + (yo ? ' disabled' : '') + '>' +
+        '<span class="ayuda" id="uDescAyuda"></span></div>' +
+      '<div class="campo todo" id="uCobraCampo"><label class="check"><input type="checkbox" id="uCobra"' + (x.puede_cobrar === 'SI' ? ' checked' : '') + (yo ? ' disabled' : '') + '>' +
+        '<span><b>Puede cobrar sus ventas</b><small>Cobra al cliente, abre la caja si está cerrada y la venta descuenta stock al momento. ' +
+        'Sus ventas quedan <b>por aprobar</b> para el administrador o el cajero. No cierra la caja ni cobra deudas.</small></span></label></div>' +
       (!nuevo && !yo ? campoLista('uEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo (no puede entrar)']], x.estado || 'ACTIVO') : '') +
       (nuevo
         ? '<div class="seccion-form">Clave</div>' +
@@ -846,6 +853,9 @@
       $('#uRolAyuda', f).textContent = (info.descripcion || (rol === CAJ ? 'Abre y cierra la caja de su sucursal, cobra las notas de venta y registra pagos de deudas.' : '')) +
         (rol !== AG ? ' Descuento máximo: ' + (Number(info.descuento_max_pct) || 0) + '%.' : '');
       if (sEmp) $('#uEmpCampo', f).classList.toggle('oculto', rol === AG);
+      $('#uCobraCampo', f).classList.toggle('oculto', rol !== VEN);
+      $('#uDescCampo', f).classList.toggle('oculto', rol === AG);
+      $('#uDescAyuda', f).textContent = 'Vacío = el de su rol (' + (Number(info.descuento_max_pct) || 0) + ' %). Si lo supera, la venta queda a revisar.';
       const empId = sEmp ? sEmp.value : u.empresa_id;
       if (rol === AG) {
         bloque.innerHTML = '<div class="msg msg-info" style="margin:0">El administrador general ve todas las empresas y sucursales.</div>';
@@ -902,6 +912,13 @@
         usuario: yo ? x.usuario : minus(v('uUsuario')), nombre: v('uNombre'), telefono: v('uTelefono'), email: v('uEmail'),
         rol: rol, estado: yo ? 'ACTIVO' : (nuevo ? 'ACTIVO' : $('#uEstado', f).value), sucursales: []
       };
+      // Fase 7.7: vendedor que cobra y descuento máximo propio
+      if (!yo) {
+        d.puede_cobrar = rol === VEN && $('#uCobra', f).checked ? 'SI' : 'NO';
+        const dm = v('uDesc').replace(',', '.');
+        if (dm && (!isFinite(Number(dm)) || Number(dm) < 0 || Number(dm) > 100)) return mensaje(f, 'El descuento máximo debe ser un número de 0 a 100 (o vacío para usar el del rol).');
+        d.descuento_max_pct = rol === AG || !dm ? '' : Number(dm);
+      }
       if (!nuevo) d.id = x.id;
       if (!d.nombre) return mensaje(f, 'Escriba el nombre completo.');
       if (!RX_USUARIO.test(d.usuario)) return mensaje(f, 'El usuario debe tener de 3 a 30 letras minúsculas, números, punto o guion (sin espacios ni tildes).');
@@ -928,11 +945,32 @@
           !(await App.confirmar('Desactivar usuario', d.nombre + ' ya no podrá entrar y se cerrará su sesión en todos los equipos.', 'Desactivar', 'btn-peligro'))) {
         return false;
       }
+      // Fase 7.7: un solo cajero por sucursal → se desactiva la cuenta del cajero anterior
+      let reemplazar = [];
+      if (rol === CAJ && d.estado === 'ACTIVO') {
+        const otrosCaj = await Datos.listar('USUARIOS', y => activo(y) && y.rol === CAJ && (nuevo || !mismo(y.id, x.id)));
+        const asigs = await Datos.listar('USUARIO_SUCURSALES', a => activo(a));
+        const sucs = await Datos.listar('SUCURSALES');
+        reemplazar = otrosCaj.filter(y => asigs.some(a => mismo(a.usuario_id, y.id) && d.sucursales.indexOf(String(a.sucursal_id)) >= 0)).map(y => ({
+          u: y, sucs: asigs.filter(a => mismo(a.usuario_id, y.id)).map(a => String(a.sucursal_id)),
+          donde: asigs.filter(a => mismo(a.usuario_id, y.id) && d.sucursales.indexOf(String(a.sucursal_id)) >= 0)
+            .map(a => (sucs.find(s => mismo(s.id, a.sucursal_id)) || {}).nombre || '').filter(Boolean).join(', ') }));
+        if (reemplazar.length && !(await App.confirmar('Reemplazar cajero', 'Cada sucursal tiene un solo cajero. Se DESACTIVARÁ la cuenta de: ' +
+          reemplazar.map(r => r.u.nombre + ' (' + r.donde + ')').join(', ') + '. Su historial (ventas, cobros y cierres) se conserva. ¿Continuar?', 'Reemplazar', 'btn-peligro'))) {
+          return false;
+        }
+      }
       const prob = problemaConexion();
       if (prob) return mensaje(f, prob);
 
       mensaje(f, 'Guardando en el servidor…', 'info');
       const guardado = await enviarUsuario(d);
+      for (const r of reemplazar) {
+        const y = r.u;
+        await enviarUsuario({ id: y.id, usuario: y.usuario, nombre: y.nombre, rol: y.rol, empresa_id: y.empresa_id, telefono: y.telefono || '',
+          email: y.email || '', estado: 'INACTIVO', sucursales: r.sucs });
+      }
+      if (reemplazar.length) App.aviso('Cuenta desactivada: ' + reemplazar.map(r => r.u.nombre).join(', '), 'info', 6);
       if (yo) await Sesion.actualizar({ nombre: guardado.nombre });
       App.aviso(nuevo ? 'Usuario creado' : 'Usuario guardado', 'ok');
       await App.refrescarContexto();

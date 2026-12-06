@@ -75,6 +75,27 @@
   const esCajero = () => rol() === CAJ;
   /** Cobrar ventas, registrar pagos y manejar la caja: cajero o administrador (Fase 7.2). */
   const puedeCobrar = () => esAdmin() || esCajero();
+  // ---------- Fase 7.7: vendedor que cobra, descuento propio y ventas por aprobar ----------
+  let yoUsuario = null;
+  async function cargarYo() {
+    try { yoUsuario = Sesion.actual ? await Datos.obtener('USUARIOS', Sesion.actual.usuario_id) : null; } catch (e) { /* sin datos todavía */ }
+    return yoUsuario;
+  }
+  /** VENDEDOR marcado "Puede cobrar" en Usuarios: cobra sus ventas (no cierra la caja ni cobra deudas). */
+  const vendedorCobra = () => rol() === VEN && !!yoUsuario && yoUsuario.puede_cobrar === 'SI';
+  /** Cobrar notas de venta: cajero, administradores o vendedor que cobra. */
+  const cobraVentas = () => puedeCobrar() || vendedorCobra();
+  /** Descuento máximo: el propio del usuario (Usuarios) o, si está vacío, el de su rol. */
+  function maxDescuento() {
+    if (esAG()) return 100;
+    const v = yoUsuario ? yoUsuario.descuento_max_pct : '';
+    const propio = v === '' || v == null ? NaN : Number(v);
+    return isFinite(propio) ? propio : (Number(Sesion.actual.descuento_max_pct) || 0);
+  }
+  const POR_APROBAR = 'POR_APROBAR';
+  const porAprobar = x => !!x && x.estado !== 'ANULADO' && x.aprobacion === POR_APROBAR;
+  /** Aprueban: administradores; el cajero solo si no hay descuento a revisar. */
+  const puedeAprobar = v => esAdmin() || (esCajero() && v.descuento_revisar !== 'SI');
   const POR_COBRAR = 'POR_COBRAR';
   const porCobrar = x => !!x && x.estado === POR_COBRAR;
   const anulado = x => !!x && x.estado === 'ANULADO';
@@ -214,7 +235,7 @@
 
   function abrirCaja(suc) {
     return new Promise(async listo => {
-      if (!puedeCobrar()) { App.aviso('La caja la abre el cajero de la sucursal.', 'error'); listo(null); return; }
+      if (!cobraVentas()) { App.aviso('La caja la abre el cajero de la sucursal.', 'error'); listo(null); return; }
       const ya = await cajaAbierta(suc.id);
       if (ya) { App.aviso('Ya hay una caja abierta: ' + ya.numero, 'info'); listo(ya); return; }
       App.modal({
@@ -296,10 +317,13 @@
     return { UNIDAD: n0(ps.precio_unidad), MAYOR: n0(ps.precio_mayor), CAJA: n0(ps.precio_caja) > 0 ? n0(ps.precio_caja) / upc : 0, min: n0(ps.cantidad_min_mayor) };
   }
   /** Etiqueta de stock (verde / amarilla / roja). */
-  function etqStock(cant, unidad, extra) {
-    const c = n0(cant);
-    const cls = c <= 0 ? 'cero' : c < 5 ? 'poco' : 'ok';
-    return '<span class="stk ' + cls + '">' + (extra ? esc(extra) + ': ' : 'Stock ') + '<b>' + fmt(c) + '</b>' + (unidad ? ' ' + esc(String(unidad).toLowerCase()) : '') + '</span>';
+  /** Fase 7.7: verde = hay stock; amarillo ⚠ = en el stock mínimo o por debajo; rojo ⊘ = sin stock. Sin mínimo: verde / rojo. */
+  function etqStock(cant, unidad, extra, minimo) {
+    const c = n0(cant), min = n0(minimo);
+    const cls = c <= 0 ? 'cero' : min > 0 && c <= min ? 'poco' : 'ok';
+    const sim = cls === 'cero' ? '⊘ ' : cls === 'poco' ? '⚠ ' : '';
+    const tit = cls === 'cero' ? 'Sin stock' : cls === 'poco' ? 'En el stock mínimo (' + fmt(min) + ') o por debajo' : 'Hay stock';
+    return '<span class="stk ' + cls + '" title="' + esc(tit) + '">' + sim + (extra ? esc(extra) + ': ' : 'Stock ') + '<b>' + fmt(c) + '</b>' + (unidad ? ' ' + esc(String(unidad).toLowerCase()) : '') + '</span>';
   }
   /** Fase 7.1: el precio de la línea es SIEMPRE POR UNIDAD (unidad, mayor o caja cerrada c/u). La caja = c/u × unidades por caja. */
   function precioDeTipo(l, tipo) {
@@ -471,7 +495,11 @@
     const mejorOtra = pid => (otras.get(String(pid)) || []).slice().sort((a, b) => (tienePrecio(b.ps) - tienePrecio(a.ps)) || (b.stock - a.stock))[0] || null;
     const textoOtras = pid => (otras.get(String(pid)) || []).map(o => o.suc.nombre + ' (stock ' + fmt(o.stock) + ')').join(' · ');
     let clientes = await clientesDe(suc.empresa_id);
-    const maxDesc = Number(Sesion.actual.descuento_max_pct) || 0;
+    await cargarYo();
+    const maxDesc = maxDescuento();
+    // Fase 7.7: el descuento se carga como se escribió (Bs o %)
+    const descTipoIni = base && base.descuento_tipo === 'BS' && n0(base.descuento_monto) ? 'BS' : (base && n0(base.descuento_pct) ? 'PCT' : 'BS');
+    const descIni = !base ? '' : descTipoIni === 'BS' ? (n0(base.descuento_monto) ? fmtNum(n0(base.descuento_monto)) : '') : (n0(base.descuento_pct) ? fmtNum(n0(base.descuento_pct)) : '');
     const diasDef = parseInt(await Datos.config('dias_validez_cotizacion', '2'), 10);
     const diasIni = base && modo === 'EDITAR' && base.fecha_vencimiento && base.fecha
       ? Math.max(0, Math.round((Date.parse(String(base.fecha_vencimiento).slice(0, 10) + 'T12:00:00') - Date.parse(String(base.fecha).slice(0, 10) + 'T12:00:00')) / 86400000))
@@ -528,12 +556,12 @@
         '</details>' +
         '<div class="dv-totales"><div class="fila"><span>Subtotal <small class="suave" id="tItems"></small></span><b id="tSub"></b></div>' +
         '<div class="fila"><span>Descuento</span><span class="dv-desc"><input class="entrada" id="dDesc" inputmode="decimal" placeholder="0" value="' +
-        esc(base && n0(base.descuento_pct) ? fmtNum(n0(base.descuento_pct)) : '') + '">' + lista('dDescTipo', [['BS', 'Bs'], ['PCT', '%']], base && n0(base.descuento_pct) ? 'PCT' : 'BS') + '</span></div>' +
+        esc(descIni) + '">' + lista('dDescTipo', [['BS', 'Bs'], ['PCT', '%']], descTipoIni) + '</span></div>' +
         '<div class="fila sub-desc"><small id="tDescInfo"></small></div>' +
         '<div class="fila total"><span>TOTAL</span><b id="tTot"></b></div><div id="tAvisos"></div></div></div>' +
         '<div class="f-msg"></div>',
       botones: [{ t: 'Cancelar', accion: async () => !est.lineas.length || await App.confirmar('Salir sin guardar', 'Se perderán los productos cargados.', 'Salir', 'btn-peligro') },
-        { t: esCot ? 'Guardar cotización' : (puedeCobrar() ? 'Cobrar y guardar' : 'Enviar a caja'), clase: 'btn-principal', accion: m => guardar(m) }]
+        { t: esCot ? 'Guardar cotización' : (cobraVentas() ? 'Cobrar y guardar' : 'Enviar a caja'), clase: 'btn-principal', accion: m => guardar(m) }]
     });
     $('.modal', f).classList.add('extra-ancho', 'dv-modal');
 
@@ -542,7 +570,7 @@
     const botonGuardar = () => $$('footer button', f)[1];
     /** Fase 7.5: nombre de la sucursal del cliente si NO es la de este documento ('' si es la misma o no tiene). */
     const otraSucCli = x => x && txt(x.sucursal_id) && !mismo(x.sucursal_id, suc.id) ? ((sucsEmp.get(String(x.sucursal_id)) || {}).nombre || 'Otra sucursal') : '';
-    const textoBoton = () => esCot ? 'Guardar cotización' : esSemanal(est.cliente) ? 'Guardar a cuenta semanal' : (puedeCobrar() ? 'Cobrar y guardar' : 'Enviar a caja');
+    const textoBoton = () => esCot ? 'Guardar cotización' : esSemanal(est.cliente) ? 'Guardar a cuenta semanal' : (cobraVentas() ? 'Cobrar y guardar' : 'Enviar a caja');
     const infoCli = async () => {
       const el = $('#dCliInfo', f);
       const bg = botonGuardar();
@@ -645,10 +673,10 @@
       const und = p.unidad || '';
       let info;
       if (ps) {
-        info = '<small class="bp-stk">' + etqStock(stock.get(String(p.id)) || 0, und) + ' ' + (n0(ps.precio_unidad) > 0 ? '<b>' + bs(ps.precio_unidad) + '</b>' : '<span class="txt-amarillo">sin precio</span>') + '</small>';
+        info = '<small class="bp-stk">' + etqStock(stock.get(String(p.id)) || 0, und, '', ps.stock_minimo) + ' ' + (n0(ps.precio_unidad) > 0 ? '<b>' + bs(ps.precio_unidad) + '</b>' : '<span class="txt-amarillo">sin precio</span>') + '</small>';
       } else {
         const o = mejorOtra(p.id);
-        info = '<small class="bp-otra-etq">Otra sucursal</small><small class="bp-stk">' + (otras.get(String(p.id)) || []).map(x => etqStock(x.stock, '', x.suc.nombre)).join(' ') + '</small>' +
+        info = '<small class="bp-otra-etq">Otra sucursal</small><small class="bp-stk">' + (otras.get(String(p.id)) || []).map(x => etqStock(x.stock, '', x.suc.nombre, x.ps.stock_minimo)).join(' ') + '</small>' +
           (o && tienePrecio(o.ps) ? '<small>' + (n0(o.ps.precio_unidad) > 0 ? '<b>' + bs(o.ps.precio_unidad) + '</b>' : 'con precio') + ' <span class="suave">(precio de ' + esc(o.suc.nombre) + ')</span></small>' : '<small class="txt-amarillo">sin precio</small>');
       }
       return '<button type="button" class="bp-tarjeta' + (ps ? '' : ' otra') + (ya ? ' agregado' : '') + '" data-agregar="' + esc(p.id) + '" title="Agregar">' +
@@ -814,13 +842,13 @@
         const hay = stock.get(String(l.p.id)) || 0;
         const pide = usados.get(String(l.p.id)) || 0;
         const falta = l.tipoItem === 'SUCURSAL' && pide > hay + 1e-9;
-        st.innerHTML = etqStock(hay, l.unidad) + (falta ? ' <span class="txt-rojo"><b>no alcanza</b></span>' : '') +
+        st.innerHTML = etqStock(hay, l.unidad, '', l.ps.stock_minimo) + (falta ? ' <span class="txt-rojo"><b>no alcanza</b></span>' : '') +
           (l.tipoItem === 'PEDIDO' ? ' <span class="suave">(no se descuenta)</span>' : '');
         const ns = $('[data-nostock]', div);
         if (ns) ns.classList.toggle('oculto', !(falta || l.tipoItem === 'PEDIDO'));
       } else if (l.p) {
         const ots = otras.get(String(l.p.id)) || [];
-        st.innerHTML = ots.length ? ots.map(x => etqStock(x.stock, l.unidad, x.suc.nombre)).join(' ') : etqStock(0, l.unidad, 'Aquí');
+        st.innerHTML = ots.length ? ots.map(x => etqStock(x.stock, l.unidad, x.suc.nombre, x.ps.stock_minimo)).join(' ') : etqStock(0, l.unidad, 'Aquí');
       } else st.innerHTML = '';
     };
     const refrescarTodo = () => {
@@ -900,10 +928,10 @@
       $('#tTot', f).textContent = bs(total);
       $('#tItems', f).textContent = '(' + est.lineas.length + ' ítem' + (est.lineas.length === 1 ? '' : 's') + ')';
       $('#tDescInfo', f).innerHTML = desc > 0 ? '<span class="' + (excede ? 'txt-rojo' : '') + '">− ' + bs(desc) + ' (' + fmt(pct, 2) + ' %)' +
-        (excede ? ' · supera su máximo de ' + fmt(maxDesc) + ' %' : '') + '</span>' : 'Descuento máximo para su rol: ' + fmt(maxDesc) + ' %';
+        (excede ? ' · supera su máximo de ' + fmt(maxDesc) + ' %: ' + (esCot ? 'se avisará al administrador' : 'la venta quedará <b>a revisar</b>') : '') + '</span>' : 'Su descuento máximo: ' + fmt(maxDesc) + ' %';
       const bajos = calc.filter(k => k.bajo).length;
       $('#tAvisos', f).innerHTML = bajos ? '<div class="msg msg-error" style="margin:8px 0 0">' + bajos + ' producto(s) con precio muy bajo (en rojo).</div>' : '';
-      return { calc: calc, sub: sub, desc: desc, pct: pct, total: total, excede: excede };
+      return { calc: calc, sub: sub, desc: desc, pct: pct, total: total, excede: excede, tipoDesc: $('#dDescTipo', f).value === 'PCT' ? 'PCT' : 'BS' };
     }
     $('#dDesc', f).addEventListener('input', totales);
     $('#dDescTipo', f).addEventListener('change', totales);
@@ -925,7 +953,8 @@
         }
         const dRaw = txt($('#dDesc', m).value);
         if (dRaw && (num(dRaw) === null || num(dRaw) < 0)) return mensaje(m, 'El descuento debe ser un número positivo.');
-        if (t.excede) return mensaje(m, 'El descuento (' + fmt(t.pct, 2) + ' %) supera el máximo de su rol (' + fmt(maxDesc) + ' %). Un administrador puede hacer descuentos mayores.');
+        if (t.excede && !(await App.confirmar('Descuento mayor a su máximo', 'El descuento (' + fmt(t.pct, 2) + ' %) supera su máximo (' + fmt(maxDesc) + ' %). ' +
+          (esCot ? 'Puede guardar la cotización; al venderla, la venta quedará a revisar.' : 'La venta se guarda igual y queda A REVISAR por un administrador.'), 'Guardar igual'))) return false;
         const bajos = est.lineas.filter((l, i) => t.calc[i].bajo);
         if (bajos.length && !(await App.confirmar('Precios muy bajos', bajos.length + ' producto(s) tienen un precio menor al precio por caja o por mayor: ' +
           bajos.slice(0, 4).map(l => l.descripcion).join(', ') + (bajos.length > 4 ? '…' : '') + '. ¿Guardar igual?', 'Guardar igual'))) return false;
@@ -946,7 +975,7 @@
       const regs = [{ tabla: 'COTIZACIONES', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id,
         cliente_id: cli.cliente ? cli.cliente.id : '', cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, fecha_vencimiento: sumarDias(hoy(), dias),
         subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total, venta_id: '', comentario: textos.comentario, observacion: textos.observacion,
-        reemplaza_id: modo === 'EDITAR' ? base.id : '', reemplazada_por_id: '', estado: 'ACTIVO' } }];
+        reemplaza_id: modo === 'EDITAR' ? base.id : '', reemplazada_por_id: '', descuento_tipo: t.tipoDesc, estado: 'ACTIVO' } }];
       est.lineas.forEach((l, i) => regs.push({ tabla: 'COTIZACIONES_DETALLE', fila: filaDetalle(l, t.calc[i], i, 'cotizacion_id', id) }));
       if (modo === 'EDITAR') {
         regs.push({ tabla: 'COTIZACIONES', fila: { id: base.id, estado: 'ANULADO', motivo_anulacion: 'Modificada: reemplazada por ' + numero,
@@ -972,7 +1001,8 @@
       const regs = [{ tabla: 'VENTAS', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: '',
         cliente_id: cli.cliente.id, cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, tipo_venta: 'CREDITO', fecha_vencimiento: vence,
         subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total, pagado_inicial: 0,
-        cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: 'ACTIVO' } }];
+        cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: 'ACTIVO',
+        descuento_tipo: t.tipoDesc, descuento_revisar: t.excede ? 'SI' : 'NO', aprobacion: t.excede ? POR_APROBAR : '' } }];
       est.lineas.forEach((l, i) => {
         const k = t.calc[i];
         const det = filaDetalle(l, k, i, 'venta_id', id);
@@ -999,7 +1029,8 @@
       const regs = [{ tabla: 'VENTAS', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: '',
         cliente_id: cli.cliente ? cli.cliente.id : '', cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, tipo_venta: '',
         fecha_vencimiento: '', subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total, pagado_inicial: 0,
-        cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: POR_COBRAR } }];
+        cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: POR_COBRAR,
+        descuento_tipo: t.tipoDesc, descuento_revisar: t.excede ? 'SI' : 'NO', aprobacion: '' } }];
       est.lineas.forEach((l, i) => {
         const det = filaDetalle(l, t.calc[i], i, 'venta_id', id);
         det.costo_unitario = '';
@@ -1023,7 +1054,7 @@
       if (faltan.length && !(await App.confirmar('Vender sin stock suficiente', 'No alcanza el stock de: ' + faltan.join('; ') +
         '. El stock quedará negativo y se avisará al administrador. Si lo consiguió para este cliente, marque "No descontar del stock" en ese producto. ¿Vender igual?', 'Vender igual'))) return false;
       if (esSemanal(cli.cliente)) return await guardarACuentaSemanal(m, t, cli, textos);
-      if (!puedeCobrar()) return await enviarACaja(m, t, cli, textos);
+      if (!cobraVentas()) return await enviarACaja(m, t, cli, textos);
       const cobro = await formCobro({ total: t.total, cliente: cli.cliente, suc: suc });
       if (!cobro) return false;
       const id = U.uuid(), numero = await Datos.numero('V', suc.id), fecha = U.ahoraISO();
@@ -1031,7 +1062,8 @@
       const regs = [{ tabla: 'VENTAS', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: cajaId,
         cliente_id: cli.cliente ? cli.cliente.id : '', cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, tipo_venta: cobro.tipo,
         fecha_vencimiento: cobro.tipo === 'CREDITO' ? cobro.vence : '', subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total,
-        pagado_inicial: cobro.pagado, cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: 'ACTIVO' } }];
+        pagado_inicial: cobro.pagado, cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: 'ACTIVO',
+        descuento_tipo: t.tipoDesc, descuento_revisar: t.excede ? 'SI' : 'NO', aprobacion: rol() === VEN || t.excede ? POR_APROBAR : '' } }];
       est.lineas.forEach((l, i) => {
         const k = t.calc[i];
         const det = filaDetalle(l, k, i, 'venta_id', id);
@@ -1047,7 +1079,8 @@
       if (modo === 'CONVERTIR') regs.push({ tabla: 'COTIZACIONES', fila: { id: base.id, estado: 'CONVERTIDA', venta_id: id } });
       await Datos.guardarVarios(regs);
       subirComprobante(cobro.archivo, nombreComprobante(numero, fecha), 'VENTAS', id);
-      App.aviso('Nota de venta ' + numero + ' guardada' + (cobro.cambio > 0 ? ' · Cambio: ' + bs(cobro.cambio) : ''), 'ok', 7);
+      App.aviso('Nota de venta ' + numero + ' guardada' + (cobro.cambio > 0 ? ' · Cambio: ' + bs(cobro.cambio) : '') +
+        (rol() === VEN || t.excede ? ' · queda por aprobar' : ''), 'ok', 7);
       refrescarPantalla();
       setTimeout(() => verDocumento('VENTA', id, { cambio: cobro.cambio }), 60);
       return true;
@@ -1279,6 +1312,10 @@
   const ETQ_COT = { VIGENTE: '<span class="etiqueta verde">Vigente</span>', VENCIDA: '<span class="etiqueta amarilla">Vencida</span>',
     VENDIDA: '<span class="etiqueta naranja">Vendida</span>', ANULADA: '<span class="etiqueta roja">Anulada</span>', REEMPLAZADA: '<span class="etiqueta">Reemplazada</span>' };
   function etiquetaVenta(v, saldo) {
+    return etiquetaVentaBase(v, saldo) + (porAprobar(v) ? ' <span class="etiqueta morada">Por aprobar</span>' +
+      (v.descuento_revisar === 'SI' ? ' <span class="etiqueta roja">Descuento a revisar</span>' : '') : '');
+  }
+  function etiquetaVentaBase(v, saldo) {
     if (anulado(v)) return '<span class="etiqueta roja">Anulada</span>';
     if (porCobrar(v)) return '<span class="etiqueta naranja">Por cobrar · en caja</span>';
     if (v.tipo_venta === 'CREDITO') return saldo > 0.005 ? '<span class="etiqueta amarilla">Crédito · debe ' + bs(saldo) + '</span>' : '<span class="etiqueta verde">Crédito pagado</span>';
@@ -1328,7 +1365,13 @@
     const html = '<div class="doc-cabeza"><b>' + esc(d.empresa.nombre || '') + ' · ' + esc(d.suc.nombre || '') + '</b><span>' +
       (esCot ? 'Cotización' : 'Nota de venta') + ' · ' + esc(doc.cliente_nombre || 'Cliente general') + '</span></div>' +
       (op.cambio > 0 ? '<div class="msg msg-ok cb-cambio">Cambio para el cliente: <b>' + bs(op.cambio) + '</b></div>' : '') +
-      (!esCot && porCobrar(doc) ? '<div class="msg msg-aviso"><b>Por cobrar.</b> La nota se envió a caja: ' + (puedeCobrar() ? 'cóbrela con el botón <b>Cobrar</b>.' : 'el cajero la cobra (no descuenta stock hasta que se cobre).') + '</div>' : '') +
+      (!esCot && porCobrar(doc) ? '<div class="msg msg-aviso"><b>Por cobrar.</b> La nota se envió a caja: ' + (cobraVentas() ? 'cóbrela con el botón <b>Cobrar</b>.' : 'el cajero la cobra (no descuenta stock hasta que se cobre).') + '</div>' : '') +
+      (!esCot && porAprobar(doc) ? '<div class="msg msg-aviso"><b>Por aprobar.</b> ' + (doc.cobrado_por || doc.creado_por ? 'La cobró <b>' + esc(d.nomUsu(doc.cobrado_por || doc.creado_por)) + '</b>. ' : '') +
+        (doc.descuento_revisar === 'SI' ? '<b class="txt-rojo">Descuento a revisar: ' + fmt(n0(doc.descuento_pct), 2) + ' % (' + bs(doc.descuento_monto) + ')</b>, mayor al máximo de quien la hizo. ' : '') +
+        (puedeAprobar(doc) ? 'Revise y apruébela, o anúlela si algo está mal.' : doc.descuento_revisar === 'SI' && esCajero() ? 'La aprueba un administrador.' : 'Un administrador la revisará.') + '</div>' : '') +
+      (!esCot && doc.aprobacion === 'APROBADA' ? '<p class="nota">Aprobada por <b>' + esc(d.nomUsu(doc.aprobado_por)) + '</b>' + (doc.aprobado_en ? ' el ' + esc(U.fechaCorta(doc.aprobado_en)) : '') + '.</p>' : '') +
+      (!esCot && doc.vencimiento_original ? '<p class="nota"><span class="etiqueta naranja">Plazo ampliado</span> Vencía el ' + fechaCorta(doc.vencimiento_original) +
+        (doc.plazo_motivo ? ' · ' + esc(doc.plazo_motivo) : '') + '.</p>' : '') +
       (!esCot && doc.cobrado_por && !porCobrar(doc) ? '<p class="nota">Cobró: <b>' + esc(d.nomUsu(doc.cobrado_por)) + '</b>' + (doc.cobrado_en ? ' el ' + esc(U.fechaCorta(doc.cobrado_en)) : '') + '.</p>' : '') +
       (anulado(doc) ? '<div class="msg msg-error"><b>Anulada</b> el ' + fechaCorta(doc.anulado_en) + ' por ' + esc(d.nomUsu(doc.anulado_por)) + ': ' + esc(doc.motivo_anulacion) + '</div>' : '') +
       (esCot && estado === 'VENDIDA' && ligado ? '<div class="msg msg-ok">Se convirtió en la nota de venta <b>' + esc(ligado.numero) + '</b>.</div>' : '') +
@@ -1393,18 +1436,21 @@
     }
     if (!esCot && porCobrar(doc)) {
       botones.push({ t: 'Anular nota', clase: 'btn-peligro', accion: () => anularNota(doc) });
-      if (puedeCobrar()) botones.push({ t: 'Cobrar', clase: 'btn-principal', accion: () => { cobrarNota(doc); } });
+      if (cobraVentas()) botones.push({ t: 'Cobrar', clase: 'btn-principal', accion: () => { cobrarNota(doc); } });
     } else if (!esCot && !anulado(doc)) {
       if (d.saldo > 0.005 && d.cliente && puedeCobrar()) botones.push({ t: 'Cobrar saldo', clase: 'btn-borde', accion: () => { formAbono({ cliente: d.cliente, ventas: [doc] }); } });
-      if (esAdmin()) botones.push({ t: 'Anular nota de venta', clase: 'btn-peligro', accion: () => anularVenta(doc) });
+      if (doc.tipo_venta === 'CREDITO' && d.saldo > 0.005 && esAdmin()) botones.push({ t: 'Ampliar plazo', clase: 'btn-borde', accion: () => { ampliarPlazo(doc); return false; } });
+      const cajaDoc = doc.caja_id ? await Datos.obtener('CAJAS', doc.caja_id) : null;
+      if (esAdmin() || (esCajero() && cajaDoc && cajaDoc.estado === 'ABIERTA')) botones.push({ t: 'Anular nota de venta', clase: 'btn-peligro', accion: () => anularVenta(doc) });
+      if (porAprobar(doc) && puedeAprobar(doc)) botones.push({ t: 'Aprobar', clase: 'btn-principal', accion: async () => { await aprobarVentas([doc]); } });
     }
-    botones.push({ t: 'Cerrar', clase: (esCot && estado === 'VIGENTE') || (porCobrar(doc) && puedeCobrar()) ? 'btn-borde' : 'btn-principal' });
+    botones.push({ t: 'Cerrar', clase: (esCot && estado === 'VIGENTE') || (porCobrar(doc) && cobraVentas()) || (porAprobar(doc) && puedeAprobar(doc)) ? 'btn-borde' : 'btn-principal' });
     modalAncho({ titulo: (esCot ? 'Cotización ' : 'Nota de venta ') + doc.numero, html: html, botones: botones });
   }
 
   /** Fase 7.2: el cajero (o un administrador) cobra una nota POR COBRAR: pagos, caja y salida de stock. */
   async function cobrarNota(v) {
-    if (!puedeCobrar()) { App.aviso('Las notas las cobra el cajero.', 'error'); return false; }
+    if (!cobraVentas()) { App.aviso('Las notas las cobra el cajero.', 'error'); return false; }
     const actual = await Datos.obtener('VENTAS', v.id);
     if (!porCobrar(actual)) { App.aviso('La nota ' + v.numero + ' ya fue cobrada o anulada. Sincronice.', 'info'); refrescarPantalla(); return false; }
     v = actual;
@@ -1424,7 +1470,8 @@
     const fecha = U.ahoraISO();
     const cajaId = cobro.caja ? cobro.caja.id : '';
     const regs = [{ tabla: 'VENTAS', fila: { id: v.id, estado: 'ACTIVO', tipo_venta: cobro.tipo, caja_id: cajaId,
-      fecha_vencimiento: cobro.tipo === 'CREDITO' ? cobro.vence : '', pagado_inicial: cobro.pagado, cobrado_por: Sesion.actual.usuario_id, cobrado_en: fecha } }];
+      fecha_vencimiento: cobro.tipo === 'CREDITO' ? cobro.vence : '', pagado_inicial: cobro.pagado, cobrado_por: Sesion.actual.usuario_id, cobrado_en: fecha,
+      aprobacion: rol() === VEN || v.descuento_revisar === 'SI' ? POR_APROBAR : '' } }];
     det.forEach(x => {
       const und = n0(x.cantidad_unidades);
       if (!x.producto_id || x.tipo_item !== 'SUCURSAL' || !(und > 0)) return;
@@ -1456,28 +1503,80 @@
     return true;
   }
 
+  /** Fase 7.7: aprobar ventas (las que cobró un vendedor o con descuento a revisar). */
+  async function aprobarVentas(lista0) {
+    const lista = lista0.filter(v => porAprobar(v) && puedeAprobar(v));
+    if (!lista.length) { App.aviso('No hay ventas que usted pueda aprobar.', 'info'); return false; }
+    if (lista.length > 1 && !(await App.confirmar('Aprobar ventas', '¿Aprobar ' + lista.length + ' venta(s) por ' +
+      bs(red(lista.reduce((s, x) => s + n0(x.total), 0), 2)) + '?', 'Aprobar'))) return false;
+    const ahora = U.ahoraISO();
+    await Datos.guardarVarios(lista.map(v => ({ tabla: 'VENTAS', fila: { id: v.id, aprobacion: 'APROBADA', aprobado_por: Sesion.actual.usuario_id, aprobado_en: ahora } })));
+    App.aviso(lista.length === 1 ? 'Venta ' + lista[0].numero + ' aprobada' : lista.length + ' ventas aprobadas', 'ok');
+    refrescarPantalla();
+    return true;
+  }
+
+  /** Fase 7.7: ampliar el plazo de una venta a crédito (administradores, con motivo; se guarda la fecha original). */
+  function ampliarPlazo(v) {
+    const actual = String(v.fecha_vencimiento || hoy()).slice(0, 10);
+    App.modal({
+      titulo: 'Ampliar plazo · ' + v.numero,
+      html: '<p class="nota">Vence el <b>' + fechaCorta(actual) + '</b>' + (v.vencimiento_original ? ' (originalmente el ' + fechaCorta(v.vencimiento_original) + ')' : '') +
+        '. La fecha original queda guardada y la venta muestra "Plazo ampliado".</p><div class="form-2">' +
+        campo('apFecha', 'Nueva fecha de vencimiento', sumarDias(actual < hoy() ? hoy() : actual, 7), { tipo: 'date', req: true }) +
+        campo('apMotivo', 'Motivo', '', { req: true, clase: 'todo', attrs: ' maxlength="150"', ph: 'Ej. El cliente pidió una semana más' }) + '</div><div class="f-msg"></div>',
+      botones: [{ t: 'Cancelar' }, { t: 'Ampliar plazo', clase: 'btn-principal', accion: async m => {
+        const nueva = $('#apFecha', m).value, motivo = txt($('#apMotivo', m).value);
+        if (!nueva || nueva < hoy()) return mensaje(m, 'La nueva fecha debe ser hoy o después.');
+        if (nueva <= actual && actual >= hoy()) return mensaje(m, 'La nueva fecha debe ser posterior a la actual (' + fechaCorta(actual) + ').');
+        if (motivo.length < 4) return mensaje(m, 'Escriba el motivo (al menos 4 letras).');
+        await Datos.guardar('VENTAS', { id: v.id, fecha_vencimiento: nueva, vencimiento_original: v.vencimiento_original || actual, plazo_motivo: motivo });
+        App.aviso('Plazo de ' + v.numero + ' ampliado hasta el ' + fechaCorta(nueva), 'ok');
+        refrescarPantalla();
+        return true;
+      } }]
+    });
+  }
+
+  /** Fase 7.7: cuadro "Ventas por aprobar" (Ventas y Caja). */
+  function panelPorAprobar(ventas, nomUsu, sucs) {
+    if (!(esAdmin() || esCajero()) || !ventas.length) return '';
+    const aprobables = ventas.filter(puedeAprobar);
+    return '<div class="tarjeta bloque pa-panel"><h3>' + ico('check') + 'Ventas por aprobar (' + ventas.length + ') · ' + bs(red(ventas.reduce((s, x) => s + n0(x.total), 0), 2)) +
+      (aprobables.length > 1 ? ' <button class="btn btn-chico btn-borde" data-acc="aprobarTodas" style="margin-left:auto">Aprobar ' + aprobables.length + '</button>' : '') + '</h3>' +
+      '<p class="nota" style="margin:0 0 8px">Ventas que cobró un vendedor o con un descuento mayor al permitido. Ya descontaron stock y el dinero está en caja: revíselas y apruébelas.</p>' +
+      '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th>' + (sucs > 1 ? '<th>Sucursal</th>' : '') +
+      '<th>Vendió / cobró</th><th class="num">Descuento</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
+      ventas.map(x => '<tr class="clic" data-acc="ver" data-id="' + esc(x.id) + '"><td><b class="mono">' + esc(String(x.numero).split('-').pop()) + '</b><span class="sub mono">' + esc(x.numero) + '</span></td>' +
+        '<td>' + esc(horaCorta(x.fecha)) + '<span class="sub">' + fechaCorta(x.fecha) + '</span></td><td>' + esc(x.cliente_nombre || 'Cliente general') + '</td>' +
+        (sucs > 1 ? '<td>' + esc(x._suc || '') + '</td>' : '') + '<td>' + esc(nomUsu(x.creado_por)) + (x.cobrado_por && !mismo(x.cobrado_por, x.creado_por) ? '<span class="sub">cobró ' + esc(nomUsu(x.cobrado_por)) + '</span>' : '') + '</td>' +
+        '<td class="num">' + (n0(x.descuento_monto) ? bs(x.descuento_monto) + '<span class="sub' + (x.descuento_revisar === 'SI' ? ' txt-rojo' : '') + '">' + fmt(n0(x.descuento_pct), 2) + ' %' + (x.descuento_revisar === 'SI' ? ' · a revisar' : '') + '</span>' : '—') + '</td>' +
+        '<td class="num"><b>' + bs(x.total) + '</b></td><td class="acc">' + (puedeAprobar(x) ? '<button class="btn btn-chico btn-principal" data-acc="aprobar" data-id="' + esc(x.id) + '">Aprobar</button>'
+          : '<span class="suave">La aprueba un administrador</span>') + '</td></tr>').join('') + '</tbody></table></div></div>';
+  }
+
   /** Fase 7.2: cuadro "Notas por cobrar" (Ventas y Caja). */
   function panelPorCobrar(notas, nomUsu, sucs) {
     if (!notas.length) return '';
     return '<div class="tarjeta bloque pc-panel"><h3>' + ico('cash') + 'Notas por cobrar (' + notas.length + ') · ' + bs(red(notas.reduce((s, x) => s + n0(x.total), 0), 2)) + '</h3>' +
-      (puedeCobrar() ? '' : '<p class="nota" style="margin:0 0 8px">Enviadas a caja: el cajero las cobra. Si el cliente se arrepiente, ábrala y anúlela.</p>') +
+      (cobraVentas() ? '' : '<p class="nota" style="margin:0 0 8px">Enviadas a caja: el cajero las cobra. Si el cliente se arrepiente, ábrala y anúlela.</p>') +
       '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Número</th><th>Hora</th><th>Cliente</th>' + (sucs > 1 ? '<th>Sucursal</th>' : '') +
       '<th>Vendedor</th><th class="num">Total</th><th></th></tr></thead><tbody>' +
       notas.map(x => '<tr class="clic" data-acc="ver" data-id="' + esc(x.id) + '"><td><b class="mono">' + esc(String(x.numero).split('-').pop()) + '</b><span class="sub mono">' + esc(x.numero) + '</span></td>' +
         '<td>' + esc(horaCorta(x.fecha)) + '<span class="sub">' + fechaCorta(x.fecha) + '</span></td><td>' + esc(x.cliente_nombre || 'Cliente general') + '</td>' +
         (sucs > 1 ? '<td>' + esc(x._suc || '') + '</td>' : '') + '<td>' + esc(nomUsu(x.creado_por)) + '</td><td class="num"><b class="cifra-pc">' + bs(x.total) + '</b></td>' +
-        '<td class="acc">' + (puedeCobrar() ? '<button class="btn btn-chico btn-principal" data-acc="cobrarNota" data-id="' + esc(x.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>').join('') +
+        '<td class="acc">' + (cobraVentas() ? '<button class="btn btn-chico btn-principal" data-acc="cobrarNota" data-id="' + esc(x.id) + '">' + icoX('pago') + 'Cobrar</button>' : '') + '</td></tr>').join('') +
       '</tbody></table></div></div>';
   }
 
   /** Fase 7.2: mientras el cajero está en Caja o Ventas, sincroniza cada 30 s para ver las notas nuevas. */
   let relojCaja = null;
   function vigilarNotas() {
-    if (relojCaja || !puedeCobrar()) return;
+    if (relojCaja || !cobraVentas()) return;
     let firma = null;
     Datos.listar('VENTAS', porCobrar).then(l => { if (firma === null) firma = l.map(x => x.id).sort().join(','); }).catch(() => {});
     relojCaja = setInterval(async () => {
-      if (['caja', 'ventas'].indexOf(App.actual()) < 0 || !puedeCobrar()) { clearInterval(relojCaja); relojCaja = null; return; }
+      if (['caja', 'ventas'].indexOf(App.actual()) < 0 || !cobraVentas()) { clearInterval(relojCaja); relojCaja = null; return; }
       if (!navigator.onLine || !window.Sync || Sync.corriendo || document.querySelector('.modal-fondo')) return;
       try {
         await Sync.ejecutar();
@@ -1490,7 +1589,11 @@
 
   /** Anular una nota de venta (solo ADMINISTRADOR / ADMIN_GENERAL). Devuelve el stock con movimientos ANULACION. */
   async function anularVenta(v) {
-    if (!esAdmin()) { App.aviso('Solo un administrador puede anular una nota de venta.', 'error'); return false; }
+    const cajaV0 = v.caja_id ? await Datos.obtener('CAJAS', v.caja_id) : null;
+    if (!esAdmin() && !(esCajero() && cajaV0 && cajaV0.estado === 'ABIERTA')) {
+      App.aviso(esCajero() ? 'La caja de esta venta ya se cerró: la anula un administrador.' : 'Solo un administrador puede anular una nota de venta.', 'error', 6);
+      return false;
+    }
     const ab = await abonosPorVenta();
     const abonado = ab.get(String(v.id)) || 0;
     if (abonado > 0) {
@@ -2479,6 +2582,7 @@
     refrescar: true,
     async render(el) {
       const raiz = contenedor(el);
+      await cargarYo();
       const a = await F6.alcance();
       vistaValida(fVen, a, true);
       if (!a.sucursales.length) { raiz.innerHTML = '<div class="titulo"><div><h1>Ventas</h1></div></div>' + vacio('store', 'No tiene sucursales donde trabajar.'); return; }
@@ -2494,17 +2598,18 @@
       const h = hoy(), mes = h.slice(0, 7);
       const vig = ventas.filter(x => !anulado(x) && !porCobrar(x));
       const notasPC = ventas.filter(porCobrar).map(x => Object.assign({ _suc: nomSuc(x.sucursal_id) }, x)).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
+      const ventasPA = ventas.filter(porAprobar).map(x => Object.assign({ _suc: nomSuc(x.sucursal_id) }, x)).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
       const deHoy = vig.filter(x => String(x.fecha).slice(0, 10) === h);
       const delMes = vig.filter(x => String(x.fecha).slice(0, 7) === mes);
       const saldoCredito = red(vig.reduce((s, x) => s + Math.max(saldoVenta(x, ab), 0), 0), 2);
       const sucT = sucursalTrabajo(fVen, a);
       const caja = sucT ? await cajaAbierta(sucT.id) : null;
 
-      raiz.innerHTML = '<div class="titulo"><div><h1>Ventas</h1><p>' + (puedeCobrar() ? 'Notas de venta al contado o a crédito. Las notas que envían los vendedores aparecen en <b>Notas por cobrar</b>. Solo un administrador anula una venta cobrada.'
+      raiz.innerHTML = '<div class="titulo"><div><h1>Ventas</h1><p>' + (cobraVentas() ? 'Notas de venta al contado o a crédito. Las notas que envían los vendedores aparecen en <b>Notas por cobrar</b>; las que cobra un vendedor, en <b>Ventas por aprobar</b>. Una venta cobrada la anula un administrador (o el cajero mientras su caja siga abierta).'
         : 'Haga la nota de venta y <b>envíela a caja</b>: el cajero la cobra. Mientras no se cobre, usted puede anularla.') + '</p></div>' +
         '<div class="acciones-fila"><button class="btn btn-borde" data-acc="cotizar">' + ico('clipboard') + 'Nueva cotización</button>' +
-        '<button class="btn btn-principal" data-acc="nueva">' + ic('mas') + (puedeCobrar() ? 'Nueva venta' : 'Nueva nota de venta') + '</button></div></div>' +
-        panelPorCobrar(notasPC, nomUsu, sucs.length) +
+        '<button class="btn btn-principal" data-acc="nueva">' + ic('mas') + (cobraVentas() ? 'Nueva venta' : 'Nueva nota de venta') + '</button></div></div>' +
+        panelPorCobrar(notasPC, nomUsu, sucs.length) + panelPorAprobar(ventasPA, nomUsu, sucs.length) +
         '<div class="tiles"><div class="tarjeta tile"><span>Ventas de hoy (' + deHoy.length + ')</span><b class="cifra chica">' + bs(deHoy.reduce((s, x) => s + n0(x.total), 0)) + '</b></div>' +
         '<div class="tarjeta tile"><span>Este mes (' + delMes.length + ')</span><b class="cifra chica">' + bs(delMes.reduce((s, x) => s + n0(x.total), 0)) + '</b></div>' +
         '<a class="tarjeta tile" href="#/pagos"><span>Deudas (crédito)</span><b class="cifra chica' + (saldoCredito > 0 ? ' amarilla' : '') + '">' + bs(saldoCredito) + '</b></a>' +
@@ -2514,7 +2619,7 @@
         '<div class="campo corto"><label for="vnVen">Vendedor</label>' + lista('vnVen', [['', 'Todos']].concat(Array.from(new Set(ventas.map(x => String(x.creado_por || '')))).filter(Boolean)
           .map(idU => [idU, nomUsu(idU) || idU]).sort((p, q) => p[1].localeCompare(q[1], 'es'))), fVen.vendedor) + '</div>' +
         '<div class="campo corto"><label for="vnTipo">Tipo</label>' + lista('vnTipo', [['', 'Todas'], ['CONTADO', 'Contado'], ['CREDITO', 'Crédito'], ['DEBEN', 'Crédito con saldo']], fVen.tipo) + '</div>' +
-        '<div class="campo corto"><label for="vnEstado">Estado</label>' + lista('vnEstado', [['VIGENTE', 'Vigentes'], ['POR_COBRAR', 'Por cobrar'], ['ANULADA', 'Anuladas'], ['TODAS', 'Todas']], fVen.estado) + '</div>' +
+        '<div class="campo corto"><label for="vnEstado">Estado</label>' + lista('vnEstado', [['VIGENTE', 'Vigentes'], ['POR_COBRAR', 'Por cobrar'], ['POR_APROBAR', 'Por aprobar'], ['ANULADA', 'Anuladas'], ['TODAS', 'Todas']], fVen.estado) + '</div>' +
         '<div class="campo corto"><label for="vnPeriodo">Periodo</label>' + lista('vnPeriodo', PERIODOS, '') + '</div>' +
         '<div class="campo corto"><label for="vnDesde">Desde</label><input class="entrada" type="date" id="vnDesde" value="' + esc(fVen.desde) + '"></div>' +
         '<div class="campo corto"><label for="vnHasta">Hasta</label><input class="entrada" type="date" id="vnHasta" value="' + esc(fVen.hasta) + '"></div></div>' +
@@ -2523,7 +2628,7 @@
       const pintar = () => {
         const pal = norm(fVen.buscar).split(/\s+/).filter(Boolean);
         const vista = ventas.filter(x => {
-          if (fVen.estado === 'POR_COBRAR' ? !porCobrar(x) : (fVen.estado !== 'TODAS' && (fVen.estado === 'ANULADA') !== anulado(x))) return false;
+          if (fVen.estado === 'POR_COBRAR' ? !porCobrar(x) : fVen.estado === 'POR_APROBAR' ? !porAprobar(x) : (fVen.estado !== 'TODAS' && (fVen.estado === 'ANULADA') !== anulado(x))) return false;
           if (fVen.vendedor && !mismo(x.creado_por, fVen.vendedor)) return false;
           if (fVen.tipo === 'DEBEN' ? !(saldoVenta(x, ab) > 0.005) : (fVen.tipo && x.tipo_venta !== fVen.tipo)) return false;
           const f0 = String(x.fecha).slice(0, 10);
@@ -2568,6 +2673,8 @@
           case 'cotizar': return sucT ? editorDocumento({ tipo: 'COT', suc: sucT }) : App.aviso('Elija una sucursal.', 'info');
           case 'ver': return verDocumento('VENTA', b.dataset.id);
           case 'cobrarNota': ev.stopPropagation(); return cobrarNota(ventas.find(x => mismo(x.id, b.dataset.id)));
+          case 'aprobar': ev.stopPropagation(); return aprobarVentas(ventas.filter(x => mismo(x.id, b.dataset.id)));
+          case 'aprobarTodas': ev.stopPropagation(); return aprobarVentas(ventasPA);
           case 'mas': fVen.limite += 100; return pintar();
         }
       };
@@ -2595,6 +2702,7 @@
       const asign = await Datos.listar('USUARIO_SUCURSALES', x => x.estado !== 'INACTIVO' && mismo(x.sucursal_id, suc.id));
       const cajeros = await Datos.listar('USUARIOS', x => x.estado !== 'INACTIVO' && x.rol === CAJ && asign.some(y => mismo(y.usuario_id, x.id)));
       const notasPC = (await Datos.listar('VENTAS', x => porCobrar(x) && mismo(x.sucursal_id, suc.id))).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
+      const ventasPA = (await Datos.listar('VENTAS', x => porAprobar(x) && mismo(x.sucursal_id, suc.id))).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
       const abrioId = caja ? String(caja.usuario_id || caja.creado_por || '') : '';
       const puedeCerrar = !!caja && (esAdmin() || abrioId === yo);
       const historial = (await Datos.listar('CAJAS', x => mismo(x.sucursal_id, suc.id))).sort((x, y) => String(y.apertura_en).localeCompare(String(x.apertura_en)));
@@ -2637,7 +2745,7 @@
           '<button class="btn btn-borde" data-acc="egreso">' + icoX('quitar') + 'Egreso / gasto</button>' +
           (puedeCerrar ? '<button class="btn btn-principal" data-acc="cerrar">' + ico('lock') + 'Cerrar caja</button>' : '') : '<button class="btn btn-principal" data-acc="abrir">' + ico('cash') + 'Abrir caja</button>') + '</div></div>' +
         (selectorHtml(fCaja, a) ? '<div class="filtros">' + selectorHtml(fCaja, a) + '</div>' : '') +
-        panelPorCobrar(notasPC, nomUsu, 1) + cuerpo +
+        panelPorCobrar(notasPC, nomUsu, 1) + panelPorAprobar(ventasPA, nomUsu, 1) + cuerpo +
         '<div class="tarjeta" style="margin-top:14px"><h3>' + ico('clipboard') + 'Cierres anteriores</h3>' + (cerradas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Caja</th><th>Apertura</th><th>Cierre</th>' +
           '<th class="num">Ventas</th><th class="num">Cobros</th><th class="num">Efectivo esperado</th><th class="num">Contado</th><th class="num">Diferencia</th><th>Cerró</th></tr></thead><tbody>' +
           cerradas.map(x => { const dif = n0(x.diferencia_caja); return '<tr class="clic" data-caja="' + esc(x.id) + '"><td class="mono">' + esc(x.numero) + '</td><td>' + esc(U.fechaCorta(x.apertura_en)) + '</td><td>' + esc(U.fechaCorta(x.cierre_en)) + '</td>' +
@@ -2669,6 +2777,8 @@
           case 'cerrar': return puedeCerrar ? cerrarCaja(caja, suc) : App.aviso('La caja la cierra quien la abrió o un administrador.', 'error');
           case 'ver': return verDocumento('VENTA', b.dataset.id);
           case 'cobrarNota': ev.stopPropagation(); return cobrarNota(notasPC.find(x => mismo(x.id, b.dataset.id)));
+          case 'aprobar': ev.stopPropagation(); return aprobarVentas(ventasPA.filter(x => mismo(x.id, b.dataset.id)));
+          case 'aprobarTodas': ev.stopPropagation(); return aprobarVentas(ventasPA);
         }
       };
       vigilarNotas();
@@ -2980,6 +3090,11 @@
       lista.map(([k, g]) => '<tr><td>' + esc(nomUsu(k) || '—') + '</td><td class="num">' + g.n + '</td><td class="num"><b>' + bs(g.total) + '</b></td><td class="num">' + bs(g.cobrado) +
         '</td><td class="num">' + bs(g.credito) + '</td><td class="num">' + (g.porCobrar ? '<span class="txt-rojo">' + bs(g.porCobrar) + '</span>' : '—') + '</td></tr>').join('') + '</tbody></table></div>'
       : '<p class="nota" style="margin:0">Todavía no hay ventas hoy.</p>';
+    if (esAdmin() || esCajero()) {
+      const pa = await Datos.listar('VENTAS', v => porAprobar(v) && ids.has(String(v.sucursal_id)));
+      if (pa.length) html += '<div class="msg msg-aviso" style="margin:10px 0 0"><b>' + pa.length + ' venta(s) por aprobar</b> (' + bs(red(pa.reduce((s2, x) => s2 + n0(x.total), 0), 2)) + ')' +
+        (pa.some(x => x.descuento_revisar === 'SI') ? ', algunas con descuento a revisar' : '') + '. <a href="#/ventas" data-f7-aprobar="1">Revisar en Ventas</a></div>';
+    }
     return html + '</section>';
   }
   let pintandoInicio = false;
@@ -2997,6 +3112,9 @@
       }
     } catch (e) { console.warn('Ventas de hoy:', e); } finally { pintandoInicio = false; }
   }
+  document.addEventListener('click', ev => { if (ev.target.closest('[data-f7-aprobar]')) fVen.estado = 'POR_APROBAR'; }, true);
+  setTimeout(cargarYo, 600);
+  window.addEventListener('sync-estado', () => { clearTimeout(cargarYo._t); cargarYo._t = setTimeout(cargarYo, 500); });
   (function () {
     let p = false;
     new MutationObserver(() => { if (p) return; p = true; setTimeout(() => { p = false; pintarInicio(); }, 150); })
@@ -3010,6 +3128,7 @@
     abonosPorVenta: abonosPorVenta, saldoVenta: saldoVenta, deudaCliente: deudaCliente, enLetras: enLetras,
     cobrarNota: cobrarNota, anularNota: anularNota, puedeCobrar: puedeCobrar,
     estadoSemanal: estadoSemanal, verEstadoSemanal: verEstadoSemanal, imprimirEstadoSemanal: imprimirEstadoSemanal,
+    aprobarVentas: aprobarVentas, ampliarPlazo: ampliarPlazo, cobraVentas: cobraVentas, maxDescuento: maxDescuento,
     ticketDocumento: ticketDocumento, ticketRecibo: ticketRecibo, imprimirCierre: imprimirCierre, whatsappDocumento: whatsappDocumento, deudaVencida: deudaVencida,
     imprimirRecibo: imprimirRecibo, subirComprobante: subirComprobante, verComprobante: verComprobante
   };
