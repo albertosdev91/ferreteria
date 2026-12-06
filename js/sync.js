@@ -122,8 +122,19 @@
      */
     async ejecutar(opciones) {
       opciones = opciones || {};
+      // 7.8.2: si ya hay una sincronización en curso y el usuario PIDIÓ una (Sincronizar ahora / Descargar todo),
+      // se espera a que termine y se hace la suya (antes se ignoraba y solo se veía "Recibiendo cambios…").
+      if (Sync.corriendo && (opciones.completo || opciones.forzar) && Sync._enCurso) {
+        try { await Sync._enCurso; } catch (e) { /* nada */ }
+      }
       const u = Sesion.actual;
       if (!u || Sync.corriendo) return null;
+      let listo;
+      Sync._enCurso = new Promise(r => { listo = r; });
+      try { return await Sync._ejecutar(opciones, u); } finally { listo(); }
+    },
+
+    async _ejecutar(opciones, u) {
       if (Red.manual && !opciones.forzar && !opciones.completo) { Sync.poner('modo_offline', 'Trabajando sin conexión: todo se guarda en este equipo.'); return null; }
       if (!navigator.onLine) { Red.poner(false); Sync.poner('sin_red', 'Sin internet. Todo se guarda en el equipo.'); return null; }
       if (!u.token) { Sync.poner('requiere_login', 'Inicie sesión de nuevo (con internet) para sincronizar.'); emitir('requiere-login'); return null; }
