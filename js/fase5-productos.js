@@ -10,6 +10,7 @@
  *                         costo, precios, inventario inicial.
  *   #/buscar              Buscar producto y stock (todos los roles), con cámara o lector USB.
  *
+ *  Fase 7.11: rol EDITOR → sus cambios del catálogo se guardan como propuestas (CAMBIOS_CATALOGO, js/fase7-editor.js).
  *  Fase 7.9.1: Buscar → "otras sucursales de la empresa" (nunca el catálogo completo) y caja = total + c/u.
  *  Fase 7.9:
  *   - Listas por PÁGINAS (Anterior / Siguiente) en Catálogo, Productos de la sucursal y Buscar.
@@ -60,7 +61,9 @@
   const veCostos = () => rol() !== VEN;
   const editaPrecios = () => rol() === AG || rol() === ADM;
   const manejaSucursal = () => [AG, ADM, ALM].indexOf(rol()) >= 0;
-  const editaCatalogo = () => rol() === AG || rol() === ADM;      // Catálogo general: AG y ADMINISTRADOR, sin restricción
+  const esEditor = () => rol() === 'EDITOR';                        // Fase 7.11: propone cambios (los aprueba un administrador)
+  const adminCatalogo = () => rol() === AG || rol() === ADM;
+  const editaCatalogo = () => adminCatalogo() || esEditor();      // Catálogo general: AG, ADMINISTRADOR y EDITOR (con aprobación)
   const puedeModificar = () => editaCatalogo();
   const porNombre = (a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es');
   const precio = v => n0(v) > 0 ? U.bs(v) : '<span class="suave">—</span>';
@@ -564,16 +567,20 @@
       (await Datos.listar('PRODUCTOS_SUCURSAL', activo)).forEach(x => nSuc.set(String(x.producto_id), (nSuc.get(String(x.producto_id)) || 0) + 1));
       const pend = await pendientesDe('PRODUCTOS');
       const nActivos = c.productos.filter(activo).length;
+      // Fase 7.11: productos con un cambio del editor por aprobar
+      const conCambio = new Set((await Datos.listar('CAMBIOS_CATALOGO', x => x.estado === 'PENDIENTE')).map(x => String(x.registro_id)));
 
       raiz.innerHTML =
         '<div class="titulo"><div><h1>Catálogo general</h1><p>Lista única de productos para todas las empresas. ' +
         nActivos + ' producto(s) activo(s).</p></div>' +
         '<div class="acciones-fila"><button class="btn btn-borde" data-acc="categorias">' + icoX('etiqueta') + 'Categorías</button>' +
         '<button class="btn btn-borde" data-acc="marcas">' + icoX('etiqueta') + 'Marcas</button>' +
-        (editaCatalogo() ? '<button class="btn btn-borde" data-acc="unidades">' + icoX('etiqueta') + 'Unidades</button>' +
+        (adminCatalogo() ? '<button class="btn btn-borde" data-acc="unidades">' + icoX('etiqueta') + 'Unidades</button>' +
           '<button class="btn btn-borde" data-acc="usos">' + icoX('etiqueta') + 'Usos / profesiones</button>' : '') +
         '<button class="btn btn-borde" data-acc="exportar">' + ico('download') + 'Exportar Excel</button>' +
         '<button class="btn btn-principal" data-acc="nuevo">' + icoX('mas') + 'Nuevo producto</button></div></div>' +
+        (esEditor() ? '<div class="msg msg-info">Usted es <b>Editor del catálogo</b>: lo que cree o cambie queda <b>pendiente</b> hasta que un administrador lo apruebe.</div>' : '') +
+        '<div id="catCambios"></div>' +
         '<div class="filtros">' +
         '<div class="campo"><label for="catBuscar">Buscar <small class="suave">(después de una coma: marca)</small></label>' +
         '<input class="entrada" id="catBuscar" data-foco placeholder="Ej. martillo 16, stanley" value="' + esc(fCat.buscar) + '" autocomplete="off" enterkeyhint="search"></div>' +
@@ -622,7 +629,7 @@
             return '<tr class="clic' + (inactivo ? ' inactivo' : '') + '" data-acc="' + (mod ? 'editar' : 'ver') + '" data-id="' + esc(p.id) + '">' +
               '<td style="width:52px">' + miniatura(p, c) + '</td>' +
               '<td><b>' + esc(p.codigo) + '</b></td>' +
-              '<td><b>' + esc(p.nombre) + '</b>' + etiquetaEnvio(pend[p.id]) +
+              '<td><b>' + esc(p.nombre) + '</b>' + etiquetaEnvio(pend[p.id]) + (conCambio.has(String(p.id)) ? ' <span class="etiqueta morada">Cambio por aprobar</span>' : '') +
               '<span class="sub">' + (subConMarca(c, p, [], [c.rutaCategoria(p.categoria_id)]) || 'Sin marca ni categoría') + '</span>' +
               (usosDe(p).length ? '<span class="sub">' + usosDe(p).map(u => '<span class="etiqueta uso">' + esc(c.nombreUso(u)) + '</span>').join(' ') + '</span>' : '') +
               (barras ? '<span class="sub mono">' + esc(barras) + '</span>' : '') + '</td>' +
@@ -638,6 +645,7 @@
       };
       await pintar();
       restaurarFoco(raiz);
+      if (window.F7Editor) F7Editor.panel($('#catCambios', raiz));   // Fase 7.11
 
       let espera = null;
       iBuscar.oninput = () => { fCat.buscar = iBuscar.value; fCat.pagina = 1; clearTimeout(espera); espera = setTimeout(pintar, 60); };
@@ -666,8 +674,8 @@
           case 'exportar': return exportarCatalogo();
           case 'categorias': return gestionarMaestro('CATEGORIAS');
           case 'marcas': return gestionarMaestro('MARCAS');
-          case 'unidades': return editaCatalogo() ? gestionarLista(LISTA_CFG.UNIDAD) : null;
-          case 'usos': return editaCatalogo() ? gestionarLista(LISTA_CFG.USO) : null;
+          case 'unidades': return adminCatalogo() ? gestionarLista(LISTA_CFG.UNIDAD) : null;
+          case 'usos': return adminCatalogo() ? gestionarLista(LISTA_CFG.USO) : null;
         }
       };
     }
@@ -681,6 +689,12 @@
         (nSuc ? ' Está asignado a ' + nSuc + ' sucursal(es).' : ''),
       activar ? 'Activar' : 'Desactivar', activar ? 'btn-principal' : 'btn-peligro');
     if (!ok) return;
+    if (esEditor()) {   // Fase 7.11: el editor propone
+      await F7Editor.proponer({ accion: 'ESTADO', registro_id: p.id, resumen: p.codigo + ' · ' + p.nombre + (activar ? ' (activar)' : ' (desactivar)'),
+        registros: [{ tabla: 'PRODUCTOS', fila: { id: p.id, estado: activar ? 'ACTIVO' : 'INACTIVO' } }] });
+      await App.refrescarContexto();
+      return;
+    }
     await Datos.guardar('PRODUCTOS', { id: p.id, estado: activar ? 'ACTIVO' : 'INACTIVO' });
     App.aviso(activar ? 'Producto activado' : 'Producto desactivado', 'ok');
     await App.refrescarContexto();
@@ -724,7 +738,7 @@
     const lista2 = c.usos.filter(u => activo(u) || marcados.indexOf(u.codigo) >= 0);
     return lista2.map(u => '<label class="chip-check"><input type="checkbox" name="pUso" value="' + esc(u.codigo) + '"' +
       (marcados.indexOf(u.codigo) >= 0 ? ' checked' : '') + '><span>' + esc(u.nombre) + '</span></label>').join('') +
-      '<button type="button" class="chip-check nuevo" data-nuevo-uso>' + icoX('mas') + 'Nuevo uso</button>' +
+      (adminCatalogo() ? '<button type="button" class="chip-check nuevo" data-nuevo-uso>' + icoX('mas') + 'Nuevo uso</button>' : '') +
       (!lista2.length ? '<span class="ayuda">Todavía no hay usos. Créelos con "Nuevo uso" o en el botón <b>Usos / profesiones</b> del catálogo.</span>' : '');
   }
 
@@ -749,7 +763,8 @@
     const extras = nuevo ? [] : (c.imagenes.get(String(p.id)) || []);
     const alcanceNuevo = nuevo ? await alcanceSucursales() : { empresas: [], sucursales: [] };
 
-    const html = (!nuevo && rol() === ADM ? '<div class="msg msg-aviso"><b>Atención:</b> este es el catálogo <b>general</b>. Lo que cambie aquí se aplica a este producto en <b>todas las empresas y sucursales</b> donde esté asignado.</div>' : '') +
+    const html = (esEditor() ? '<div class="msg msg-info">Lo que guarde aquí queda <b>pendiente</b> hasta que un administrador lo apruebe.</div>' : '') +
+      (!nuevo && rol() === ADM ? '<div class="msg msg-aviso"><b>Atención:</b> este es el catálogo <b>general</b>. Lo que cambie aquí se aplica a este producto en <b>todas las empresas y sucursales</b> donde esté asignado.</div>' : '') +
       '<div class="form-2">' +
       '<div class="seccion-form">Identificación</div>' +
       campo('pCodigo', 'Código interno', nuevo ? sugerirCodigo(c.productos) : p.codigo, { req: true,
@@ -807,7 +822,7 @@
         ayuda: 'Opcional. Enlace al PDF del fabricante o a un archivo de Google Drive compartido.' }) +
 
       (!nuevo ? '<div class="seccion-form">Estado</div>' + campoLista('pEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo']], p.estado || 'ACTIVO') : '') +
-      (nuevo && alcanceNuevo.sucursales.length ? '<div class="seccion-form">Asignar a sucursales</div>' +
+      (nuevo && alcanceNuevo.sucursales.length && !esEditor() ? '<div class="seccion-form">Asignar a sucursales</div>' +
         '<p class="nota todo">Marque dónde se venderá o guardará. Los precios se cargan después en Productos de la sucursal.</p>' +
         '<div class="todo">' + destinosHtml(ctx.sucursal, alcanceNuevo, { libre: true }) + '</div>' : '') +
       '</div><div class="f-msg"></div>';
@@ -815,7 +830,7 @@
     const f = modalAncho({
       titulo: nuevo ? 'Nuevo producto' : 'Editar producto · ' + p.codigo,
       html: html,
-      botones: [{ t: 'Cancelar' }, { t: nuevo ? 'Crear producto' : 'Guardar', clase: 'btn-principal', accion: m => guardarProducto(m, nuevo ? null : p, extras) }]
+      botones: [{ t: 'Cancelar' }, { t: esEditor() ? 'Enviar para aprobación' : nuevo ? 'Crear producto' : 'Guardar', clase: 'btn-principal', accion: m => guardarProducto(m, nuevo ? null : p, extras) }]
     });
 
     // Código en mayúsculas
@@ -1012,6 +1027,12 @@
       const asignar = destinos.length;
       if (!nuevo && registros.length === 1 && Object.keys(registros[0].fila).length === 1) {
         App.aviso('Sin cambios', 'info');
+        return true;
+      }
+      if (esEditor()) {   // Fase 7.11: propuesta para que la apruebe un administrador
+        await F7Editor.proponer({ accion: nuevo ? 'CREAR' : 'EDITAR', registro_id: id, resumen: d.codigo + ' · ' + d.nombre,
+          registros: registros.filter(r => r.tabla === 'PRODUCTOS' || r.tabla === 'PRODUCTO_IMAGENES') });
+        await App.refrescarContexto();
         return true;
       }
       if (!nuevo && rol() === ADM && !(await App.confirmar('Cambiar un producto del catálogo general',

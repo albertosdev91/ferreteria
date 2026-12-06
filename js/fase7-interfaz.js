@@ -12,6 +12,8 @@
  *  2) Ajustes de inventario: campo "Contó / realizó" (persona que hizo el
  *     conteo o el ajuste; puede ser otra que la que lo registra en la app).
  *     Se guarda en AJUSTES.realizado_por y se ve en el detalle del ajuste.
+ *  3) Fase 7.11: avisos en Inicio (equipos nuevos y cambios del catálogo por aprobar)
+ *     y aviso "fuera de su horario de trabajo" (USUARIOS.horario; solo avisa).
  * ============================================================
  */
 (function () {
@@ -137,4 +139,70 @@
     }
     return guardarOriginal.call(Datos, registros);
   };
+
+  // ============================================================
+  //  3) Fase 7.11: AVISOS EN INICIO Y HORARIO DE TRABAJO
+  // ============================================================
+  /** ¿Ahora está fuera del horario "1,2,3|08:00-19:00"? (hora del equipo) */
+  function fueraDeHorario(h, fecha) {
+    const m = /^([1-7](?:,[1-7])*)\|(\d{2}):(\d{2})-(\d{2}):(\d{2})$/.exec(txt(h));
+    if (!m) return false;
+    const dias = m[1].split(',').map(Number), desde = +m[2] * 60 + +m[3], hasta = +m[4] * 60 + +m[5];
+    const d = fecha || new Date(), dia = d.getDay() === 0 ? 7 : d.getDay(), min = d.getHours() * 60 + d.getMinutes();
+    if (desde < hasta) return dias.indexOf(dia) < 0 || min < desde || min >= hasta;
+    const ayer = dia === 1 ? 7 : dia - 1;
+    return !((dias.indexOf(dia) >= 0 && min >= desde) || (dias.indexOf(ayer) >= 0 && min < hasta));
+  }
+  const textoHorario = h => {
+    const m = /^([1-7](?:,[1-7])*)\|(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(txt(h));
+    if (!m) return '';
+    const N = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    return m[1].split(',').map(x => N[+x]).join(', ') + ' de ' + m[2] + ' a ' + m[3];
+  };
+  async function miHorario() {
+    try { const u = Sesion.actual && await Datos.obtener('USUARIOS', Sesion.actual.usuario_id); return u ? txt(u.horario) : ''; } catch (e) { return ''; }
+  }
+  async function revisarHorario() {
+    if (!Sesion.actual || Sesion.actual.rol === 'ADMIN_GENERAL') return;
+    const h = await miHorario();
+    if (!h || !fueraDeHorario(h)) return;
+    const clave = 'ferreteria_aviso_horario_' + Sesion.actual.usuario_id;
+    const hora = new Date().toISOString().slice(0, 13);
+    try { if (sessionStorage.getItem(clave) === hora) return; sessionStorage.setItem(clave, hora); } catch (e) { /* nada */ }
+    App.aviso('Está fuera de su horario de trabajo (' + textoHorario(h) + '). Puede seguir, pero se avisará al administrador.', 'info', 10);
+  }
+  setTimeout(revisarHorario, 4000);
+  setInterval(revisarHorario, 10 * 60 * 1000);
+
+  async function avisosInicio() {
+    const cont = document.getElementById('contenido');
+    if (!cont || !Sesion.actual || App.actual() !== 'inicio' || document.getElementById('f7Avisos')) return;
+    const div = document.createElement('div');
+    div.id = 'f7Avisos';
+    const titulo = cont.querySelector('.titulo');
+    if (titulo) titulo.insertAdjacentElement('afterend', div); else cont.prepend(div);
+    const partes = [];
+    const r = Sesion.actual.rol;
+    try {
+      if (r === 'ADMIN_GENERAL' || r === 'ADMINISTRADOR') {
+        const usuarios = await Datos.listar('USUARIOS');
+        const deMiEmpresa = d => { if (r === 'ADMIN_GENERAL') return true; const u = usuarios.find(x => String(x.id) === String(d.usuario_id)); return !!u && String(u.empresa_id) === String(Sesion.actual.empresa_id); };
+        const nDisp = (await Datos.listar('DISPOSITIVOS', d => d.estado === 'PENDIENTE')).filter(deMiEmpresa).length;
+        if (nDisp) partes.push('<div class="msg msg-aviso"><b>' + nDisp + ' equipo(s) nuevo(s) esperan su aprobación.</b> <a href="#/dispositivos">Ir a Dispositivos</a></div>');
+        const nCam = window.F7Editor ? await F7Editor.pendientes() : 0;
+        if (nCam) partes.push('<div class="msg msg-aviso"><b>' + nCam + ' cambio(s) del catálogo esperan su aprobación.</b> <a href="#/catalogo">Ir al Catálogo general</a></div>');
+      }
+      const h = r === 'ADMIN_GENERAL' ? '' : await miHorario();
+      if (h) partes.push('<div class="msg ' + (fueraDeHorario(h) ? 'msg-aviso' : 'msg-info') + '">Su horario de trabajo: <b>' + esc(textoHorario(h)) + '</b>.' +
+        (fueraDeHorario(h) ? ' Ahora está <b>fuera de horario</b>: puede seguir trabajando, pero el administrador recibirá un aviso.' : '') + '</div>');
+    } catch (e) { /* sin datos todavía */ }
+    div.innerHTML = partes.join('');
+  }
+  let pendInicio = false;
+  new MutationObserver(() => {
+    if (pendInicio) return;
+    pendInicio = true;
+    setTimeout(() => { pendInicio = false; avisosInicio(); }, 200);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('sync-estado', () => { const x = document.getElementById('f7Avisos'); if (x && App.actual() === 'inicio') { x.remove(); avisosInicio(); } });
 })();

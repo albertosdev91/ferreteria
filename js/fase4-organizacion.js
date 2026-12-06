@@ -10,6 +10,8 @@
  *  - Usuarios: necesitan internet (la clave se cifra en el servidor).
  *  - Dispositivos: bloquear / desbloquear equipos.
  *
+ *  Fase 7.11: rol EDITOR, horario de trabajo por usuario (solo avisa al administrador) y aprobación de
+ *  equipos nuevos (Dispositivos: "Esperando aprobación" → Aprobar / Rechazar).
  *  Fase 7.9: logo subido desde la app (IMAGENES/EMPRESAS/<código>) y máximo 3
  *  contadores activos por empresa.
  *  Fase 7.2: rol CAJERO (abre y cierra la caja de su sucursal y cobra las
@@ -22,7 +24,12 @@
   const R = App.ROLES;
   const AG = R.AG, ADM = R.ADM, ALM = R.ALM, VEN = R.VEN, CON = R.CON;
   const CAJ = R.CAJ || 'CAJERO';                  // Fase 7.2
-  const ROLES_TODOS = [AG, ADM, ALM, VEN, CAJ, CON];
+  // Fase 7.11: rol EDITOR (propone cambios del catálogo general; los aprueba un administrador)
+  const EDI = 'EDITOR';
+  if (!R.EDI) R.EDI = EDI;
+  if (!App.NOMBRE_ROL[EDI]) App.NOMBRE_ROL[EDI] = 'Editor del catálogo';
+  ['inicio', 'buscar', 'catalogo', 'sincronizacion', 'cuenta'].forEach(id => { const it = App.itemMenu(id); if (it && it.roles.indexOf(EDI) < 0) it.roles.push(EDI); });
+  const ROLES_TODOS = [AG, ADM, ALM, VEN, CAJ, CON, EDI];
   const ROLES_CON_SUCURSALES = [ALM, VEN, CAJ];  // los demás ven todas las sucursales de su empresa (o todo)
   const esc = U.esc, ico = App.ico;
   const $ = (s, el) => (el || document).querySelector(s);
@@ -755,7 +762,7 @@
                 (yo ? ' <span class="etiqueta naranja">Usted</span>' : '') +
                 (x.debe_cambiar_clave === 'SI' ? '<span class="sub">Con clave temporal</span>' : '') +
                 (x.telefono || x.email ? '<span class="sub">' + esc([x.telefono, x.email].filter(Boolean).join(' · ')) + '</span>' : '') + '</td>' +
-                '<td>' + esc(x.usuario) + '</td><td>' + esc(nombreRol(x.rol)) + '</td>' +
+                '<td>' + esc(x.usuario) + '</td><td>' + esc(nombreRol(x.rol)) + (textoHorario(x.horario) ? '<span class="sub">🕘 ' + esc(textoHorario(x.horario)) + '</span>' : '') + '</td>' +
                 (ag ? '<td>' + (x.rol === AG ? '—' : esc(nomEmpresa(x.empresa_id))) + '</td>' : '') +
                 '<td>' + sucs + '</td><td>' + esc(hace(x.ultimo_acceso_en)) + '</td><td>' + etiquetaEstado(x.estado) + '</td>' +
                 '<td class="acc"><div class="acciones-fila">' +
@@ -864,6 +871,34 @@
     });
   }
 
+  // ---------- Fase 7.11: horario de trabajo ----------
+  const DIAS = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [7, 'Dom']];
+  function partesHorario(h) {
+    const m = /^([1-7](?:,[1-7])*)\|(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(txt(h));
+    return m ? { dias: m[1].split(',').map(Number), desde: m[2], hasta: m[3] } : null;
+  }
+  function textoHorario(h) {
+    const p = partesHorario(h);
+    if (!p) return '';
+    return p.dias.map(d => (DIAS.find(x => x[0] === d) || [0, ''])[1]).join(', ') + ' · ' + p.desde + ' a ' + p.hasta;
+  }
+  function htmlHorario(h, yo) {
+    const p = partesHorario(h);
+    const dis = yo ? ' disabled' : '';
+    return '<div class="hor-fila"><div class="hor-dias">' + DIAS.map(([n, t]) => '<label class="chip-check"><input type="checkbox" name="uDia" value="' + n + '"' +
+      (p && p.dias.indexOf(n) >= 0 ? ' checked' : '') + dis + '><span>' + t + '</span></label>').join('') + '</div>' +
+      '<div class="hor-horas"><label>De <input class="entrada" type="time" id="uDesde" value="' + esc(p ? p.desde : '08:00') + '"' + dis + '></label>' +
+      '<label>a <input class="entrada" type="time" id="uHasta" value="' + esc(p ? p.hasta : '19:00') + '"' + dis + '></label></div></div>';
+  }
+  function leerHorarioForm(f) {
+    const dias = $$('input[name="uDia"]:checked', f).map(i => i.value);
+    if (!dias.length) return { valor: '' };
+    const de = txt(($('#uDesde', f) || {}).value), a = txt(($('#uHasta', f) || {}).value);
+    if (!/^\d{2}:\d{2}$/.test(de) || !/^\d{2}:\d{2}$/.test(a)) return { error: 'Escriba la hora de entrada y de salida del horario.' };
+    if (de === a) return { error: 'La hora de entrada y la de salida no pueden ser iguales.' };
+    return { valor: dias.join(',') + '|' + de + '-' + a };
+  }
+
   async function formUsuario(x) {
     const nuevo = !x;
     x = x || {};
@@ -873,7 +908,7 @@
     const yo = !nuevo && mismo(x.id, u.usuario_id);
     const roles = await Datos.listar('ROLES');
     const infoRol = r => roles.find(y => y.rol === r) || {};
-    const permitidos = ag ? ROLES_TODOS : [ADM, ALM, VEN, CAJ, CON];
+    const permitidos = ag ? ROLES_TODOS : [ADM, ALM, VEN, CAJ, CON, EDI];
     const empresas = (await Datos.listar('EMPRESAS')).filter(e => activo(e) || mismo(e.id, x.empresa_id)).sort(porNombre);
     const sucursales = (await Datos.listar('SUCURSALES', activo)).sort(ordenSucursales);
     const asignadas = nuevo ? [] : (await Datos.listar('USUARIO_SUCURSALES', a => activo(a) && mismo(a.usuario_id, x.id))).map(a => String(a.sucursal_id));
@@ -911,6 +946,9 @@
       '<div class="campo todo" id="uCobraCampo"><label class="check"><input type="checkbox" id="uCobra"' + (x.puede_cobrar === 'SI' ? ' checked' : '') + (yo ? ' disabled' : '') + '>' +
         '<span><b>Puede cobrar sus ventas</b><small>Cobra al cliente, abre la caja si está cerrada y la venta descuenta stock al momento. ' +
         'Sus ventas quedan <b>por aprobar</b> para el administrador o el cajero. No cierra la caja ni cobra deudas.</small></span></label></div>' +
+      // Fase 7.11: horario de trabajo (fuera de horario puede trabajar, pero el administrador recibe una alerta)
+      '<div class="campo todo" id="uHorCampo"><label>Horario de trabajo</label>' + htmlHorario(x.horario, yo) +
+        '<span class="ayuda">Si usa la app fuera de este horario, puede seguir trabajando pero el administrador recibe una alerta. Sin marcar = sin horario.</span></div>' +
       (!nuevo && !yo ? campoLista('uEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo (no puede entrar)']], x.estado || 'ACTIVO') : '') +
       (nuevo
         ? '<div class="seccion-form">Clave</div>' +
@@ -947,6 +985,7 @@
       if (sEmp) $('#uEmpCampo', f).classList.toggle('oculto', rol === AG);
       $('#uCobraCampo', f).classList.toggle('oculto', rol !== VEN);
       $('#uDescCampo', f).classList.toggle('oculto', rol === AG);
+      $('#uHorCampo', f).classList.toggle('oculto', rol === AG);
       $('#uDescAyuda', f).textContent = 'Vacío = el de su rol (' + (Number(info.descuento_max_pct) || 0) + ' %). Si lo supera, la venta queda a revisar.';
       const empId = sEmp ? sEmp.value : u.empresa_id;
       if (rol === AG) {
@@ -1012,6 +1051,12 @@
         d.descuento_max_pct = rol === AG || !dm ? '' : Number(dm);
       }
       if (!nuevo) d.id = x.id;
+      // Fase 7.11: horario
+      if (!yo) {
+        const h = leerHorarioForm(f);
+        if (h.error) return mensaje(f, h.error);
+        d.horario = rol === AG ? '' : h.valor;
+      }
       if (!d.nombre) return mensaje(f, 'Escriba el nombre completo.');
       if (!RX_USUARIO.test(d.usuario)) return mensaje(f, 'El usuario debe tener de 3 a 30 letras minúsculas, números, punto o guion (sin espacios ni tildes).');
       const todos = await Datos.listar('USUARIOS');
@@ -1154,7 +1199,9 @@
       const pend = await pendientesDe('DISPOSITIVOS');
       const dispositivos = (await Datos.listar('DISPOSITIVOS'))
         .filter(d => ag || (usuario(d.usuario_id) && mismo(usuario(d.usuario_id).empresa_id, u.empresa_id)))
-        .sort((a, b) => String(b.ultimo_sync_en || b.registrado_en || '').localeCompare(String(a.ultimo_sync_en || a.registrado_en || '')));
+        .sort((a, b) => (b.estado === 'PENDIENTE') - (a.estado === 'PENDIENTE') ||
+          String(b.ultimo_sync_en || b.registrado_en || '').localeCompare(String(a.ultimo_sync_en || a.registrado_en || '')));
+      const nPend = dispositivos.filter(d => d.estado === 'PENDIENTE').length;   // Fase 7.11
       const raiz = contenedor(el);
 
       raiz.innerHTML =
@@ -1162,13 +1209,15 @@
         'Se registran solos la primera vez que alguien inicia sesión.</p></div></div>' +
         '<div class="msg msg-info"><b>Bloquear</b> un equipo (por ejemplo, si se perdió): ya no podrá iniciar sesión con internet ni enviar o recibir datos. ' +
         'Lo que tenga sin enviar se queda en ese equipo. El bloqueo se aplica en el servidor en unos minutos.</div>' +
+        (nPend ? '<div class="msg msg-aviso"><b>' + nPend + ' equipo(s) nuevo(s) esperan su aprobación.</b> Revise quién es el usuario y el equipo, y pulse <b>Aprobar</b> ' +
+          '(o <b>Rechazar</b> si no lo reconoce). El usuario podrá entrar después de que este equipo sincronice.</div>' : '') +
         '<div id="fdConectados"></div>' +
         '<div class="filtros">' +
         (ag && empresas.length > 1 ? '<div class="campo"><label for="fdEmp">Empresa (del último usuario)</label>' +
           lista('fdEmp', [['', 'Todas']].concat(empresas.map(e => [e.id, e.nombre])), fDis.empresaId) + '</div>' : '') +
         '<div class="campo"><label for="fdBuscar">Buscar</label><input class="entrada" id="fdBuscar" placeholder="Código, nombre, usuario…" value="' + esc(fDis.buscar) + '"></div>' +
         '<div class="campo corto"><label for="fdEstado">Mostrar</label>' +
-        lista('fdEstado', [['TODOS', 'Todos'], ['ACTIVO', 'Activos'], ['INACTIVO', 'Bloqueados']], fDis.estado) + '</div></div>' +
+        lista('fdEstado', [['TODOS', 'Todos'], ['PENDIENTE', 'Esperando aprobación'], ['ACTIVO', 'Activos'], ['INACTIVO', 'Bloqueados']], fDis.estado) + '</div></div>' +
         '<div id="fdLista"></div>';
 
       const pintar = () => {
@@ -1176,7 +1225,7 @@
         const vista = dispositivos.filter(d => {
           const us = usuario(d.usuario_id);
           return (!fDis.empresaId || (us && mismo(us.empresa_id, fDis.empresaId))) &&
-            (fDis.estado === 'TODOS' || (fDis.estado === 'INACTIVO') === (d.estado === 'INACTIVO')) &&
+            (fDis.estado === 'TODOS' || (fDis.estado === 'INACTIVO' ? d.estado === 'INACTIVO' : fDis.estado === 'PENDIENTE' ? d.estado === 'PENDIENTE' : d.estado !== 'INACTIVO' && d.estado !== 'PENDIENTE')) &&
             contiene(b, d.codigo, d.nombre, us && us.nombre, us && us.usuario);
         });
         $('#fdLista', raiz).innerHTML = !vista.length ? vacio('phone', dispositivos.length ? 'Ningún equipo coincide.' : 'Todavía no hay equipos registrados.')
@@ -1195,8 +1244,12 @@
                   ? ' <span class="etiqueta amarilla" title="Puede tener datos sin enviar">Revisar</span>' : '') +
                 '<span class="sub">' + esc(d.ultimo_sync_en ? U.fechaCorta(d.ultimo_sync_en) : '') + '</span></td>' +
                 '<td>' + esc(U.fechaCorta(d.registrado_en)) + '</td>' +
-                '<td>' + (bloqueado ? '<span class="etiqueta roja">Bloqueado</span>' : '<span class="etiqueta verde">Activo</span>') + '</td>' +
-                '<td class="acc">' + (este ? '' : '<button class="btn btn-chico ' + (bloqueado ? 'btn-borde' : 'btn-peligro') + '" data-acc="estado" data-id="' +
+                '<td>' + (bloqueado ? '<span class="etiqueta roja">Bloqueado</span>' : d.estado === 'PENDIENTE' ? '<span class="etiqueta amarilla">Esperando aprobación</span>'
+                  : '<span class="etiqueta verde">Activo</span>') + '</td>' +
+                '<td class="acc">' + (este ? '' : d.estado === 'PENDIENTE'
+                  ? '<div class="acciones-fila"><button class="btn btn-chico btn-principal" data-acc="aprobar" data-id="' + esc(d.id) + '">Aprobar</button>' +
+                    '<button class="btn btn-chico btn-peligro" data-acc="rechazar" data-id="' + esc(d.id) + '">Rechazar</button></div>'
+                  : '<button class="btn btn-chico ' + (bloqueado ? 'btn-borde' : 'btn-peligro') + '" data-acc="estado" data-id="' +
                   esc(d.id) + '">' + (bloqueado ? 'Desbloquear' : 'Bloquear') + '</button>') + '</td></tr>';
             }).join('') + '</tbody></table></div>';
       };
@@ -1210,6 +1263,22 @@
       if (fm) fm.onchange = () => { fDis.empresaId = fm.value; pintar(); };
 
       raiz.onclick = async ev => {
+        // Fase 7.11: aprobar / rechazar un equipo nuevo
+        const ap = ev.target.closest('[data-acc="aprobar"], [data-acc="rechazar"]');
+        if (ap) {
+          const dd = dispositivos.find(x => mismo(x.id, ap.dataset.id));
+          const us = usuario(dd.usuario_id);
+          const aprobar = ap.dataset.acc === 'aprobar';
+          if (!(await App.confirmar(aprobar ? 'Aprobar equipo' : 'Rechazar equipo', (aprobar ? 'Aprobar' : 'Rechazar') + ' el equipo ' + (dd.codigo || '') +
+            ' («' + (dd.nombre || 'Equipo') + '»' + (us ? ', de ' + us.nombre : '') + ')? ' +
+            (aprobar ? 'Después de sincronizar, el usuario podrá iniciar sesión en ese equipo.' : 'Quedará bloqueado; si fue un error, puede desbloquearlo después.'),
+            aprobar ? 'Aprobar' : 'Rechazar', aprobar ? 'btn-principal' : 'btn-peligro'))) return;
+          await Datos.guardar('DISPOSITIVOS', { id: dd.id, estado: aprobar ? 'ACTIVO' : 'INACTIVO' });
+          App.aviso(aprobar ? 'Equipo aprobado. Se envía al sincronizar.' : 'Equipo rechazado', 'ok', 5);
+          if (aprobar && Sync && !Sync.corriendo) Sync.ejecutar({ forzar: true });
+          await App.refrescarContexto();
+          return;
+        }
         const b = ev.target.closest('[data-acc="estado"]');
         if (!b) return;
         const d = dispositivos.find(x => mismo(x.id, b.dataset.id));
