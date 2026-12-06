@@ -254,3 +254,13 @@ body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
 .prod-tarjeta.otra-suc { background: #fff8ee; border-color: #f5b971; }
 .prod-info small.otra-etq { color: #b45309; font-weight: 700; }
 .prod-precios .pc-caja { flex-basis: 100%; }
+
+/* ===== Fase 7.11: horario, equipos nuevos y editor del catálogo ===== */
+.hor-fila { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.hor-dias { display: flex; flex-wrap: wrap; gap: 6px; }
+.hor-horas { display: flex; gap: 10px; align-items: center; }
+.hor-horas label { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--suave); margin: 0; }
+.hor-horas .entrada { width: 120px; min-height: 38px; }
+.ed-dif td { vertical-align: top; }
+.ed-dif td.ed-nuevo { background: #eef8f0; font-weight: 600; }
+.ed-dif td.ed-aviso { background: #fff4d6; }
