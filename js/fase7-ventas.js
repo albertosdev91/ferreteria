@@ -1413,7 +1413,8 @@
         '</tbody></table></div>' : '') +
       '<label class="check chico" style="margin-top:12px"><input type="checkbox" id="vImg"' + (prefImagenes() ? ' checked' : '') + '><span>Incluir las imágenes de los productos en el PDF</span></label>';
 
-    const botones = [{ t: 'PDF / Imprimir', clase: 'btn-azul', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); imprimirDocumento(tipo, id, img); return false; } },
+    const botones = [{ t: 'Enviar PDF', clase: 'btn-principal', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); PDFDoc.documento(tipo, id, img); return false; } },
+      { t: 'Imprimir', clase: 'btn-azul', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); imprimirDocumento(tipo, id, img); return false; } },
       { t: 'Ticket', clase: 'btn-borde', accion: () => { ticketDocumento(tipo, id); return false; } },
       { t: 'WhatsApp', clase: 'btn-borde', accion: () => { whatsappDocumento(tipo, id); return false; } }];
     // Fase 7.3: comprobante del pago (imagen)
@@ -1914,8 +1915,9 @@
       html: '<div class="campo"><label for="waTel">Número de WhatsApp</label><input class="entrada" id="waTel" inputmode="tel" value="' + esc(tel) + '" placeholder="Ej. 59171234567 (vacío = elegir el contacto en WhatsApp)">' +
         '<span class="ayuda">Con código de país (591 para Bolivia). Si escribe 8 dígitos se agrega 591.</span></div>' +
         '<div class="campo"><label for="waTxt">Mensaje</label><textarea class="entrada" id="waTxt" rows="10">' + esc(texto) + '</textarea></div>' +
-        '<p class="nota">Si quiere enviar también el PDF: use "PDF / Imprimir" → "Guardar como PDF" y adjúntelo en el chat.</p>',
-      botones: [{ t: 'Cancelar' }, { t: 'Abrir WhatsApp', clase: 'btn-principal', accion: m => {
+        '<p class="nota">Para enviar el documento como <b>archivo PDF</b> use el botón <b>Enviar PDF</b>.</p>',
+      botones: [{ t: 'Cancelar' }, { t: 'Enviar PDF', clase: 'btn-borde', accion: () => { PDFDoc.documento(tipo, id, prefImagenes()); return false; } },
+        { t: 'Abrir WhatsApp (solo texto)', clase: 'btn-principal', accion: m => {
         let n = txt($('#waTel', m).value).replace(/\D/g, '');
         if (n.length === 8) n = '591' + n;
         window.open('https://wa.me/' + n + '?text=' + encodeURIComponent($('#waTxt', m).value), '_blank');
@@ -2298,7 +2300,8 @@
         '<div class="tarjeta tile"><span>Límite de deuda</span><b class="cifra chica' + (lim > 0 && e.saldo > lim ? ' roja' : '') + '">' + (lim > 0 ? bs(lim) : 'Sin límite') + '</b></div></div>' +
         '<p class="nota">Semana de <b>lunes a domingo</b>. Vendido = ventas a crédito de la semana. Pagado = pagos registrados esa semana. Lo que falta pasa a la semana siguiente como <b>saldo anterior</b>. ' +
         'Un pago se aplica primero a las ventas más antiguas.</p><div id="esLista"></div>',
-      botones: [{ t: 'PDF / Imprimir', clase: 'btn-azul', accion: () => { imprimirEstadoSemanal(cl); return false; } }]
+      botones: [{ t: 'Enviar PDF', clase: 'btn-principal', accion: () => { PDFDoc.estadoSemanal(cl); return false; } },
+        { t: 'Imprimir', clase: 'btn-azul', accion: () => { imprimirEstadoSemanal(cl); return false; } }]
         .concat(e.saldo > 0.005 && puedeCobrar() ? [{ t: 'Registrar pago', clase: 'btn-borde', accion: () => { cobrarCliente(cl); } }] : [])
         .concat([{ t: 'Cerrar', clase: 'btn-principal' }])
     });
@@ -2471,7 +2474,8 @@
             '<p class="nota" style="margin:0">Imprima el <b>recibo</b> y entréguelo al cliente; puede guardar una copia firmada por el cliente como constancia' +
             (archivo ? '.' : ' (y fotografiarla con "Subir comprobante").') + '</p>',
           botones: [{ t: 'Cerrar' }, { t: 'Ticket', clase: 'btn-borde', accion: () => { ticketRecibo(id); return false; } },
-            { t: 'Imprimir recibo', clase: 'btn-principal', accion: () => { imprimirRecibo(id); } }] }), 80);
+            { t: 'Imprimir recibo', clase: 'btn-borde', accion: () => { imprimirRecibo(id); return false; } },
+            { t: 'Enviar recibo PDF', clase: 'btn-principal', accion: () => { PDFDoc.recibo(id); } }] }), 80);
         return true;
       } catch (e) { return mensaje(m, e.message || String(e)); }
     }
@@ -2986,6 +2990,7 @@
               '<td>' + esc(nombreMetodo(metodos, p.metodo_pago)) + (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num"><b>' + bs(p.monto) + '</b></td>' +
               '<td>' + (anulado(p) ? '<span class="etiqueta roja">Anulado</span><span class="sub">' + esc(p.motivo_anulacion) + '</span>' : '<span class="etiqueta verde">Vigente</span>') + '</td>' +
               '<td class="acc"><div class="acciones-fila">' + '<button class="btn btn-chico btn-borde" data-acc="recibo" data-id="' + esc(p.id) + '">Recibo</button>' +
+                '<button class="btn btn-chico btn-borde" data-acc="reciboPdf" data-id="' + esc(p.id) + '">PDF</button>' +
                 '<button class="btn btn-chico btn-borde" data-acc="reciboTk" data-id="' + esc(p.id) + '">Ticket</button>' +
                 (p.comprobante_url ? '<button class="btn btn-chico btn-borde" data-acc="verComp" data-id="' + esc(p.id) + '">Ver comprobante</button>'
                   : !anulado(p) && puedeCobrar() ? '<button class="btn btn-chico btn-borde" data-acc="subirComp" data-id="' + esc(p.id) + '">Subir comprobante</button>' : '') +
@@ -3039,6 +3044,7 @@
           case 'verVendedor': fPag.vendedor = b.dataset.id; return App.refrescarContexto();
           case 'semanas': { const cl = clientes.find(x => mismo(x.id, b.dataset.id)); return cl ? verEstadoSemanal(cl) : null; }
           case 'recibo': return imprimirRecibo(b.dataset.id);
+          case 'reciboPdf': return PDFDoc.recibo(b.dataset.id);
           case 'reciboTk': return ticketRecibo(b.dataset.id);
           case 'verComp': { const p = pagos.find(y => mismo(y.id, b.dataset.id)); return verComprobante(p.comprobante_url, 'Comprobante · ' + p.numero); }
           case 'subirComp': {
@@ -3130,6 +3136,10 @@
     estadoSemanal: estadoSemanal, verEstadoSemanal: verEstadoSemanal, imprimirEstadoSemanal: imprimirEstadoSemanal,
     aprobarVentas: aprobarVentas, ampliarPlazo: ampliarPlazo, cobraVentas: cobraVentas, maxDescuento: maxDescuento,
     ticketDocumento: ticketDocumento, ticketRecibo: ticketRecibo, imprimirCierre: imprimirCierre, whatsappDocumento: whatsappDocumento, deudaVencida: deudaVencida,
-    imprimirRecibo: imprimirRecibo, subirComprobante: subirComprobante, verComprobante: verComprobante
+    imprimirRecibo: imprimirRecibo, subirComprobante: subirComprobante, verComprobante: verComprobante,
+    // Fase 7.10: datos para los PDF (js/fase7-pdf.js)
+    datosDocumento: datosDocumento,
+    util: { metodosPago: metodosPago, nombresUsuarios: nombresUsuarios, nombreMetodo: nombreMetodo, lunesDe: lunesDe, textoSemana: textoSemana,
+      sabadoDe: sabadoDe, esSemanal: esSemanal, porCobrar: porCobrar, anulado: anulado, NOMBRE_PRES: NOMBRE_PRES, prefImagenes: () => prefImagenes() }
   };
 })();

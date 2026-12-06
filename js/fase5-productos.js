@@ -2242,7 +2242,8 @@
         '<button type="button" class="btn btn-peligro" id="lVaciar">Quitar todos</button></div></div>' +
         '<div class="todo"><b id="lCuenta">0 productos en la lista</b><div class="lista-sel l-elegidos" id="lElegidos"></div></div>' +
         '</div><div class="f-msg"></div>',
-      botones: [{ t: 'Cancelar' }, { t: 'Imprimir / guardar PDF', clase: 'btn-principal', accion: m => generar(m) }]
+      botones: [{ t: 'Cancelar' }, { t: 'Imprimir', clase: 'btn-azul', accion: m => generar(m) },
+        { t: 'Enviar PDF', clase: 'btn-principal', accion: m => generar(m, true) }]
     });
 
     const agregar = ids => {
@@ -2318,7 +2319,7 @@
     $('#lVaciar', f).onclick = () => { sel.length = 0; pintarElegidos(); sugerir(); };
     pintarElegidos();
 
-    async function generar(m) {
+    async function generar(m, archivo) {
       try {
         const nombre = txt($('#lNombre', m).value);
         if (!nombre) return mensaje(m, 'Escriba el nombre de la lista.');
@@ -2327,15 +2328,18 @@
         const op = { nombre: nombre, dias: dias === '' ? 0 : dias, orden: $('#lOrden', m).value, pu: $('#lPU', m).checked, pm: $('#lPM', m).checked,
           pc: $('#lPC', m).checked, stock: $('#lStock', m).checked, img: $('#lImg', m).checked, nota: txt($('#lNota', m).value) };
         try { localStorage.setItem(OPC_LISTA, JSON.stringify(op)); } catch (e) { /* sin almacenamiento */ }
-        const ventana = window.open('', '_blank');   // se abre ya (si no, el navegador la bloquea)
+        const ventana = archivo ? null : window.open('', '_blank');   // se abre ya (si no, el navegador la bloquea)
         const empresa = await Datos.obtener('EMPRESAS', suc.empresa_id) || {};
         const stock = op.stock ? await stocks(suc.id) : new Map();
         let lista2 = sel.map(id => porId.get(id));
         const orden = { NOMBRE: (a, b) => porNombre(a.p, b.p), CODIGO: (a, b) => txt(a.p.codigo).localeCompare(txt(b.p.codigo), 'es', { numeric: true }),
           MARCA: (a, b) => c.nombreMarca(a.p.marca_id).localeCompare(c.nombreMarca(b.p.marca_id), 'es') || porNombre(a.p, b.p) }[op.orden];
         if (orden) lista2 = lista2.slice().sort(orden);
-        const html = documentoLista({ op: op, empresa: empresa, suc: suc, items: lista2, stock: stock, c: c,
-          usuario: (Sesion.actual && (Sesion.actual.nombre || Sesion.actual.usuario)) || '' });
+        const datosLista = { op: op, empresa: empresa, suc: suc, items: lista2, stock: stock, c: c,
+          usuario: (Sesion.actual && (Sesion.actual.nombre || Sesion.actual.usuario)) || '' };
+        // Fase 7.10: archivo PDF real (para enviar por WhatsApp)
+        if (archivo) { PDFDoc.lista(datosLista); return false; }
+        const html = documentoLista(datosLista);
         if (ventana) {
           ventana.document.open();
           ventana.document.write(html);
