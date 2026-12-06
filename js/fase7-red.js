@@ -36,7 +36,8 @@
     if (c.errores) { clase = 'mal'; txt = c.errores + ' con error'; }
     p.className = 'punto ' + clase;
     t.textContent = txt;
-    document.body.classList.toggle('f7-sincronizando', est.estado === 'sincronizando');
+    // 7.8.1: la línea en movimiento solo cuando el usuario pidió sincronizar (no en la automática)
+    document.body.classList.toggle('f7-sincronizando', est.estado === 'sincronizando' && aPedido);
     pintarFranja(c);
   }
   let espera = null;
@@ -87,6 +88,7 @@
   }
 
   // ---------- Sincronizar a pedido (también en "sin conexión") ----------
+  let aPedido = false;
   async function sincronizarAhora(boton) {
     if (boton) boton.disabled = true;
     if (!(await Red.comprobar(true))) {
@@ -94,7 +96,9 @@
       if (boton) boton.disabled = false;
       return;
     }
-    const r = await Sync.ejecutar({ forzar: true });
+    aPedido = true;
+    let r = null;
+    try { r = await Sync.ejecutar({ forzar: true }); } finally { aPedido = false; }
     recordatorio = null;
     App.aviso(r ? Sync.estado.mensaje : (Sync.estado.mensaje || 'No se pudo sincronizar'), r ? (r.errores ? 'error' : 'ok') : 'error', r && !r.errores ? 4 : 8);
     if (boton) boton.disabled = false;

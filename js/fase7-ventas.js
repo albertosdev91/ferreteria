@@ -1569,7 +1569,7 @@
       '</tbody></table></div></div>';
   }
 
-  /** Fase 7.2: mientras el cajero está en Caja o Ventas, sincroniza cada 30 s para ver las notas nuevas. */
+  /** Fase 7.2: mientras el cajero está en Caja o Ventas, sincroniza cada 60 s (7.8.1) para ver las notas nuevas. */
   let relojCaja = null;
   function vigilarNotas() {
     if (relojCaja || !cobraVentas()) return;
@@ -1584,7 +1584,7 @@
         if (firma !== null && ids !== firma && !document.querySelector('.modal-fondo')) App.refrescarContexto();
         firma = ids;
       } catch (e) { /* sin conexión: se intenta en la próxima vuelta */ }
-    }, 30000);
+    }, 60000);   // 7.8.1: cada 60 s (antes 30 s) para no gastar la cuota del servidor
   }
 
   /** Anular una nota de venta (solo ADMINISTRADOR / ADMIN_GENERAL). Devuelve el stock con movimientos ANULACION. */
