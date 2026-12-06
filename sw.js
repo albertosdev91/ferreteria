@@ -4,7 +4,9 @@
  * Sin internet: usa la copia guardada.
  * Al publicar una fase nueva, cambie VERSION y agregue los archivos nuevos a ARCHIVOS.
  */
-const VERSION = 'ferreteria-v7.8.2';
+const VERSION = 'ferreteria-v7.9.0';
+const IMAGENES = 'ferreteria-imagenes';    // Fase 7.9: fotos ya vistas (se conservan entre versiones)
+const MAX_IMAGENES = 600;
 const ARCHIVOS = [
   './',
   './index.html',
@@ -27,6 +29,8 @@ const ARCHIVOS = [
   './js/fase7-ventas.js',
   './js/fase7-marcas.js',
   './js/fase7-red.js',
+  './js/fase7-interfaz.js',
+  './img/sin-imagen.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'
@@ -39,7 +43,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(claves => Promise.all(claves.filter(k => k !== VERSION).map(k => caches.delete(k))))
+      .then(claves => Promise.all(claves.filter(k => k !== VERSION && k !== IMAGENES).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -48,10 +52,47 @@ self.addEventListener('message', e => {
   if (e.data === 'actualizar') self.skipWaiting();
 });
 
+// ---------- Fase 7.9: imágenes de Google Drive ----------
+// La primera vez se traen de internet y se guardan; después se muestran desde el equipo (también sin internet).
+// Si no hay copia y no hay internet → la imagen "Sin imagen" de la app.
+const esImagenDrive = url => url.hostname === 'lh3.googleusercontent.com' ||
+  (url.hostname === 'drive.google.com' && /^\/(thumbnail|uc)/.test(url.pathname));
+
+async function recortarImagenes(cache) {
+  const claves = await cache.keys();
+  for (let i = 0; i < claves.length - MAX_IMAGENES; i++) await cache.delete(claves[i]);
+}
+
+async function imagenDrive(req) {
+  const cache = await caches.open(IMAGENES);
+  const guardada = await cache.match(req.url);
+  if (guardada) return guardada;
+  try {
+    let resp;
+    try {
+      resp = await fetch(req.url, { mode: 'cors', credentials: 'omit' });   // copia que se puede guardar sin ocupar de más
+    } catch (err) {
+      resp = null;
+    }
+    if (resp && resp.ok) {
+      cache.put(req.url, resp.clone()).then(() => recortarImagenes(cache)).catch(() => {});
+      return resp;
+    }
+    return await fetch(req);   // el servidor no permite CORS: se muestra igual, sin guardar
+  } catch (err) {
+    const app = await caches.open(VERSION);
+    return (await app.match('./img/sin-imagen.svg')) || new Response('', { status: 504 });
+  }
+}
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
-  // Solo archivos de la app (la API de Google y las imágenes de Drive no pasan por aquí)
+  if (req.method === 'GET' && req.destination === 'image' && esImagenDrive(url)) {
+    e.respondWith(imagenDrive(req));
+    return;
+  }
+  // Solo archivos de la app (la API de Google no pasa por aquí)
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
 
   e.respondWith((async () => {
