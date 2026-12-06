@@ -175,3 +175,9 @@
 .vh-kpis b{font-size:1.15em}
 .vh-kpis .vh-alerta{background:#fdecec}
 .vh-kpis .vh-alerta b{color:#c0392b}
+
+/* ===== Fase 7.7: ventas por aprobar ===== */
+.etiqueta.morada { background: #efe7fb; color: #6a3fb5; }
+.pa-panel { border: 2px solid #b79ce6; background: #faf7ff; }
+.pa-panel h3 { color: #6a3fb5; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stk.poco { background: #fff8dc; }
