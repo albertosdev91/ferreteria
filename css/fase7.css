@@ -243,3 +243,14 @@ body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
   .prod-tarjetas.f7-rejilla { grid-template-columns: 1fr; }
 }
 .prod-info small .bp-marca, .tabla .sub .bp-marca, .ps-cabeza small .bp-marca, .ficha-sub .bp-marca, .fila-sel small .bp-marca, .l-sug small .bp-marca { font-size: 11px; vertical-align: 1px; }
+
+/* ===== Fase 7.9.1 ===== */
+/* Logo sin fondo blanco (un logo con letras blancas se ve sobre el color de la empresa) */
+.barra .empresa img, .emp-tarjeta .banda img, .vista-barra img { background: transparent; }
+.dv-emp img { background: var(--barra, #0f132e); padding: 2px; }
+.f7-logo-vista { background: #8a8fa6; }
+.f7-logo-vista img { background: transparent; }
+/* Buscar: producto de otra sucursal de la empresa y precio de caja cerrada */
+.prod-tarjeta.otra-suc { background: #fff8ee; border-color: #f5b971; }
+.prod-info small.otra-etq { color: #b45309; font-weight: 700; }
+.prod-precios .pc-caja { flex-basis: 100%; }
