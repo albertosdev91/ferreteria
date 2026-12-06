@@ -2704,7 +2704,7 @@
       const notasPC = (await Datos.listar('VENTAS', x => porCobrar(x) && mismo(x.sucursal_id, suc.id))).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
       const ventasPA = (await Datos.listar('VENTAS', x => porAprobar(x) && mismo(x.sucursal_id, suc.id))).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
       const abrioId = caja ? String(caja.usuario_id || caja.creado_por || '') : '';
-      const puedeCerrar = !!caja && (esAdmin() || abrioId === yo);
+      const puedeCerrar = !!caja && (esAdmin() || esCajero());   // Fase 7.8: el cajero de la sucursal o un administrador
       const historial = (await Datos.listar('CAJAS', x => mismo(x.sucursal_id, suc.id))).sort((x, y) => String(y.apertura_en).localeCompare(String(x.apertura_en)));
       const abiertas = historial.filter(x => x.estado === 'ABIERTA');
       const nomUsu = await nombresUsuarios();
@@ -2720,7 +2720,7 @@
         ).sort((x, y) => String(y.en).localeCompare(String(x.en)));
         cuerpo = '<div class="msg msg-ok caja-abierta"><b>Caja ' + esc(caja.numero) + ' abierta</b> por ' + esc(nomUsu(caja.usuario_id || caja.creado_por)) + ' el ' + esc(U.fechaCorta(caja.apertura_en)) +
           ' · efectivo inicial ' + bs(caja.monto_apertura) + etiquetaEnvio(pend[caja.id]) +
-          (!puedeCerrar ? '<br><small>La cierra ' + esc(nomUsu(abrioId)) + ' (quien la abrió) o un administrador.</small>' : '') + '</div>' +
+          (!puedeCerrar ? '<br><small>La cierra el cajero de la sucursal o un administrador.</small>' : '') + '</div>' +
           (abiertas.length > 1 ? '<div class="msg msg-error">Hay ' + abiertas.length + ' cajas abiertas en esta sucursal (' + abiertas.map(x => esc(x.numero)).join(', ') + '). Cierre las que sobran: probablemente se abrieron en un equipo sin internet.</div>' : '') +
           '<div class="tiles"><div class="tarjeta tile"><span>Efectivo que debe haber</span><b class="cifra chica">' + bs(r.esperado) + '</b></div>' +
           '<div class="tarjeta tile"><span>Cobrado en ventas</span><b class="cifra chica">' + bs(r.totalVentas) + '</b></div>' +
@@ -2774,7 +2774,7 @@
           case 'ingreso': return movimientoCaja(caja, 'INGRESO');
           case 'egreso': return movimientoCaja(caja, 'EGRESO');
           case 'imprimirCaja': return elegirFormatoCaja(caja);
-          case 'cerrar': return puedeCerrar ? cerrarCaja(caja, suc) : App.aviso('La caja la cierra quien la abrió o un administrador.', 'error');
+          case 'cerrar': return puedeCerrar ? cerrarCaja(caja, suc) : App.aviso('La caja la cierra el cajero de la sucursal o un administrador.', 'error');
           case 'ver': return verDocumento('VENTA', b.dataset.id);
           case 'cobrarNota': ev.stopPropagation(); return cobrarNota(notasPC.find(x => mismo(x.id, b.dataset.id)));
           case 'aprobar': ev.stopPropagation(); return aprobarVentas(ventasPA.filter(x => mismo(x.id, b.dataset.id)));

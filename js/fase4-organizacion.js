@@ -1061,6 +1061,7 @@
         'Se registran solos la primera vez que alguien inicia sesión.</p></div></div>' +
         '<div class="msg msg-info"><b>Bloquear</b> un equipo (por ejemplo, si se perdió): ya no podrá iniciar sesión con internet ni enviar o recibir datos. ' +
         'Lo que tenga sin enviar se queda en ese equipo. El bloqueo se aplica en el servidor en unos minutos.</div>' +
+        '<div id="fdConectados"></div>' +
         '<div class="filtros">' +
         (ag && empresas.length > 1 ? '<div class="campo"><label for="fdEmp">Empresa (del último usuario)</label>' +
           lista('fdEmp', [['', 'Todas']].concat(empresas.map(e => [e.id, e.nombre])), fDis.empresaId) + '</div>' : '') +
@@ -1100,6 +1101,8 @@
       };
       pintar();
 
+      pintarConectados($('#fdConectados', raiz), usuarios.filter(x => ag || mismo(x.empresa_id, u.empresa_id)), dispositivos, ag, empresas);
+
       const fb = $('#fdBuscar', raiz), fe = $('#fdEstado', raiz), fm = $('#fdEmp', raiz);
       fb.oninput = () => { fDis.buscar = fb.value; pintar(); };
       fe.onchange = () => { fDis.estado = fe.value; pintar(); };
@@ -1121,6 +1124,63 @@
       };
     }
   });
+
+  // ============================================================
+  //  Fase 7.8: USUARIOS CONECTADOS (actividad de los últimos minutos, pedida al servidor)
+  // ============================================================
+  const fCx = { todos: false };
+  async function pintarConectados(cont, usuarios, dispositivos, ag, empresas) {
+    if (!cont) return;
+    const activos = usuarios.filter(activo);
+    const nomEmp = id => (empresas.find(e => mismo(e.id, id)) || {}).nombre || '';
+    // Última vez conocida sin preguntar al servidor: última sincronización de sus equipos o último inicio de sesión
+    const ultimaLocal = x => {
+      const d = dispositivos.filter(y => mismo(y.usuario_id, x.id)).map(y => String(y.ultimo_sync_en || '')).sort().pop() || '';
+      return [d, String(x.ultimo_acceso_en || '')].sort().pop() || '';
+    };
+    let actividad = null, aviso = '';
+    if (!navigator.onLine || !Sesion.actual.token) aviso = 'Sin internet: se muestra la última vez que cada usuario sincronizó.';
+    else {
+      cont.innerHTML = '<div class="tarjeta bloque"><h3>' + ico('users') + 'Usuarios conectados</h3><p class="nota" style="margin:0">Consultando al servidor…</p></div>';
+      try {
+        const r = await Api.llamar('conectados', {}, Sesion.actual.token, { segundos: 20, reintentos: 1 });
+        actividad = new Map((r.actividad || []).map(a => [String(a.usuario_id), a]));
+      } catch (e) {
+        aviso = e.codigo === 'ACCION' ? 'Actualice el servidor (Api.gs 2.19) para ver quién está conectado.' : 'No se pudo consultar: ' + e.message;
+      }
+    }
+    const ahora = Date.now();
+    const filas = activos.map(x => {
+      const a = actividad && actividad.get(String(x.id));
+      const en = a ? a.en : ultimaLocal(x);
+      const min = en ? Math.floor((ahora - Date.parse(en)) / 60000) : null;
+      const estado = a && min !== null && min <= 7 ? 0 : a && min !== null && min <= 60 ? 1 : 2;
+      return { x: x, a: a, en: en, min: min, estado: estado };
+    }).sort((p, q) => p.estado - q.estado || String(q.en).localeCompare(String(p.en)));
+    const enLinea = filas.filter(f => f.estado === 0).length;
+    const ver = fCx.todos ? filas : filas.filter(f => f.estado < 2);
+    const cuando = f => f.estado === 0 ? '<span class="cx-linea"></span><b>En línea</b>' :
+      f.estado === 1 ? '<span class="cx-reciente"></span>Activo hace ' + f.min + ' min' :
+      '<span class="cx-fuera"></span>' + (f.en ? 'Última vez: ' + esc(U.fechaCorta(f.en)) : 'Nunca');
+    cont.innerHTML = '<div class="tarjeta bloque"><h3>' + ico('users') + 'Usuarios conectados <small class="suave">(' + enLinea + ' en línea de ' + activos.length + ')</small></h3>' +
+      (aviso ? '<p class="nota" style="margin:0 0 8px">' + esc(aviso) + '</p>' : '<p class="nota" style="margin:0 0 8px">"En línea": usó la app en los últimos 7 minutos (la app se sincroniza cada 5 minutos mientras está abierta).</p>') +
+      (ver.length ? '<div class="tabla-env"><table class="tabla compacta cx-tabla"><thead><tr><th>Usuario</th><th>Rol</th>' + (ag ? '<th>Empresa</th>' : '') +
+        '<th>Estado</th><th>Equipo</th></tr></thead><tbody>' +
+        ver.map(f => '<tr><td><b>' + esc(f.x.nombre) + '</b><span class="sub">' + esc(f.x.usuario) + '</span></td><td>' + esc(nombreRol(f.x.rol)) + '</td>' +
+          (ag ? '<td>' + esc(f.x.rol === AG ? '—' : nomEmp(f.x.empresa_id)) + '</td>' : '') +
+          '<td>' + cuando(f) + '</td><td>' + esc(f.a ? f.a.dispositivo : '') + '</td></tr>').join('') + '</tbody></table></div>'
+        : '<p class="nota" style="margin:0">Nadie usó la app en la última hora.</p>') +
+      '<div class="acciones-fila" style="margin-top:8px"><button type="button" class="btn btn-chico btn-borde" data-cx="todos">' +
+        (fCx.todos ? 'Ver solo los activos' : 'Ver todos los usuarios (' + activos.length + ')') + '</button>' +
+      '<button type="button" class="btn btn-chico btn-borde" data-cx="actualizar">' + ico('sync') + 'Actualizar</button></div></div>';
+    cont.onclick = ev => {
+      const b = ev.target.closest('[data-cx]');
+      if (!b) return;
+      ev.stopPropagation();
+      if (b.dataset.cx === 'todos') fCx.todos = !fCx.todos;
+      pintarConectados(cont, usuarios, dispositivos, ag, empresas);
+    };
+  }
 
   function resumenNavegador(ua) {
     ua = String(ua || '');
