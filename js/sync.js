@@ -2,11 +2,20 @@
  * ============================================================
  *  SINCRONIZACIÓN + FUNCIONES DE DATOS PARA LAS PANTALLAS
  * ============================================================
- *  Sync.ejecutar()  → 1) revisa la sesión  2) SUBE lo pendiente  3) BAJA lo nuevo
+ *  Sync.ejecutar()  → 1) SUBE lo pendiente  2) BAJA lo nuevo (con la sesión al día)
  *  Se ejecuta sola: al abrir la app, al volver internet, cada X minutos
  *  y unos segundos después de guardar algo.
  *
- *  Datos.*  → lo que usarán las pantallas de las próximas fases
+ *  Fase 7.8:
+ *   - Red: sabe si hay internet DE VERDAD (prueba hasta el servidor; un WiFi sin internet = sin internet).
+ *   - "Trabajar sin conexión" (Red.ponerManual(true)): no sincroniza sola; cada 10 minutos, si hay internet
+ *     y cambios sin enviar, avisa (evento "recordar-sync").
+ *   - Más rápida: 2 llamadas (subir + bajar) o 1 si no hay nada que enviar; la sesión viene en la respuesta.
+ *   - Servidor ocupado: reintenta solo (Api.llamar) y, si sigue ocupado, vuelve a intentar en 20–40 s
+ *     sin mostrarlo como error.
+ *   - Progreso: Sync.estado.paso / Sync.estado.pasos y un mensaje claro al terminar (con el tiempo que tardó).
+ *
+ *  Datos.*  → lo que usan las pantallas
  *    Datos.listar('PRODUCTOS', f => f.estado === 'ACTIVO')
  *    Datos.guardar('CLIENTES', { razon_social: 'Juan' })          (crea id, fechas, usuario…)
  *    Datos.guardarVarios([{ tabla, fila }, ...])                    (todo o nada)
@@ -19,15 +28,57 @@
   'use strict';
 
   const emitir = (tipo, detalle) => window.dispatchEvent(new CustomEvent(tipo, { detail: detalle || {} }));
+  const PREF_SIN_CONEXION = 'ferreteria_sin_conexion';
+  const MIN_RECORDAR = 10;   // minutos entre avisos "hay internet: sincronice"
+
+  // ============================================================
+  //  RED: ¿hay internet de verdad? ¿el usuario eligió trabajar sin conexión?
+  // ============================================================
+  const Red = {
+    conectado: navigator.onLine,
+    comprobadoEn: 0,
+    manual: (function () { try { return localStorage.getItem(PREF_SIN_CONEXION) === '1'; } catch (e) { return false; } })(),
+    _ultimoRecordatorio: 0,
+
+    /** Prueba hasta el servidor (cada 20 s como máximo, salvo forzar). */
+    async comprobar(forzar) {
+      if (!navigator.onLine) { Red.poner(false); return false; }
+      if (!forzar && Date.now() - Red.comprobadoEn < 20000) return Red.conectado;
+      Red.poner(await Api.ping(8));
+      return Red.conectado;
+    },
+    poner(v) {
+      Red.comprobadoEn = Date.now();
+      if (Red.conectado !== v) { Red.conectado = v; emitir('red', { online: v }); }
+    },
+    /** true = trabajar sin conexión (no sincroniza sola). */
+    ponerManual(v) {
+      Red.manual = !!v;
+      try { localStorage.setItem(PREF_SIN_CONEXION, v ? '1' : '0'); } catch (e) { /* nada */ }
+      Red._ultimoRecordatorio = Date.now();
+      emitir('red', { online: Red.conectado, manual: Red.manual });
+      if (!v) Sync.programar(1);
+      else Sync.poner('modo_offline', 'Trabajando sin conexión: todo se guarda en este equipo.');
+    },
+    /** 'sin_internet' | 'manual' | 'con_internet' */
+    situacion() {
+      if (!navigator.onLine || !Red.conectado) return 'sin_internet';
+      return Red.manual ? 'manual' : 'con_internet';
+    },
+    texto() {
+      return { sin_internet: 'Sin internet', manual: 'Sin conexión (elegido)', con_internet: 'Con internet' }[Red.situacion()];
+    }
+  };
 
   const Sync = {
     corriendo: false,
     estado: { estado: 'inactivo', mensaje: '', en: '' },
     _temporizador: null,
     _intervalo: null,
+    _vigia: null,
 
-    poner(estado, mensaje) {
-      Sync.estado = { estado: estado, mensaje: mensaje || '', en: U.ahoraISO() };
+    poner(estado, mensaje, extra) {
+      Sync.estado = Object.assign({ estado: estado, mensaje: mensaje || '', en: U.ahoraISO() }, extra || {});
       emitir('sync-estado', Sync.estado);
     },
 
@@ -38,62 +89,88 @@
     },
 
     iniciarAutomatica() {
-      window.addEventListener('online', () => { emitir('red', { online: true }); Sync.programar(1); });
-      window.addEventListener('offline', () => { emitir('red', { online: false }); Sync.poner('sin_red', 'Sin internet. Todo se guarda en el equipo.'); });
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) Sync.programar(1); });
+      window.addEventListener('online', async () => { await Red.comprobar(true); Sync.programar(1); });
+      window.addEventListener('offline', () => { Red.poner(false); Sync.poner('sin_red', 'Sin internet. Todo se guarda en el equipo.'); });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) { Red.comprobar(); Sync.programar(1); } });
       clearInterval(Sync._intervalo);
-      Sync._intervalo = setInterval(() => { if (!document.hidden) Sync.ejecutar(); },
-        (window.CONFIG.SYNC_CADA_MINUTOS || 5) * 60000);
+      // Cada X minutos (+ hasta 60 s al azar: así los equipos no sincronizan todos al mismo tiempo)
+      const cada = (window.CONFIG.SYNC_CADA_MINUTOS || 5) * 60000 + Math.floor(Math.random() * 60000);
+      Sync._intervalo = setInterval(() => { if (!document.hidden) Sync.ejecutar(); }, cada);
+      // Vigía de la red: cada minuto. Si no hay internet, prueba si volvió; en "sin conexión" recuerda sincronizar.
+      clearInterval(Sync._vigia);
+      Sync._vigia = setInterval(Sync.vigilar, 60000);
+      Red.comprobar(true);
+      if (Red.manual) Sync.poner('modo_offline', 'Trabajando sin conexión: todo se guarda en este equipo.');
+    },
+
+    async vigilar() {
+      if (document.hidden || !Sesion.actual || !Sesion.local) return;
+      const c = await Sesion.local.contarSalida();
+      const estabaSin = !Red.conectado;
+      if (estabaSin || (Red.manual && c.pendientes)) await Red.comprobar(true);
+      if (estabaSin && Red.conectado && !Red.manual) Sync.programar(1);   // volvió el internet
+      if (Red.manual && c.pendientes && Red.conectado && Date.now() - Red._ultimoRecordatorio >= MIN_RECORDAR * 60000) {
+        Red._ultimoRecordatorio = Date.now();
+        emitir('recordar-sync', { pendientes: c.pendientes });
+      }
     },
 
     /**
      * opciones.completo = true → vuelve a descargar todo
-     * Devuelve un resumen { subidos, conflictos, errores, bajados }
+     * opciones.forzar = true → sincroniza aunque esté en "trabajar sin conexión" (botón Sincronizar ahora)
+     * Devuelve un resumen { subidos, conflictos, errores, bajados, segundos }
      */
     async ejecutar(opciones) {
       opciones = opciones || {};
       const u = Sesion.actual;
       if (!u || Sync.corriendo) return null;
-      if (!navigator.onLine) { Sync.poner('sin_red', 'Sin internet. Todo se guarda en el equipo.'); return null; }
+      if (Red.manual && !opciones.forzar && !opciones.completo) { Sync.poner('modo_offline', 'Trabajando sin conexión: todo se guarda en este equipo.'); return null; }
+      if (!navigator.onLine) { Red.poner(false); Sync.poner('sin_red', 'Sin internet. Todo se guarda en el equipo.'); return null; }
       if (!u.token) { Sync.poner('requiere_login', 'Inicie sesión de nuevo (con internet) para sincronizar.'); emitir('requiere-login'); return null; }
 
       Sync.corriendo = true;
-      const res = { subidos: 0, conflictos: 0, errores: 0, bajados: 0 };
+      const t0 = Date.now();
+      const res = { subidos: 0, conflictos: 0, errores: 0, bajados: 0, segundos: 0 };
       const L = Sesion.local;
+      const ocupado = paso => (n, total) => Sync.poner('sincronizando', 'El servidor está atendiendo a otro equipo… reintentando (' + n + ' de ' + total + ')', { paso: paso, pasos: 2 });
       try {
-        // 1) Sesión al día (sucursales asignadas, usuario activo, equipo no bloqueado)
-        Sync.poner('sincronizando', 'Verificando sesión…');
-        const s = await Api.llamar('sesion', {}, u.token, { segundos: 30 });
-        await Sesion.refrescarDesdeServidor(s.sesion);
-
-        // 2) SUBIR lo pendiente, por lotes
+        let sesion = null;
+        // 1) SUBIR lo pendiente, por lotes
         const lote = window.CONFIG.SYNC_LOTE || 500;
-        let vuelta = 0;
+        const totalPend = (await L.salida('PENDIENTE')).length;
+        let vuelta = 0, enviadosYa = 0;
         for (;;) {
           const pend = (await L.salida('PENDIENTE')).slice(0, lote);
           if (!pend.length || vuelta++ > 50) break;
-          Sync.poner('sincronizando', 'Enviando ' + pend.length + ' registros…');
+          Sync.poner('sincronizando', 'Enviando ' + (totalPend > pend.length ? (enviadosYa + 1) + '–' + (enviadosYa + pend.length) + ' de ' + totalPend : pend.length) + ' registro(s)…', { paso: 1, pasos: 2 });
           const enviados = pend.map(p => ({ tabla: p.tabla, clave: p.clave, fila: p.fila }));
-          const r = await Api.llamar('subir', { registros: enviados.map(e => ({ tabla: e.tabla, fila: e.fila })) }, u.token);
+          const r = await Api.llamar('subir', { registros: enviados.map(e => ({ tabla: e.tabla, fila: e.fila })) }, u.token, { alReintentar: ocupado(1) });
+          if (r.sesion) sesion = r.sesion;
           const a = await L.aplicarResultados(enviados, r.resultados || []);
           res.subidos += a.ok; res.conflictos += a.conflictos; res.errores += a.errores;
+          enviadosYa += pend.length;
           if (pend.length < lote) break;
         }
 
-        // 3) Pendientes de OTROS usuarios de este equipo (si su sesión sigue vigente)
+        // Pendientes de OTROS usuarios de este equipo (si su sesión sigue vigente)
         await Sync.subirOtrosUsuarios(u.usuario_id);
 
-        // 4) BAJAR lo que cambió
-        Sync.poner('sincronizando', 'Descargando cambios…');
+        // 2) BAJAR lo que cambió (trae también la sesión al día)
+        Sync.poner('sincronizando', opciones.completo ? 'Descargando todos los datos…' : 'Recibiendo cambios…', { paso: 2, pasos: 2 });
         const desde = opciones.completo ? '' : ((await L.meta('servidor_en')) || '');
-        const b = await Api.llamar('bajar', { desde: desde }, u.token, { segundos: 300 });
+        const b = await Api.llamar('bajar', { desde: desde }, u.token, { segundos: 300, alReintentar: ocupado(2) });
+        sesion = b.sesion || sesion;
+        if (!sesion) sesion = (await Api.llamar('sesion', {}, u.token, { segundos: 30 })).sesion;   // servidor antiguo
+        await Sesion.refrescarDesdeServidor(sesion);
         res.bajados = await L.guardarDelServidor(b.tablas, b.completo);
         await L.meta('servidor_en', b.servidor_en);
         await L.meta('ultimo_sync_en', U.ahoraISO());
+        res.segundos = Math.max(1, Math.round((Date.now() - t0) / 1000));
         await L.meta('ultimo_resultado', res);
+        Red.poner(true);
 
-        const txt = 'Sincronizado' + (res.subidos ? ' · enviados ' + res.subidos : '') +
-          (res.bajados ? ' · recibidos ' + res.bajados : '') + (res.errores ? ' · ' + res.errores + ' con error' : '');
+        const txt = 'Sincronizado en ' + res.segundos + ' s' + (res.subidos ? ' · enviados ' + res.subidos : '') +
+          (res.bajados ? ' · recibidos ' + res.bajados : '') + (res.errores ? ' · ' + res.errores + ' con error (vea Sincronización)' : '');
         Sync.poner(res.errores ? 'con_errores' : 'ok', txt);
         emitir('datos-actualizados', res);
         return res;
@@ -109,9 +186,13 @@
     async manejarError(e) {
       switch (e.codigo) {
         case 'SIN_RED':
-          Sync.poner('sin_red', e.message); break;
-        case 'OCUPADO':
-          Sync.poner('error', 'Servidor ocupado. Se reintentará en un momento.'); Sync.programar(30); break;
+          Red.poner(false);
+          Sync.poner('sin_red', e.message + ' Todo queda guardado en el equipo.'); break;
+        case 'OCUPADO': {
+          const s = 20 + Math.floor(Math.random() * 20);
+          Sync.poner('reintentando', 'El servidor está atendiendo a otros equipos. Se volverá a intentar en ' + s + ' s (lo guardado no se pierde).');
+          Sync.programar(s); break;
+        }
         case 'SESION_INVALIDA':
           await Sesion.marcarSesionVencida();
           Sync.poner('requiere_login', e.message); emitir('requiere-login'); break;
@@ -120,7 +201,7 @@
           await Sesion.marcarSesionVencida();
           Sync.poner('bloqueado', e.message); emitir('bloqueado', { mensaje: e.message }); break;
         default:
-          Sync.poner('error', e.message || 'Error al sincronizar.');
+          Sync.poner('error', 'No se pudo sincronizar: ' + (e.message || 'error desconocido') + '. Lo guardado sigue en el equipo.');
       }
     },
 
@@ -217,6 +298,7 @@
     }
   };
 
+  window.Red = Red;
   window.Sync = Sync;
   window.Datos = Datos;
 })();
