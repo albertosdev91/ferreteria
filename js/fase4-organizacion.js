@@ -10,6 +10,8 @@
  *  - Usuarios: necesitan internet (la clave se cifra en el servidor).
  *  - Dispositivos: bloquear / desbloquear equipos.
  *
+ *  Fase 7.9: logo subido desde la app (IMAGENES/EMPRESAS/<código>) y máximo 3
+ *  contadores activos por empresa.
  *  Fase 7.2: rol CAJERO (abre y cierra la caja de su sucursal y cobra las
  *  notas de venta). Como Almacén y Vendedor, trabaja en las sucursales asignadas.
  * ============================================================
@@ -247,6 +249,37 @@
       (ayuda ? '<span class="ayuda">' + ayuda + '</span>' : '') + '</div>';
   }
 
+  /**
+   * Fase 7.9: prepara el logo: PNG cuadrado (bordes transparentes si no lo es), máximo 512 px.
+   * Devuelve { tipo, base64, aviso }.
+   */
+  async function prepararLogo(archivo) {
+    if (!/^image\/(png|jpe?g|webp)$/i.test(archivo.type)) throw new Error('Use una imagen PNG, JPG o WEBP.');
+    const url = URL.createObjectURL(archivo);
+    try {
+      const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo leer la imagen.')); i.src = url; });
+      const w = img.naturalWidth, h = img.naturalHeight;
+      const lado = Math.min(512, Math.max(w, h));
+      const k = lado / Math.max(w, h);
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = lado;
+      cv.getContext('2d').drawImage(img, Math.round((lado - w * k) / 2), Math.round((lado - h * k) / 2), Math.round(w * k), Math.round(h * k));
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
+      const base64 = await new Promise((ok, mal) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(',')[1]);
+        r.onerror = () => mal(new Error('No se pudo leer la imagen.'));
+        r.readAsDataURL(blob);
+      });
+      const avisos = [];
+      if (Math.max(w, h) < 512) avisos.push('la imagen es pequeña (' + w + '×' + h + '): puede verse borrosa');
+      if (Math.abs(w - h) > 2) avisos.push('no era cuadrada: se agregaron bordes transparentes');
+      return { tipo: 'image/png', base64: base64, aviso: avisos.join('; ') };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
   async function formEmpresa(e) {
     const nueva = !e;
     e = e || {};
@@ -266,9 +299,16 @@
       campo('eDescripcion', 'Descripción', e.descripcion, { clase: 'todo', area: true }) +
 
       '<div class="seccion-form">Logo y colores</div>' +
-      campo('eLogo', 'Enlace del logo', e.logo_url, { clase: 'todo', ph: 'https://drive.google.com/file/d/…', attrs: ' spellcheck="false"',
-        ayuda: 'Suba la imagen a Google Drive → clic derecho → <b>Compartir</b> → Acceso general: <b>"Cualquier persona con el enlace"</b> → ' +
-          '<b>Copiar enlace</b> → péguelo aquí. Mejor una imagen PNG cuadrada.' }) +
+      // Fase 7.9: el logo se sube desde la app (carpeta IMAGENES/EMPRESAS/<CÓDIGO> en Drive) o se pega un enlace
+      '<div class="campo todo"><label for="eLogo">Logo</label><div class="img-fila principal">' +
+      '<span class="mini grande f7-logo-vista"><img id="eLogoMini" alt="" src="icons/icon-192.png"></span>' +
+      '<input class="entrada" id="eLogo" value="' + esc(e.logo_url || '') + '" placeholder="Toque Subir logo (o pegue un enlace https://)" spellcheck="false">' +
+      '<button type="button" class="btn btn-principal" id="eSubirLogo">' + ico('upload') + '<span>Subir logo</span></button>' +
+      '<input type="file" id="eArchivoLogo" accept="image/png,image/jpeg,image/webp" hidden></div>' +
+      '<span class="ayuda" id="eLogoAyuda">Recomendado: imagen <b>PNG cuadrada</b> de al menos <b>512 × 512</b> píxeles, con <b>fondo transparente</b>. ' +
+      'La app la ajusta sola (si no es cuadrada le agrega bordes transparentes) y la achica para la barra y los documentos. ' +
+      'Se guarda en Drive en <b>APP-WEB › IMAGENES › EMPRESAS › (código de la empresa)</b>. Necesita internet. ' +
+      'El ícono de la app instalada es el mismo para todas las empresas.</span></div>' +
       campoColor('eColor1', 'Color principal', c1, 'Barra superior y encabezados.') +
       campoColor('eColor2', 'Color secundario', c2, 'Líneas y detalles.') +
       '<div class="campo todo"><label>Vista previa</label>' +
@@ -323,6 +363,52 @@
     });
     ['eNombre', 'eSlogan', 'eLogo'].forEach(id => { $('#' + id, f).addEventListener('input', vista); });
     vista();
+
+    // ---- Fase 7.9: subir el logo a Drive ----
+    const miniLogo = () => {
+      const logo = txt($('#eLogo', f).value);
+      const img = $('#eLogoMini', f);
+      img.onerror = () => { img.onerror = null; img.src = 'icons/icon-192.png'; };
+      img.src = logo ? App.urlImagen(logo) : 'icons/icon-192.png';
+    };
+    $('#eLogo', f).addEventListener('input', miniLogo);
+    miniLogo();
+    $('#eSubirLogo', f).onclick = () => { mensaje(f, ''); $('#eArchivoLogo', f).click(); };
+    $('#eArchivoLogo', f).onchange = async ev => {
+      const archivo = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!archivo) return;
+      const boton = $('#eSubirLogo', f);
+      const antes = boton.innerHTML;
+      try {
+        const codigo = mayus(txt($('#eCodigo', f).value) || e.codigo);
+        if (!RX_COD_EMPRESA.test(codigo)) throw new Error('Escriba primero el código corto de la empresa: el logo se guarda en una carpeta con ese código.');
+        if (!navigator.onLine) throw new Error('Necesita internet para subir el logo.');
+        if (!Sesion.actual.token) throw new Error('Su sesión en el servidor terminó. Vuelva a iniciar sesión con internet.');
+        boton.disabled = true;
+        boton.innerHTML = 'Subiendo…';
+        const img = await prepararLogo(archivo);
+        let r;
+        try {
+          r = await Api.llamar('subirLogo', { codigo: codigo, tipo: img.tipo, datos: img.base64 }, Sesion.actual.token, { segundos: 120 });
+        } catch (err) {
+          if (err.codigo === 'SESION_INVALIDA') { await Sesion.marcarSesionVencida(); window.dispatchEvent(new CustomEvent('sync-estado')); }
+          if (err.codigo === 'ACCION') throw new Error('El servidor todavía no acepta logos: actualice Api.gs (Fase 7.9) y haga una nueva versión de la implementación.');
+          throw err;
+        }
+        if (r.archivo) await Sesion.local.guardarDelServidor({ ARCHIVOS: [r.archivo] }, false);
+        $('#eLogo', f).value = r.url;
+        miniLogo();
+        vista();
+        $('#eLogoAyuda', f).innerHTML = '✔ Logo subido' + (img.aviso ? ' (' + esc(img.aviso) + ')' : '') + '. Pulse <b>Guardar</b> para que la empresa lo use.';
+        App.aviso('Logo subido. Pulse Guardar.', 'ok');
+      } catch (err) {
+        mensaje(f, err.message || String(err));
+      } finally {
+        boton.disabled = false;
+        boton.innerHTML = antes;
+      }
+    };
 
     // ---- Código en mayúsculas y código de la central sugerido ----
     const cod = $('#eCodigo', f), cen = $('#eCenCodigo', f);
@@ -712,6 +798,12 @@
     return '';
   }
 
+  /** Fase 7.9: contadores activos de una empresa (sin contar al usuario "excepto"). */
+  const MAX_CONTADORES = 3;
+  async function contadoresActivos(empresaId, excepto) {
+    return (await Datos.listar('USUARIOS', y => activo(y) && y.rol === CON && mismo(y.empresa_id, empresaId) && !mismo(y.id, excepto))).length;
+  }
+
   /** Revisa conexión y sesión antes de llamar a la API. Devuelve el texto del problema o ''. */
   function problemaConexion() {
     if (!navigator.onLine) return 'Necesita internet para guardar usuarios.';
@@ -960,6 +1052,11 @@
           return false;
         }
       }
+      // Fase 7.9: máximo 3 contadores activos por empresa
+      if (rol === CON && d.estado === 'ACTIVO' && (nuevo || x.rol !== CON || x.estado === 'INACTIVO')) {
+        const n = await contadoresActivos(d.empresa_id, nuevo ? '' : x.id);
+        if (n >= MAX_CONTADORES) return mensaje(f, 'Esta empresa ya tiene ' + n + ' contadores activos (máximo ' + MAX_CONTADORES + '). Desactive uno antes de agregar otro.');
+      }
       const prob = problemaConexion();
       if (prob) return mensaje(f, prob);
 
@@ -1017,6 +1114,10 @@
     const prob = problemaConexion();
     if (prob) { App.aviso(prob, 'error', 6); return; }
     const activar = x.estado === 'INACTIVO';
+    if (activar && x.rol === CON && (await contadoresActivos(x.empresa_id, x.id)) >= MAX_CONTADORES) {
+      App.aviso('Esta empresa ya tiene ' + MAX_CONTADORES + ' contadores activos. Desactive uno antes de activar a ' + x.nombre + '.', 'error', 7);
+      return;
+    }
     const ok = await App.confirmar(activar ? 'Activar usuario' : 'Desactivar usuario', activar
       ? x.nombre + ' podrá volver a entrar con su usuario y clave.'
       : x.nombre + ' ya no podrá entrar y se cerrará su sesión en todos los equipos. No se borra nada de lo que registró.',

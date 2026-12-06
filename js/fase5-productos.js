@@ -10,6 +10,14 @@
  *                         costo, precios, inventario inicial.
  *   #/buscar              Buscar producto y stock (todos los roles), con cámara o lector USB.
  *
+ *  Fase 7.9:
+ *   - Listas por PÁGINAS (Anterior / Siguiente) en Catálogo, Productos de la sucursal y Buscar.
+ *   - Tarjetas de Buscar en rejilla (3 a 5 por fila en PC, 1 en celular).
+ *   - La marca se ve con sus colores (.bp-marca) en las tres pantallas.
+ *   - Imagen propia "Sin imagen" (img/sin-imagen.svg), también sin internet.
+ *   - Los 3 precios (unidad, mayor, caja cerrada) aunque el producto no tenga unidades por caja.
+ *   - PDF de la lista: sin NIT, con logo de la empresa y el nombre de quien la generó.
+ *
  *  Para las próximas fases (ventas, compras, traspasos…):
  *    await Catalogo.cargar()            → { productos, porId, marcas, categorias, … }
  *    await Catalogo.porCodigo('7790…')  → { producto, presentacion, factor } o null
@@ -68,6 +76,41 @@
     quitar: 'M18 6L6 18M6 6l12 12'
   };
   const icoX = n => ICO5[n] ? '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="' + ICO5[n] + '"/></svg>' : ico(n);
+
+  // ---------- Fase 7.9: imagen "Sin imagen" propia (funciona sin internet) ----------
+  const IMG_SIN = (() => { try { return new URL('img/sin-imagen.svg', location.href).href; } catch (e) { return 'img/sin-imagen.svg'; } })();
+  /** Si la imagen no carga (sin internet o enlace roto) se muestra "Sin imagen". */
+  const ONERR = ' onerror="this.onerror=null;this.src=\'' + IMG_SIN + '\'"';
+
+  // ---------- Fase 7.9: marca con sus colores (fase7-marcas.js pinta .bp-marca) ----------
+  const marcaHtml = (c, id) => { const n = c.nombreMarca(id); return n ? '<span class="bp-marca">' + esc(n) + '</span>' : ''; };
+  /** "código · MARCA · otros" con la marca como etiqueta de color. */
+  const subConMarca = (c, p, antes, despues) => [].concat(antes || []).filter(Boolean).map(esc)
+    .concat(marcaHtml(c, p.marca_id) ? [marcaHtml(c, p.marca_id)] : [])
+    .concat([].concat(despues || []).filter(Boolean).map(esc)).join(' · ');
+
+  // ---------- Fase 7.9: listas por páginas ----------
+  function paginar(total, pagina, porPagina) {
+    const paginas = Math.max(1, Math.ceil(total / porPagina));
+    const p = Math.min(Math.max(1, Number(pagina) || 1), paginas);
+    return { p: p, paginas: paginas, ini: (p - 1) * porPagina, fin: Math.min(total, p * porPagina) };
+  }
+  function barraPaginas(pg, total, nombre) {
+    if (pg.paginas <= 1) return '<p class="nota" style="margin-top:10px">' + total + ' ' + nombre + '.</p>';
+    return '<div class="paginas"><button type="button" class="btn btn-borde btn-chico" data-pag="' + (pg.p - 1) + '"' + (pg.p <= 1 ? ' disabled' : '') + '>‹ Anterior</button>' +
+      '<span>Página <b>' + pg.p + '</b> de ' + pg.paginas + ' <small>· ' + (pg.ini + 1) + ' a ' + pg.fin + ' de ' + total + ' ' + nombre + '</small></span>' +
+      '<button type="button" class="btn btn-borde btn-chico" data-pag="' + (pg.p + 1) + '"' + (pg.p >= pg.paginas ? ' disabled' : '') + '>Siguiente ›</button></div>';
+  }
+  /** Cambia de página y sube al comienzo de la lista. Devuelve true si el clic era de páginas. */
+  async function clicPagina(ev, estado, pintar, lista) {
+    const b = ev.target.closest('[data-pag]');
+    if (!b || b.disabled) return !!b;
+    ev.stopPropagation();
+    estado.pagina = Number(b.dataset.pag) || 1;
+    await pintar();
+    if (lista && lista.getBoundingClientRect().top < 0) lista.scrollIntoView({ block: 'start' });
+    return true;
+  }
 
   function etiquetaEstado(estado, si, no) {
     return estado === 'INACTIVO' ? '<span class="etiqueta roja">' + (no || 'Inactivo') + '</span>' : '<span class="etiqueta verde">' + (si || 'Activo') + '</span>';
@@ -357,9 +400,8 @@
   // ---------- Imágenes por rutas ----------
   // Las imágenes se guardan en Google Drive: Mi Unidad > APP-WEB > IMAGENES > PRODUCTOS > CODIGO.png
   // En la hoja se guarda la RUTA (ej. IMAGENES/PRODUCTOS/AMR104.png). La pestaña ARCHIVOS dice
-  // qué archivo de Drive corresponde a cada ruta. Sin imagen → IMAGENES/no-img.jpg
+  // qué archivo de Drive corresponde a cada ruta. Sin imagen → img/sin-imagen.svg (de la app, Fase 7.9)
   const RUTA_PRODUCTOS = 'IMAGENES/PRODUCTOS';
-  const RUTA_SIN_IMAGEN = 'IMAGENES/no-img.jpg';
   const EXT_IMG = ['png', 'jpg', 'jpeg', 'webp'];
   const esUrl = v => /^https?:\/\//i.test(txt(v));
   const esRuta = v => /^[^\/]+(\/[^\/]+)+\.(png|jpe?g|webp|gif)$/i.test(txt(v));
@@ -375,8 +417,8 @@
     const a = c && c.rutas.get(v.toLowerCase());
     return a ? urlDrive(a.archivo_id) : '';
   }
-  /** Imagen del producto: la suya → la que está en Drive con su código → la primera extra → no-img.jpg */
-  function imagenDe(p, c) {
+  /** Imagen del producto: la suya → la que está en Drive con su código → la primera extra → "Sin imagen" */
+  function imagenReal(p, c) {
     if (!p) return '';
     c = c || cache;
     let u = urlDe(p.imagen_principal_url, c);
@@ -388,22 +430,25 @@
       const ex = c.imagenes.get(String(p.id)) || [];
       for (let i = 0; i < ex.length && !u; i++) u = urlDe(ex[i].url, c);
     }
-    return u || urlDe(RUTA_SIN_IMAGEN, c);
+    return u;
+  }
+  function imagenDe(p, c) {
+    return p ? (imagenReal(p, c) || IMG_SIN) : '';
   }
   function miniatura(p, c, clase) {
     const u = imagenDe(p, c);
-    return '<span class="mini' + (clase ? ' ' + clase : '') + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
+    return '<span class="mini' + (clase ? ' ' + clase : '') + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy"' + ONERR + '>' : '') + '</span>';
   }
 
   /** Achica la foto (máx. 1200 px) y la devuelve en base64, manteniendo PNG / JPG / WEBP. */
-  async function prepararImagen(archivo) {
+  async function prepararImagen(archivo, maximo) {
     const tipos = { 'image/png': 'image/png', 'image/jpeg': 'image/jpeg', 'image/jpg': 'image/jpeg', 'image/webp': 'image/webp' };
     const tipo = tipos[String(archivo.type).toLowerCase()];
     if (!tipo) throw new Error('Use una imagen PNG o JPG.');
     const url = URL.createObjectURL(archivo);
     try {
       const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo leer la imagen.')); i.src = url; });
-      const max = 1200;
+      const max = maximo || 1200;
       const esc2 = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
       let blob = archivo;
       if (esc2 < 1 || archivo.size > 1500000) {
@@ -421,7 +466,7 @@
         r.onerror = () => mal(new Error('No se pudo leer la imagen.'));
         r.readAsDataURL(blob);
       });
-      return { tipo: tipo, base64: base64, bytes: blob.size };
+      return { tipo: tipo, base64: base64, bytes: blob.size, ancho: img.naturalWidth, alto: img.naturalHeight };
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -474,7 +519,7 @@
     const visitar = (padre, nivel) => (hijos.get(padre) || []).forEach(x => {
       if (op.excluir && op.excluir.has(String(x.id))) return;
       const ver = activo(x) || op.inactivas || mismo(x.id, op.incluir);
-      if (ver) out.push([x.id, '   '.repeat(nivel) + (nivel ? '└ ' : '') + x.nombre + (activo(x) ? '' : ' (inactiva)'), x]);
+      if (ver) out.push([x.id, '   '.repeat(nivel) + (nivel ? '└ ' : '') + x.nombre + (activo(x) ? '' : ' (inactiva)'), x]);
       if (nivel < 8) visitar(String(x.id), nivel + 1);
     });
     visitar('', 0);
@@ -494,13 +539,15 @@
 
   window.Catalogo = {
     cargar: cargar, porCodigo: porCodigo, buscar: buscar, stocks: stocks, ingresos: ingresos, diasNuevoStock: diasNuevoStock, factor: factor, textoStock: textoStock,
-    imagen: imagenDe, urlImagen: urlDe, partirConsulta: partirConsulta, normalizar: norm, codigoClave: codigoClave
+    imagen: imagenDe, urlImagen: urlDe, partirConsulta: partirConsulta, normalizar: norm, codigoClave: codigoClave,
+    prepararImagen: prepararImagen, SIN_IMAGEN: IMG_SIN       // Fase 7.9
   };
 
   // ============================================================
   //  PANTALLA: CATÁLOGO GENERAL (solo ADMIN_GENERAL)
   // ============================================================
-  const fCat = { buscar: '', categoria: '', marca: '', uso: '', estado: 'ACTIVO', limite: 50 };
+  const POR_PAGINA = 50;
+  const fCat = { buscar: '', categoria: '', marca: '', uso: '', estado: 'ACTIVO', pagina: 1 };
   let ultimaVistaCat = [];      // lo que se ve en el catálogo (para exportar)
 
   App.pantalla('catalogo', {
@@ -559,8 +606,11 @@
               '" style="margin-top:12px">' + icoX('mas') + 'Crear producto con el código ' + esc(cod) + '</button>' : '');
           return;
         }
-        const mostrar = vista.slice(0, fCat.limite);
-        cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th></th><th>Código</th><th>Producto</th><th>Unidad</th>' +
+        const pg = paginar(vista.length, fCat.pagina, POR_PAGINA);
+        fCat.pagina = pg.p;
+        const mostrar = vista.slice(pg.ini, pg.fin);
+        cont.innerHTML = (pg.paginas > 1 ? barraPaginas(pg, vista.length, 'producto(s)') : '') +
+          '<div class="tabla-env"><table class="tabla"><thead><tr><th></th><th>Código</th><th>Producto</th><th>Unidad</th>' +
           '<th>Empaque</th><th class="num">Sucursales</th><th>Estado</th><th></th></tr></thead><tbody>' +
           mostrar.map(p => {
             const inactivo = p.estado === 'INACTIVO';
@@ -572,7 +622,7 @@
               '<td style="width:52px">' + miniatura(p, c) + '</td>' +
               '<td><b>' + esc(p.codigo) + '</b></td>' +
               '<td><b>' + esc(p.nombre) + '</b>' + etiquetaEnvio(pend[p.id]) +
-              '<span class="sub">' + esc([c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id)].filter(Boolean).join(' · ') || 'Sin marca ni categoría') + '</span>' +
+              '<span class="sub">' + (subConMarca(c, p, [], [c.rutaCategoria(p.categoria_id)]) || 'Sin marca ni categoría') + '</span>' +
               (usosDe(p).length ? '<span class="sub">' + usosDe(p).map(u => '<span class="etiqueta uso">' + esc(c.nombreUso(u)) + '</span>').join(' ') + '</span>' : '') +
               (barras ? '<span class="sub mono">' + esc(barras) + '</span>' : '') + '</td>' +
               '<td>' + esc(p.unidad || '—') + '</td><td>' + esc(emp || '—') + '</td>' +
@@ -583,26 +633,25 @@
                   '<button class="btn btn-chico ' + (inactivo ? 'btn-borde' : 'btn-peligro') + '" data-acc="estado" data-id="' + esc(p.id) + '">' +
                   (inactivo ? 'Activar' : 'Desactivar') + '</button>'
                 : '<button class="btn btn-chico btn-borde" data-acc="ver" data-id="' + esc(p.id) + '">Ver</button>') + '</div></td></tr>';
-          }).join('') + '</tbody></table></div>' +
-          (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' +
-            (vista.length - mostrar.length) + ' restantes)</button></div>' : '<p class="nota" style="margin-top:10px">' + vista.length + ' producto(s).</p>');
+          }).join('') + '</tbody></table></div>' + barraPaginas(pg, vista.length, 'producto(s)');
       };
       await pintar();
       restaurarFoco(raiz);
 
       let espera = null;
-      iBuscar.oninput = () => { fCat.buscar = iBuscar.value; fCat.limite = 50; clearTimeout(espera); espera = setTimeout(pintar, 60); };
+      iBuscar.oninput = () => { fCat.buscar = iBuscar.value; fCat.pagina = 1; clearTimeout(espera); espera = setTimeout(pintar, 60); };
       iBuscar.onkeydown = async ev => {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
         const r = await porCodigo(iBuscar.value);
         if (r) { fCat.buscar = ''; iBuscar.value = ''; await pintar(); return puedeModificar(r.producto, c) ? formProducto(r.producto) : verProducto(r.producto); }
       };
-      $('#catCat', raiz).onchange = e => { fCat.categoria = e.target.value; fCat.limite = 50; pintar(); };
-      $('#catUso', raiz).onchange = e => { fCat.uso = e.target.value; fCat.limite = 50; pintar(); };
-      $('#catEstado', raiz).onchange = e => { fCat.estado = e.target.value; fCat.limite = 50; pintar(); };
+      $('#catCat', raiz).onchange = e => { fCat.categoria = e.target.value; fCat.pagina = 1; pintar(); };
+      $('#catUso', raiz).onchange = e => { fCat.uso = e.target.value; fCat.pagina = 1; pintar(); };
+      $('#catEstado', raiz).onchange = e => { fCat.estado = e.target.value; fCat.pagina = 1; pintar(); };
 
       raiz.onclick = async ev => {
+        if (await clicPagina(ev, fCat, pintar, $('#catLista', raiz))) return;
         const b = ev.target.closest('[data-acc]');
         if (!b) return;
         ev.stopPropagation();
@@ -618,7 +667,6 @@
           case 'marcas': return gestionarMaestro('MARCAS');
           case 'unidades': return editaCatalogo() ? gestionarLista(LISTA_CFG.UNIDAD) : null;
           case 'usos': return editaCatalogo() ? gestionarLista(LISTA_CFG.USO) : null;
-          case 'mas': fCat.limite += 100; return pintar();
         }
       };
     }
@@ -682,7 +730,7 @@
   function filaImagen(url, id) {
     const u = urlDe(url);
     return '<div class="img-fila"' + (id ? ' data-id="' + esc(id) + '"' : '') + '>' +
-      '<span class="mini">' + (u ? '<img src="' + esc(u) + '" alt="" onerror="this.remove()">' : '') + '</span>' +
+      '<span class="mini">' + (u ? '<img src="' + esc(u) + '" alt=""' + ONERR + '>' : '') + '</span>' +
       '<input class="entrada" value="' + esc(url || '') + '" placeholder="IMAGENES/PRODUCTOS/CODIGO-2.jpg o enlace" spellcheck="false">' +
       '<button type="button" class="btn btn-icono" data-quitar title="Quitar" aria-label="Quitar imagen">' + icoX('quitar') + '</button></div>';
   }
@@ -742,7 +790,7 @@
       '<input type="file" id="pArchivo" accept="image/png,image/jpeg,image/webp" hidden></div>' +
       '<span class="ayuda" id="pImgAyuda">Toque <b>Subir</b> para elegir la foto o tomarla con la cámara (necesita internet). Se guarda en Drive en ' +
       '<b>APP-WEB › IMAGENES › PRODUCTOS</b> con el nombre del código (ej. <b>AMR104.png</b>) y aquí queda su ruta. ' +
-      'Si lo deja vacío se usa la imagen del Drive con su código o <b>no-img.jpg</b>.</span></div>' +
+      'Si lo deja vacío se usa la imagen del Drive con su código o la imagen <b>Sin imagen</b> de la app.</span></div>' +
       '<div class="campo todo"><label>Más imágenes</label><div id="pExtras">' + extras.map(i => filaImagen(i.url, i.id)).join('') + '</div>' +
       '<div class="acciones-fila" style="justify-content:flex-start"><button type="button" class="btn btn-borde btn-chico" id="pSubirOtra">' + ico('upload') + 'Subir otra imagen</button>' +
       '<button type="button" class="btn btn-borde btn-chico" id="pMasImg">' + icoX('imagen') + 'Escribir ruta o enlace</button></div>' +
@@ -795,7 +843,7 @@
     const vistaPrincipal = () => {
       const v = txt($('#pImg', f).value);
       const u = v ? urlDe(v) : imagenDe(Object.assign({}, p, { codigo: $('#pCodigo', f).value, imagen_principal_url: '' }));
-      $('#pImgVista', f).innerHTML = u ? '<img src="' + esc(u) + '" alt="" onerror="this.remove()">' : '';
+      $('#pImgVista', f).innerHTML = u ? '<img src="' + esc(u) + '" alt=""' + ONERR + '>' : '';
     };
     // Subir fotos a Drive
     const subir = async (input, boton, sufijo, alTerminar) => {
@@ -840,7 +888,7 @@
     cajaExtras.addEventListener('input', ev => {
       const fila = ev.target.closest('.img-fila');
       const u = urlDe(ev.target.value);
-      $('.mini', fila).innerHTML = u ? '<img src="' + esc(u) + '" alt="" onerror="this.remove()">' : '';
+      $('.mini', fila).innerHTML = u ? '<img src="' + esc(u) + '" alt=""' + ONERR + '>' : '';
     });
     // Unidades por paquete / caja: al editar, solo con la casilla marcada
     const desbloq = $('#pDesbloq', f);
@@ -1214,7 +1262,7 @@
   // ============================================================
   //  PANTALLA: PRODUCTOS DE LA SUCURSAL
   // ============================================================
-  const fPS = { buscar: '', categoria: '', uso: '', vista: 'TODOS', limite: 50 };
+  const fPS = { buscar: '', categoria: '', uso: '', vista: 'TODOS', pagina: 1 };
   let ultimaVistaPS = { sucId: '', items: [] };   // lo que se ve (para exportar)
   const VISTAS_PS = [['TODOS', 'Todos los asignados'], ['NUEVO', 'Nuevo stock'], ['BAJO', 'Stock bajo'], ['CERO', 'Sin stock'], ['ESPECIAL', 'Productos especiales'],
     ['SIN_PRECIO', 'Sin precio'], ['SIN_UBICACION', 'Sin ubicación'], ['INACTIVO', 'Desasignados']];
@@ -1349,9 +1397,12 @@
           cont.innerHTML = vacio('search', 'Ningún producto coincide.');
           return;
         }
-        const mostrar = vista.slice(0, fPS.limite);
+        const pg = paginar(vista.length, fPS.pagina, POR_PAGINA);
+        fPS.pagina = pg.p;
+        const mostrar = vista.slice(pg.ini, pg.fin);
         const costos = veCostos();
-        cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th></th><th>Producto</th><th class="num">Stock</th><th class="num">Mín.</th>' +
+        cont.innerHTML = (pg.paginas > 1 ? barraPaginas(pg, vista.length, 'producto(s)') : '') +
+          '<div class="tabla-env"><table class="tabla"><thead><tr><th></th><th>Producto</th><th class="num">Stock</th><th class="num">Mín.</th>' +
           (costos ? '<th class="num">P. adquisición</th>' : '') + '<th class="num">P. unidad</th><th class="num">P. mayor</th><th class="num">P. caja</th><th></th></tr></thead><tbody>' +
           mostrar.map(i => {
             const ps = i.ps, p = i.p;
@@ -1363,25 +1414,22 @@
               (i.activo && i.sinPrecio ? ' <span class="etiqueta">Sin precio</span>' : '') + etiquetaEnvio(pend[ps.id]);
             return '<tr class="clic' + (i.activo ? '' : ' inactivo') + '" data-acc="editar" data-id="' + esc(ps.id) + '">' +
               '<td style="width:52px">' + miniatura(p, c) + '</td>' +
-              '<td><b>' + esc(p.nombre) + '</b>' + etq + '<span class="sub">' + esc(p.codigo) +
-              (c.nombreMarca(p.marca_id) ? ' · ' + esc(c.nombreMarca(p.marca_id)) : '') +
+              '<td><b>' + esc(p.nombre) + '</b>' + etq + '<span class="sub">' + subConMarca(c, p, [p.codigo]) +
               (txt(ps.ubicacion) ? ' · 📍 ' + esc(ps.ubicacion) : '') + '</span></td>' +
               '<td class="num"><b class="' + (i.cero ? 'txt-rojo' : i.bajo ? 'txt-amarillo' : '') + '">' + fmt(i.stock) + '</b><span class="sub">' + esc(p.unidad || '') + '</span></td>' +
               '<td class="num">' + (n0(ps.stock_minimo) ? fmt(ps.stock_minimo) : '—') + '</td>' +
               (costos ? '<td class="num">' + (n0(ps.costo_promedio) ? U.bs(redondear(n0(ps.costo_promedio), 2)) : '—') + '</td>' : '') +
               '<td class="num">' + precio(ps.precio_unidad) + '</td>' +
               '<td class="num">' + precio(ps.precio_mayor) + (n0(ps.precio_mayor) && n0(ps.cantidad_min_mayor) ? '<span class="sub">desde ' + fmt(ps.cantidad_min_mayor) + '</span>' : '') + '</td>' +
-              '<td class="num">' + precio(ps.precio_caja) + (n0(ps.precio_caja) && n0(p.unidades_por_caja) ? '<span class="sub">' + fmt(p.unidades_por_caja) + ' u</span>' : '') + '</td>' +
+              '<td class="num">' + precio(ps.precio_caja) + (n0(ps.precio_caja) && n0(p.unidades_por_caja) > 1 ? '<span class="sub">' + fmt(p.unidades_por_caja) + ' u</span>' : '') + '</td>' +
               '<td class="acc"><button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(ps.id) + '">Editar</button></td></tr>';
-          }).join('') + '</tbody></table></div>' +
-          (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' +
-            (vista.length - mostrar.length) + ' restantes)</button></div>' : '<p class="nota" style="margin-top:10px">' + vista.length + ' producto(s).</p>');
+          }).join('') + '</tbody></table></div>' + barraPaginas(pg, vista.length, 'producto(s)');
       };
       await pintar();
       restaurarFoco(raiz);
 
       let espera = null;
-      iBuscar.oninput = () => { fPS.buscar = iBuscar.value; fPS.limite = 50; clearTimeout(espera); espera = setTimeout(pintar, 60); };
+      iBuscar.oninput = () => { fPS.buscar = iBuscar.value; fPS.pagina = 1; clearTimeout(espera); espera = setTimeout(pintar, 60); };
       iBuscar.onkeydown = async ev => {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
@@ -1391,16 +1439,17 @@
         await pintar();
         abrirEnSucursal(r.producto, suc);
       };
-      $('#psCat', raiz).onchange = e => { fPS.categoria = e.target.value; fPS.limite = 50; pintar(); };
-      $('#psUso', raiz).onchange = e => { fPS.uso = e.target.value; fPS.limite = 50; pintar(); };
+      $('#psCat', raiz).onchange = e => { fPS.categoria = e.target.value; fPS.pagina = 1; pintar(); };
+      $('#psUso', raiz).onchange = e => { fPS.uso = e.target.value; fPS.pagina = 1; pintar(); };
       const sEmp = $('#psEmp', raiz), sSuc = $('#psSuc', raiz);
-      if (sEmp) sEmp.onchange = () => { vistaPS.empresaId = sEmp.value; vistaPS.sucursalId = ''; fPS.limite = 50; App.refrescarContexto(); };
-      if (sSuc) sSuc.onchange = () => { vistaPS.sucursalId = sSuc.value; fPS.limite = 50; App.refrescarContexto(); };
-      $('#psVista', raiz).onchange = e => { fPS.vista = e.target.value; fPS.limite = 50; App.refrescarContexto(); };
+      if (sEmp) sEmp.onchange = () => { vistaPS.empresaId = sEmp.value; vistaPS.sucursalId = ''; fPS.pagina = 1; App.refrescarContexto(); };
+      if (sSuc) sSuc.onchange = () => { vistaPS.sucursalId = sSuc.value; fPS.pagina = 1; App.refrescarContexto(); };
+      $('#psVista', raiz).onchange = e => { fPS.vista = e.target.value; fPS.pagina = 1; App.refrescarContexto(); };
 
       raiz.onclick = async ev => {
+        if (await clicPagina(ev, fPS, pintar, $('#psLista', raiz))) return;
         const t = ev.target.closest('[data-vista]');
-        if (t) { fPS.vista = t.dataset.vista; fPS.limite = 50; return App.refrescarContexto(); }
+        if (t) { fPS.vista = t.dataset.vista; fPS.pagina = 1; return App.refrescarContexto(); }
         const b = ev.target.closest('[data-acc]');
         if (!b) return;
         ev.stopPropagation();
@@ -1410,7 +1459,6 @@
           case 'imprimir': return editaPrecios() ? imprimirLista(suc) : null;
           case 'exportar': return exportarSucursal(suc, alcance);
           case 'dias': ev.preventDefault(); return editaPrecios() ? cambiarDiasNuevo(suc.empresa_id, nombreEmpresa(alcance, suc.empresa_id)) : null;
-          case 'mas': fPS.limite += 100; return pintar();
           case 'editar': {
             const i = items.find(x => mismo(x.ps.id, b.dataset.id));
             if (i) return formPS(i.ps, i.p);
@@ -1461,7 +1509,7 @@
 
     const html =
       '<div class="ps-cabeza">' + miniatura(p, c, 'grande') + '<div style="min-width:0"><b>' + esc(p.nombre) + '</b>' +
-      '<small>' + esc([p.codigo, c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id)].filter(Boolean).join(' · ')) + '</small>' +
+      '<small>' + subConMarca(c, p, [p.codigo], [c.rutaCategoria(p.categoria_id)]) + '</small>' +
       '<small>Empaque: ' + esc([p.unidad || 'UND', upp > 1 ? 'paquete ' + fmt(upp) : '', upc > 1 ? 'caja ' + fmt(upc) : ''].filter(Boolean).join(' · ')) + '</small></div>' +
       '<div class="ps-stock"><span>Stock</span><b class="' + (stock <= 0 ? 'txt-rojo' : '') + '">' + fmt(stock) + '</b><small>' + esc([p.unidad || 'UND'].concat(textoStock(stock, p).split(' · ').slice(1)).join(' · ')) + '</small></div></div>' +
       '<div class="form-2">' +
@@ -1480,8 +1528,9 @@
       campoNum('sPU', 'Precio por unidad', ps.precio_unidad, { attrs: dis, idAyuda: 'mPU', ayuda: '&nbsp;' }) +
       campoNum('sPM', 'Precio por mayor (por unidad)', ps.precio_mayor, { attrs: dis, idAyuda: 'mPM', ayuda: '&nbsp;' }) +
       campoNum('sCM', 'Por mayor desde (unidades)', ps.cantidad_min_mayor, { attrs: dis, ph: 'Ej. 12', ayuda: 'Cantidad mínima para cobrar el precio por mayor.' }) +
+      // Fase 7.9: el precio de caja cerrada se puede cargar aunque el producto no tenga "unidades por caja"
       campoNum('sPC', 'Precio por caja cerrada (por unidad)', n0(ps.precio_caja) > 0 ? redondear(n0(ps.precio_caja) / (upc > 1 ? upc : 1), 4) : ps.precio_caja,
-        { attrs: dis, idAyuda: 'mPC', ayuda: upc > 1 ? '&nbsp;' : 'El producto no tiene "unidades por caja" en el catálogo.' }) +
+        { attrs: dis, idAyuda: 'mPC', ayuda: '&nbsp;' }) +
       campo('sMotivo', 'Motivo del cambio', '', { clase: 'todo', ph: 'Opcional. Ej. Subió el precio del proveedor', attrs: ' maxlength="120"',
         ayuda: 'Queda en el historial de cambios de precio y ubicación.' }) +
       campoLista('sEstado', 'Estado en esta sucursal', [['ACTIVO', 'Asignado (se puede vender y mover)'], ['INACTIVO', 'Desasignado (no aparece)']], ps.estado || 'ACTIVO') +
@@ -1508,7 +1557,6 @@
       html: html,
       botones: [{ t: 'Cancelar' }, { t: 'Guardar', clase: 'btn-principal', accion: m => guardarPS(m, ps, p, { suc: suc, precios: precios, costoEditable: costoEditable, stock: stock, puedeInicial: puedeInicial }) }]
     });
-        window.dispatchEvent(new CustomEvent('ferreteria:form-ps', { detail: { modal: f, ps: ps, producto: p, sucursal: suc, stock: stock } }));
 
     // Ganancia en vivo
     const ganancia = (precioUnidad, costo) => {
@@ -1522,10 +1570,10 @@
       const costo = num($('#sCosto', f).value) || 0;
       $('#mPU', f).innerHTML = ganancia(num($('#sPU', f).value), costo);
       $('#mPM', f).innerHTML = ganancia(num($('#sPM', f).value), costo);
-      if (upc > 1) {
-        const pc = num($('#sPC', f).value);
-        $('#mPC', f).innerHTML = pc > 0 ? '<b>Caja cerrada de ' + fmt(upc) + ': ' + U.bs(redondear(pc * upc, 2)) + ' en total.</b> ' + ganancia(pc, costo) : '&nbsp;';
-      }
+      const pc = num($('#sPC', f).value);
+      $('#mPC', f).innerHTML = upc > 1
+        ? (pc > 0 ? '<b>Caja cerrada de ' + fmt(upc) + ': ' + U.bs(redondear(pc * upc, 2)) + ' en total.</b> ' + ganancia(pc, costo) : '&nbsp;')
+        : (pc > 0 ? ganancia(pc, costo) + ' · ' : '') + '<span class="suave">Este producto no tiene "unidades por caja": este precio por unidad se puede elegir al vender como "Caja cerrada".</span>';
     };
     ['sCosto', 'sPU', 'sPM', 'sPC'].forEach(id => { $('#' + id, f).addEventListener('input', margenes); });
     margenes();
@@ -1567,10 +1615,11 @@
     const ini = {
       unidad: pctDe(v('sPU'), guardados.unidad),
       mayor: pctDe(v('sPM'), guardados.mayor),
-      caja: upc > 1 ? pctDe(v('sPC'), guardados.caja) : 0
+      caja: pctDe(v('sPC'), guardados.caja)
     };
-    const filas = [['unidad', 'Precio por unidad', 'por unidad'], ['mayor', 'Precio por mayor', 'por unidad']]
-      .concat(upc > 1 ? [['caja', 'Precio por caja cerrada', 'por unidad · caja de ' + fmt(upc) + ' ' + (p.unidad || 'u')]] : []);
+    // Fase 7.9: la fila de caja cerrada se muestra siempre (aunque no tenga unidades por caja)
+    const filas = [['unidad', 'Precio por unidad', 'por unidad'], ['mayor', 'Precio por mayor', 'por unidad'],
+      ['caja', 'Precio por caja cerrada', upc > 1 ? 'por unidad · caja de ' + fmt(upc) + ' ' + (p.unidad || 'u') : 'por unidad (sin unidades por caja)']];
     const fila = ([k, titulo, sub]) => '<tr data-k="' + k + '"><td><b>' + titulo + '</b><span class="sub">' + esc(sub) + '</span>' +
       (k === 'mayor' ? '<label class="sub">Desde <input class="entrada mini-num" id="kMin" inputmode="decimal" value="' + esc(fmtNum($('#sCM', fPS).value)) + '"> u</label>' : '') + '</td>' +
       '<td><div class="con-sufijo"><input class="entrada" data-pct list="kPresets" inputmode="decimal" value="' + esc(fmtNum(ini[k])) + '"><span>%</span></div></td>' +
@@ -1606,7 +1655,7 @@
       const base = adq() * factorFila(k);
       $('[data-gan]', tr(k)).innerHTML = precioV > 0 && base > 0
         ? '<span class="' + (precioV < base ? 'txt-rojo' : 'txt-verde') + '">' + U.bs(precioV - base) + '</span>' +
-          (k === 'caja' ? '<span class="sub">c/u · <b>Caja: ' + U.bs(redondear(precioV * upc, 2)) + '</b></span>' : '')
+          (k === 'caja' && upc > 1 ? '<span class="sub">c/u · <b>Caja: ' + U.bs(redondear(precioV * upc, 2)) + '</b></span>' : '')
         : '—';
     };
     const desdePct = k => {
@@ -1670,7 +1719,7 @@
         poner('sPU', pv('unidad'));
         poner('sPM', pv('mayor'));
         poner('sCM', minMayor === null ? '' : minMayor);
-        if (upc > 1) poner('sPC', pv('caja'));
+        poner('sPC', pv('caja'));
         // Recordar los % y el redondeo para el próximo producto
         try {
           const g = pctGuardados();
@@ -1698,19 +1747,19 @@
         nuevo.precio_unidad = leerNumero(f, 'sPU', 'el precio por unidad');
         nuevo.precio_mayor = leerNumero(f, 'sPM', 'el precio por mayor');
         nuevo.cantidad_min_mayor = leerNumero(f, 'sCM', 'la cantidad para precio por mayor', { dec: 3 });
-        // Se escribe por unidad; en la hoja se guarda el total de la caja cerrada
+        // Se escribe por unidad; en la hoja se guarda el total de la caja cerrada (sin unidades por caja: caja = 1 unidad)
+        const upcG = n0(p.unidades_por_caja) > 1 ? n0(p.unidades_por_caja) : 1;
         const pcUnidad = leerNumero(f, 'sPC', 'el precio por caja cerrada', { dec: 4 });
-        nuevo.precio_caja = pcUnidad === '' ? '' : redondear(pcUnidad * (n0(p.unidades_por_caja) > 1 ? n0(p.unidades_por_caja) : 1), 2);
+        nuevo.precio_caja = pcUnidad === '' ? '' : redondear(pcUnidad * upcG, 2);
         if (n0(nuevo.precio_mayor) > 0 && !(n0(nuevo.cantidad_min_mayor) > 0)) return mensaje(f, 'Indique desde cuántas unidades vale el precio por mayor.');
         if (!(n0(nuevo.precio_mayor) > 0) && n0(nuevo.cantidad_min_mayor) > 0) return mensaje(f, 'Escriba el precio por mayor (o borre la cantidad "por mayor desde").');
         const costo = n0(op.costoEditable ? nuevo.costo_promedio : ps.costo_promedio);
         const avisos = [];
         if (n0(nuevo.precio_mayor) > 0 && n0(nuevo.precio_unidad) > 0 && n0(nuevo.precio_mayor) > n0(nuevo.precio_unidad)) avisos.push('el precio por mayor es más alto que el precio por unidad');
-        const upc = n0(p.unidades_por_caja);
         if (costo > 0) {
           if (n0(nuevo.precio_unidad) > 0 && n0(nuevo.precio_unidad) < costo) avisos.push('el precio por unidad está por debajo del precio de adquisición');
           if (n0(nuevo.precio_mayor) > 0 && n0(nuevo.precio_mayor) < costo) avisos.push('el precio por mayor está por debajo del precio de adquisición');
-          if (upc > 1 && n0(nuevo.precio_caja) > 0 && n0(nuevo.precio_caja) / upc < costo) avisos.push('el precio por caja está por debajo del precio de adquisición');
+          if (n0(nuevo.precio_caja) > 0 && n0(nuevo.precio_caja) / upcG < costo) avisos.push('el precio por caja está por debajo del precio de adquisición');
         }
         if (avisos.length && !(await App.confirmar('Revise los precios', 'Atención: ' + avisos.join('; ') + '. ¿Guardar de todos modos?', 'Guardar'))) return false;
       }
@@ -1807,7 +1856,7 @@
         : mostrar.map(p => {
           const ant = porProd.get(String(p.id));
           return '<label class="check fila-sel">' + '<input type="checkbox" value="' + esc(p.id) + '"' + (sel.has(String(p.id)) ? ' checked' : '') + '>' +
-            miniatura(p, c) + '<span><b>' + esc(p.nombre) + '</b><small>' + esc([p.codigo, c.nombreMarca(p.marca_id)].filter(Boolean).join(' · ')) +
+            miniatura(p, c) + '<span><b>' + esc(p.nombre) + '</b><small>' + subConMarca(c, p, [p.codigo]) +
             (ant ? ' · estaba desasignado: se vuelve a asignar' : '') + '</small></span></label>';
         }).join('') + (vistaActual.length > LIM ? '<p class="nota" style="padding:8px">Se muestran ' + LIM + ' de ' + vistaActual.length + '. Escriba más para filtrar.</p>' : '');
     };
@@ -2207,7 +2256,7 @@
         : sel.map(id => {
           const i = porId.get(id);
           return '<div class="check fila-sel">' + miniatura(i.p, c) + '<span style="flex:1;min-width:0"><b>' + esc(i.p.nombre) + '</b><small>' +
-            esc([i.p.codigo, c.nombreMarca(i.p.marca_id)].filter(Boolean).join(' · ')) + '</small></span>' +
+            subConMarca(c, i.p, [i.p.codigo]) + '</small></span>' +
             '<button type="button" class="btn btn-icono" data-quitar-l="' + esc(id) + '" aria-label="Quitar">' + icoX('quitar') + '</button></div>';
         }).join('');
     };
@@ -2218,7 +2267,7 @@
     const sugerir = async () => {
       sugeridos = txt(iB.value) ? (await buscar(iB.value, { ids: ids })).slice(0, 8) : [];
       $('#lSug', f).innerHTML = sugeridos.map(p => '<button type="button" class="l-sug" data-agregar="' + esc(p.id) + '">' + miniatura(p, c) +
-        '<span><b>' + esc(p.nombre) + '</b><small>' + esc([p.codigo, c.nombreMarca(p.marca_id)].filter(Boolean).join(' · ')) + '</small></span>' +
+        '<span><b>' + esc(p.nombre) + '</b><small>' + subConMarca(c, p, [p.codigo]) + '</small></span>' +
         (sel.indexOf(String(p.id)) >= 0 ? '<em>en la lista</em>' : '<em>+ agregar</em>') + '</button>').join('');
     };
     let espera = null;
@@ -2284,7 +2333,8 @@
         const orden = { NOMBRE: (a, b) => porNombre(a.p, b.p), CODIGO: (a, b) => txt(a.p.codigo).localeCompare(txt(b.p.codigo), 'es', { numeric: true }),
           MARCA: (a, b) => c.nombreMarca(a.p.marca_id).localeCompare(c.nombreMarca(b.p.marca_id), 'es') || porNombre(a.p, b.p) }[op.orden];
         if (orden) lista2 = lista2.slice().sort(orden);
-        const html = documentoLista({ op: op, empresa: empresa, suc: suc, items: lista2, stock: stock, c: c });
+        const html = documentoLista({ op: op, empresa: empresa, suc: suc, items: lista2, stock: stock, c: c,
+          usuario: (Sesion.actual && (Sesion.actual.nombre || Sesion.actual.usuario)) || '' });
         if (ventana) {
           ventana.document.open();
           ventana.document.write(html);
@@ -2301,6 +2351,15 @@
     }
   }
 
+  /** URL absoluta (la ventana del PDF es otra página: las rutas relativas no sirven ahí). */
+  const absoluta = u => { try { return u ? new URL(u, location.href).href : ''; } catch (e) { return u || ''; } };
+  /** Logo de la empresa: enlace https (Drive o el subido desde la app) o ruta IMAGENES/… */
+  function logoEmpresa(e, c) {
+    const v = txt(e && e.logo_url);
+    if (!v) return '';
+    return absoluta(urlDe(v, c) || App.urlImagen(v));
+  }
+
   /** Documento HTML tamaño carta, listo para imprimir o guardar como PDF. */
   function documentoLista(d) {
     const op = d.op, e = d.empresa, suc = d.suc, c = d.c;
@@ -2310,7 +2369,8 @@
     const hoy = new Date();
     const hasta = new Date(hoy.getTime() + op.dias * 86400000);
     const fecha = x => x.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const logo = e.logo_url ? urlDe(e.logo_url, c) : '';
+    const logo = logoEmpresa(e, c);
+    const sinImg = ' onerror="this.onerror=null;this.src=\'' + IMG_SIN + '\'"';
     const bs = v => n0(v) > 0 ? U.bs(v) : '—';
     const cols = ['<th class="n">#</th>'].concat(op.img ? ['<th></th>'] : [], ['<th>Código</th>', '<th>Producto</th>'],
       op.pu ? ['<th class="num">Precio unidad</th>'] : [], op.pm ? ['<th class="num">Precio por mayor</th>'] : [],
@@ -2318,9 +2378,9 @@
     const filas = d.items.map((i, n) => {
       const p = i.p, ps = i.ps;
       const upc = n0(p.unidades_por_caja);
-      const img = op.img ? imagenDe(p, c) : '';
+      const img = op.img ? absoluta(imagenDe(p, c)) : '';
       return '<tr><td class="n">' + (n + 1) + '</td>' +
-        (op.img ? '<td class="img">' + (img ? '<img src="' + esc(img) + '" alt="" onerror="this.remove()">' : '') + '</td>' : '') +
+        (op.img ? '<td class="img">' + (img ? '<img src="' + esc(img) + '" alt=""' + sinImg + '>' : '') + '</td>' : '') +
         '<td class="cod">' + esc(p.codigo) + '</td>' +
         '<td><b>' + esc(p.nombre) + '</b><small>' + esc([c.nombreMarca(p.marca_id), p.unidad].filter(Boolean).join(' · ')) + '</small></td>' +
         (op.pu ? '<td class="num"><b>' + bs(ps.precio_unidad) + '</b></td>' : '') +
@@ -2328,6 +2388,7 @@
         (op.pc ? '<td class="num">' + bs(ps.precio_caja) + (n0(ps.precio_caja) && upc > 1 ? '<small>' + fmt(upc) + ' u · ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' : '') + '</td>' : '') +
         (op.stock ? '<td class="num">' + fmt(d.stock.get(String(p.id)) || 0) + '</td>' : '') + '</tr>';
     }).join('');
+    // Fase 7.9: sin "NIT"; con logo y con el nombre de quien generó la lista
     return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + esc(op.nombre) + '</title><style>' +
       '@page{size:letter;margin:12mm 11mm 14mm}' +
@@ -2336,7 +2397,7 @@
       '.barra button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;background:#fe9f31;color:#0f132e}' +
       '.hoja{width:216mm;min-height:279mm;margin:14px auto;padding:12mm 11mm;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.15)}' +
       '.cab{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:8px 8px 0 0;background:' + c1 + ';color:' + t1 + '}' +
-      '.cab img{width:52px;height:52px;object-fit:contain;background:#fff;border-radius:8px}' +
+      '.cab img{width:56px;height:56px;object-fit:contain;background:#fff;border-radius:8px;padding:3px}' +
       '.cab .emp{flex:1;min-width:0}.cab b{display:block;font-size:17px}.cab small{display:block;opacity:.85;font-size:11px}' +
       '.cab .suc{text-align:right;font-size:11.5px}.cab .suc b{font-size:13px}' +
       '.linea{height:5px;background:' + c2 + ';border-radius:0 0 8px 8px;margin-bottom:12px}' +
@@ -2356,8 +2417,7 @@
       '</style></head><body>' +
       '<div class="barra"><span>Vista previa · tamaño carta</span><button onclick="window.print()">Imprimir / Guardar como PDF</button></div>' +
       '<div class="hoja"><div class="cab">' + (logo ? '<img src="' + esc(logo) + '" alt="" onerror="this.remove()">' : '') +
-      '<div class="emp"><b>' + esc(e.nombre || '') + '</b><small>' + esc(e.slogan || '') + '</small>' +
-      (e.nit ? '<small>NIT ' + esc(e.nit) + '</small>' : '') + '</div>' +
+      '<div class="emp"><b>' + esc(e.nombre || '') + '</b>' + (e.slogan ? '<small>' + esc(e.slogan) + '</small>' : '') + '</div>' +
       '<div class="suc"><b>' + esc(suc.nombre) + '</b>' + (suc.direccion ? '<br>' + esc(suc.direccion) : '') + (suc.telefono ? '<br>Tel. ' + esc(suc.telefono) : '') + '</div></div>' +
       '<div class="linea"></div>' +
       '<h1>' + esc(op.nombre) + '</h1>' +
@@ -2366,7 +2426,7 @@
       (op.nota ? '<div class="nota-dest">' + esc(op.nota) + '</div>' : '') +
       '<table><thead><tr>' + cols.join('') + '</tr></thead><tbody>' + filas + '</tbody></table>' +
       '<div class="pie"><span>' + esc([e.nombre, suc.nombre, e.telefono ? 'Tel. ' + e.telefono : '', e.direccion].filter(Boolean).join(' · ')) + '</span>' +
-      '<span>Generado el ' + esc(U.fechaCorta(U.ahoraISO())) + '</span></div></div>' +
+      '<span>Generado' + (d.usuario ? ' por <b>' + esc(d.usuario) + '</b>' : '') + ' el ' + esc(U.fechaCorta(U.ahoraISO())) + '</span></div></div>' +
       // Espera las imágenes y abre el cuadro de impresión
       '<script>(function(){var im=[].slice.call(document.images);var n=0,t=im.length;function listo(){setTimeout(function(){window.focus();window.print();},300);}' +
       'if(!t)return listo();var hecho=false;function uno(){if(++n>=t&&!hecho){hecho=true;listo();}}im.forEach(function(i){if(i.complete)uno();else{i.onload=uno;i.addEventListener("error",uno);}});' +
@@ -2377,7 +2437,8 @@
   // ============================================================
   //  PANTALLA: BUSCAR PRODUCTO Y STOCK (todos los roles)
   // ============================================================
-  const fBus = { q: '', todo: false, limite: 30, categoria: '', marca: '', uso: '', orden: 'AUTO' };
+  const POR_PAGINA_BUS = 40;
+  const fBus = { q: '', todo: false, pagina: 1, categoria: '', marca: '', uso: '', orden: 'AUTO' };
   const ORDEN_BUS = [['AUTO', 'Automático'], ['MAS', 'Más stock primero'], ['MENOS', 'Menos stock primero'], ['NUEVO', 'Nuevo stock primero'], ['NOMBRE', 'Nombre (A-Z)']];
 
   App.pantalla('buscar', {
@@ -2437,37 +2498,39 @@
               icoX('mas') + 'Crear producto con este código</button>' : ''));
           return;
         }
-        const mostrar = lista2.slice(0, fBus.limite);
-        cont.innerHTML = '<div class="prod-tarjetas">' + mostrar.map(p => {
+        const pg = paginar(lista2.length, fBus.pagina, POR_PAGINA_BUS);
+        fBus.pagina = pg.p;
+        const mostrar = lista2.slice(pg.ini, pg.fin);
+        cont.innerHTML = (pg.paginas > 1 ? barraPaginas(pg, lista2.length, 'producto(s)') : '') +
+          '<div class="prod-tarjetas f7-rejilla">' + mostrar.map(p => {
           const ps = asignados.get(String(p.id));
           const asig = activo(ps);
           const s = stock.get(String(p.id)) || 0;
           const min = asig ? n0(ps.stock_minimo) : 0;
           const clase = !asig ? 'gris' : s <= 0 ? 'roja' : min > 0 && s <= min ? 'amarilla' : 'verde';
+          const simbolo = !asig ? '' : s <= 0 ? '⊘ ' : min > 0 && s <= min ? '⚠ ' : '';
           return '<button class="prod-tarjeta" data-acc="ver" data-id="' + esc(p.id) + '">' + miniatura(p, c, 'grande') +
             '<span class="prod-info"><b>' + esc(p.nombre) + (asig && esNuevo(ing.get(String(p.id)), diasNuevo) ? ETQ_NUEVO : '') + '</b>' +
-            '<small>' + esc([p.codigo, c.nombreMarca(p.marca_id)].filter(Boolean).join(' · ')) + '</small>' +
+            '<small>' + subConMarca(c, p, [p.codigo]) + '</small>' +
             (asig && txt(ps.ubicacion) ? '<small>📍 ' + esc(ps.ubicacion) + '</small>' : '') +
             (asig ? '<span class="prod-precios">' + (n0(ps.precio_unidad) ? '<span>Unidad <b>' + U.bs(ps.precio_unidad) + '</b></span>' : '<span class="suave">Sin precio</span>') +
               (n0(ps.precio_mayor) ? '<span>Mayor <b>' + U.bs(ps.precio_mayor) + '</b>' + (n0(ps.cantidad_min_mayor) ? ' (' + fmt(ps.cantidad_min_mayor) + '+)' : '') + '</span>' : '') +
               (n0(ps.precio_caja) ? '<span>Caja <b>' + U.bs(ps.precio_caja) + '</b></span>' : '') + '</span>'
               : suc ? '<small class="txt-rojo">No asignado a esta sucursal</small>' : '') + '</span>' +
-            (suc ? '<span class="prod-stock ' + clase + '"><b>' + (asig ? fmt(s) : '—') + '</b><small>' + esc(p.unidad || 'UND') + '</small></span>' : '') +
+            (suc ? '<span class="prod-stock ' + clase + '"><b>' + simbolo + (asig ? fmt(s) : '—') + '</b><small>' + esc(p.unidad || 'UND') + '</small></span>' : '') +
             '</button>';
-        }).join('') + '</div>' +
-          (lista2.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' + (lista2.length - mostrar.length) + ')</button></div>'
-            : '<p class="nota" style="margin-top:10px">' + lista2.length + ' producto(s).</p>');
+        }).join('') + '</div>' + barraPaginas(pg, lista2.length, 'producto(s)');
       };
       [['bCat', 'categoria'], ['bUso', 'uso'], ['bOrden', 'orden']].forEach(([id, k]) => {
         const sel = $('#' + id, raiz);
-        if (sel) sel.onchange = e => { fBus[k] = e.target.value; fBus.limite = 30; App.refrescarContexto(); };
+        if (sel) sel.onchange = e => { fBus[k] = e.target.value; fBus.pagina = 1; App.refrescarContexto(); };
       });
       await pintar();
       restaurarFoco(raiz);
       if (!focoPrevio && esPantallaFina() && !document.querySelector('.modal-fondo')) iQ.focus();
 
       let espera = null;
-      iQ.oninput = () => { fBus.q = iQ.value; fBus.limite = 30; clearTimeout(espera); espera = setTimeout(pintar, 60); };
+      iQ.oninput = () => { fBus.q = iQ.value; fBus.pagina = 1; clearTimeout(espera); espera = setTimeout(pintar, 60); };
       iQ.onkeydown = async ev => {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
@@ -2477,18 +2540,18 @@
         if (unicos.length === 1) verProducto(c.porId.get(String(unicos[0].dataset.id)));
       };
       iQ.addEventListener('keydown', ev => {
-        if (ev.key === 'Escape') { iQ.value = ''; fBus.q = ''; pintar(); }
+        if (ev.key === 'Escape') { iQ.value = ''; fBus.q = ''; fBus.pagina = 1; pintar(); }
       });
       const chk = $('#bTodo', raiz);
-      if (chk) chk.onchange = () => { fBus.todo = chk.checked; App.refrescarContexto(); };
+      if (chk) chk.onchange = () => { fBus.todo = chk.checked; fBus.pagina = 1; App.refrescarContexto(); };
       raiz.onclick = async ev => {
+        if (await clicPagina(ev, fBus, pintar, $('#bRes', raiz))) return;
         const b = ev.target.closest('[data-acc]');
         if (!b) return;
         switch (b.dataset.acc) {
           case 'ver': return verProducto(c.porId.get(String(b.dataset.id)));
-          case 'mas': fBus.limite += 60; return pintar();
-          case 'todo': fBus.todo = true; return App.refrescarContexto();
-          case 'limpiar': fBus.categoria = fBus.marca = fBus.uso = ''; return App.refrescarContexto();
+          case 'todo': fBus.todo = true; fBus.pagina = 1; return App.refrescarContexto();
+          case 'limpiar': fBus.categoria = fBus.marca = fBus.uso = ''; fBus.pagina = 1; return App.refrescarContexto();
           case 'crear': return formProducto(null, { codigoBarras: b.dataset.cod });
         }
       };
@@ -2508,8 +2571,8 @@
     const st = await stocks();
     const nuevoAqui = suc ? esNuevo((await ingresos(suc.id)).get(String(p.id)), await diasNuevoStock(suc.empresa_id)) : false;
     const upc = n0(p.unidades_por_caja), upp = n0(p.unidades_por_paquete);
-    let imgs = [p.imagen_principal_url].concat((c.imagenes.get(String(p.id)) || []).map(i => i.url)).map(v => urlDe(v, c)).filter(Boolean);
-    if (!imgs.length && imagenDe(p, c)) imgs = [imagenDe(p, c)];
+    const imgs = [p.imagen_principal_url].concat((c.imagenes.get(String(p.id)) || []).map(i => i.url)).map(v => urlDe(v, c)).filter(Boolean);
+    if (!imgs.length && imagenReal(p, c)) imgs.push(imagenReal(p, c));
     const costo = asig ? n0(ps.costo_promedio) : 0;
     const vol = n0(p.caja_ancho_cm) * n0(p.caja_alto_cm) * n0(p.caja_prof_cm) / 1e6;
     const leida = op.presentacion ? '<div class="msg msg-ok">Código leído: <b>' + NOMBRE_PRES[op.presentacion] + '</b>' +
@@ -2529,11 +2592,11 @@
 
     const html = leida +
       '<div class="ficha">' +
-      '<div class="galeria">' + (imgs.length ? '<img class="g-principal" src="' + esc(imgs[0]) + '" alt="" onerror="this.style.visibility=\'hidden\'">' +
+      '<div class="galeria">' + (imgs.length ? '<img class="g-principal" src="' + esc(imgs[0]) + '" alt=""' + ONERR + '>' +
         (imgs.length > 1 ? '<div class="g-miniaturas">' + imgs.map((u, i) => '<img src="' + esc(u) + '" alt="" data-i="' + i + '" loading="lazy" onerror="this.remove()">').join('') + '</div>' : '')
-        : '<div class="g-vacia">' + icoX('imagen') + '<small>Sin imagen</small></div>') + '</div>' +
+        : '<img class="g-principal" src="' + esc(IMG_SIN) + '" alt="Sin imagen">') + '</div>' +
       '<div class="ficha-datos"><h3 class="ficha-nombre">' + esc(p.nombre) + '</h3>' +
-      '<p class="ficha-sub">' + esc([p.codigo, c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id)].filter(Boolean).join(' · ')) +
+      '<p class="ficha-sub">' + subConMarca(c, p, [p.codigo], [c.rutaCategoria(p.categoria_id)]) +
       (activo(p) ? '' : ' <span class="etiqueta roja">Inactivo</span>') + '</p>' +
       (usosDe(p).length ? '<p class="ficha-sub" style="margin-top:-6px">' + usosDe(p).map(u => '<span class="etiqueta uso">' + esc(c.nombreUso(u)) + '</span>').join(' ') + '</p>' : '') +
       (suc ? '<div class="ficha-stock ' + (!asig ? 'gris' : (st.get(suc.id + '|' + p.id) || 0) <= 0 ? 'roja' : '') + '"><span>Stock en ' + esc(suc.nombre) +
@@ -2543,7 +2606,7 @@
       (asig ? '<div class="ficha-precios">' +
         precioFila('Precio unidad', ps.precio_unidad, margen(ps.precio_unidad)) +
         precioFila('Precio por mayor', ps.precio_mayor, (n0(ps.cantidad_min_mayor) ? ' <small>desde ' + fmt(ps.cantidad_min_mayor) + '</small>' : '') + margen(ps.precio_mayor)) +
-        precioFila('Precio caja' + (upc > 1 ? ' (' + fmt(upc) + ')' : ''), ps.precio_caja, upc > 1 ? ' <small>= ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' + margen(n0(ps.precio_caja) / upc) : '') +
+        precioFila('Precio caja' + (upc > 1 ? ' (' + fmt(upc) + ')' : ' cerrada'), ps.precio_caja, upc > 1 ? ' <small>= ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' + margen(n0(ps.precio_caja) / upc) : margen(ps.precio_caja)) +
         (!n0(ps.precio_unidad) && !n0(ps.precio_mayor) && !n0(ps.precio_caja) ? '<div class="dato"><span>Precios</span><b class="suave">Sin precio cargado</b></div>' : '') +
         (veCostos() ? '<div class="dato"><span>Precio de adquisición</span><b>' + (costo ? U.bs(redondear(costo, 2)) : '—') + '</b></div>' : '') +
         (n0(ps.stock_minimo) ? '<div class="dato"><span>Stock mínimo</span><b>' + fmt(ps.stock_minimo) + '</b></div>' : '') +
@@ -2575,6 +2638,6 @@
     botones.push({ t: 'Cerrar', clase: 'btn-principal' });
     const f = modalAncho({ titulo: 'Producto · ' + p.codigo, html: html, botones: botones });
     const principal = $('.g-principal', f);
-    $$('.g-miniaturas img', f).forEach(i => { i.onclick = () => { principal.style.visibility = ''; principal.src = i.src; }; });
+    $$('.g-miniaturas img', f).forEach(i => { i.onclick = () => { principal.src = i.src; }; });
   }
 })();
