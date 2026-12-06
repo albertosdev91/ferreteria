@@ -194,3 +194,52 @@ body.f7-sincronizando::before { content: ''; position: fixed; top: 0; left: 0; r
 .cx-tabla .cx-linea { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #34a853; margin-right: 6px; box-shadow: 0 0 0 3px #e6f4ea; }
 .cx-tabla .cx-reciente { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #f2c037; margin-right: 6px; }
 .cx-tabla .cx-fuera { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #c4c7d4; margin-right: 6px; }
+
+/* ===== Fase 7.9: interfaz y organización ===== */
+/* Colores de la empresa: menú = color principal; opción elegida y botones principales = color secundario */
+:root { --menu: var(--azul); --menu-texto: #ffffff; --acento: var(--naranja); --acento-texto: var(--azul); }
+.menu { background: var(--menu); color: var(--menu-texto); }
+.menu a { color: var(--menu-texto); }
+.menu a:not(.activo) { opacity: .9; }
+.menu a:hover { background: rgba(255, 255, 255, .12); opacity: 1; }
+.menu .grupo { color: var(--menu-texto); opacity: .55; }
+.menu .usuario { background: rgba(255, 255, 255, .1); }
+.menu .usuario small { color: var(--menu-texto); opacity: .8; }
+.menu a .fase { background: rgba(255, 255, 255, .14); color: var(--menu-texto); }
+body.f7-menu-claro .menu a:hover { background: rgba(0, 0, 0, .07); }
+body.f7-menu-claro .menu .usuario { background: rgba(0, 0, 0, .06); }
+body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
+.menu a.activo { background: var(--acento); color: var(--acento-texto); opacity: 1; }
+.menu a.activo .fase { background: rgba(0, 0, 0, .12); color: var(--acento-texto); }
+.avatar { background: var(--acento); color: var(--acento-texto); }
+.btn-principal { background: var(--acento); color: var(--acento-texto); }
+.btn-principal:hover { background: var(--acento); filter: brightness(1.07); }
+
+/* "Sin imagen" propio (reemplaza la caja dibujada) */
+.mini::before { width: 100%; height: 100%; opacity: 1; background: no-repeat center / cover url("../img/sin-imagen.svg"); }
+.mini.grande::before { width: 100%; height: 100%; }
+.f7-logo-vista img { object-fit: contain; }
+
+/* Listas por páginas */
+.paginas { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.paginas span { color: var(--suave); font-size: 14px; text-align: center; }
+.paginas span b { color: var(--azul); }
+.paginas small { display: inline-block; }
+
+/* Más ancho de pantalla en PC para que entren 3 a 5 tarjetas por fila */
+.principal { max-width: 1720px; }
+
+/* Buscar: tarjetas en rejilla (PC y tablet); en celular, una por fila */
+@media (min-width: 600px) {
+  .prod-tarjetas.f7-rejilla { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .f7-rejilla .prod-tarjeta { position: relative; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
+  .f7-rejilla .prod-tarjeta .mini.grande { width: 100%; height: 150px; border-radius: 10px; }
+  .f7-rejilla .prod-tarjeta .mini.grande img { object-fit: contain; }
+  .f7-rejilla .prod-stock { position: absolute; top: 14px; right: 14px; z-index: 2; min-width: 64px; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+  .f7-rejilla .prod-stock b { font-size: 19px; }
+  .f7-rejilla .prod-info b { line-height: 1.3; }
+}
+@media (max-width: 599px) {
+  .prod-tarjetas.f7-rejilla { grid-template-columns: 1fr; }
+}
+.prod-info small .bp-marca, .tabla .sub .bp-marca, .ps-cabeza small .bp-marca, .ficha-sub .bp-marca, .fila-sel small .bp-marca, .l-sug small .bp-marca { font-size: 11px; vertical-align: 1px; }
