@@ -10,6 +10,7 @@
  *                         costo, precios, inventario inicial.
  *   #/buscar              Buscar producto y stock (todos los roles), con cámara o lector USB.
  *
+ *  Fase 7.9.1: Buscar → "otras sucursales de la empresa" (nunca el catálogo completo) y caja = total + c/u.
  *  Fase 7.9:
  *   - Listas por PÁGINAS (Anterior / Siguiente) en Catálogo, Productos de la sucursal y Buscar.
  *   - Tarjetas de Buscar en rejilla (3 a 5 por fila en PC, 1 en celular).
@@ -1421,7 +1422,7 @@
               (costos ? '<td class="num">' + (n0(ps.costo_promedio) ? U.bs(redondear(n0(ps.costo_promedio), 2)) : '—') + '</td>' : '') +
               '<td class="num">' + precio(ps.precio_unidad) + '</td>' +
               '<td class="num">' + precio(ps.precio_mayor) + (n0(ps.precio_mayor) && n0(ps.cantidad_min_mayor) ? '<span class="sub">desde ' + fmt(ps.cantidad_min_mayor) + '</span>' : '') + '</td>' +
-              '<td class="num">' + precio(ps.precio_caja) + (n0(ps.precio_caja) && n0(p.unidades_por_caja) > 1 ? '<span class="sub">' + fmt(p.unidades_por_caja) + ' u</span>' : '') + '</td>' +
+              '<td class="num">' + precio(ps.precio_caja) + (n0(ps.precio_caja) && n0(p.unidades_por_caja) > 1 ? '<span class="sub">' + fmt(p.unidades_por_caja) + ' u · ' + U.bs(redondear(n0(ps.precio_caja) / n0(p.unidades_por_caja), 2)) + ' c/u</span>' : '') + '</td>' +
               '<td class="acc"><button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(ps.id) + '">Editar</button></td></tr>';
           }).join('') + '</tbody></table></div>' + barraPaginas(pg, vista.length, 'producto(s)');
       };
@@ -2397,7 +2398,7 @@
       '.barra button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:10px 18px;cursor:pointer;background:#fe9f31;color:#0f132e}' +
       '.hoja{width:216mm;min-height:279mm;margin:14px auto;padding:12mm 11mm;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.15)}' +
       '.cab{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:8px 8px 0 0;background:' + c1 + ';color:' + t1 + '}' +
-      '.cab img{width:56px;height:56px;object-fit:contain;background:#fff;border-radius:8px;padding:3px}' +
+      '.cab img{width:56px;height:56px;object-fit:contain;border-radius:8px;padding:3px}' +
       '.cab .emp{flex:1;min-width:0}.cab b{display:block;font-size:17px}.cab small{display:block;opacity:.85;font-size:11px}' +
       '.cab .suc{text-align:right;font-size:11.5px}.cab .suc b{font-size:13px}' +
       '.linea{height:5px;background:' + c2 + ';border-radius:0 0 8px 8px;margin-bottom:12px}' +
@@ -2441,6 +2442,20 @@
   const fBus = { q: '', todo: false, pagina: 1, categoria: '', marca: '', uso: '', orden: 'AUTO' };
   const ORDEN_BUS = [['AUTO', 'Automático'], ['MAS', 'Más stock primero'], ['MENOS', 'Menos stock primero'], ['NUEVO', 'Nuevo stock primero'], ['NOMBRE', 'Nombre (A-Z)']];
 
+  /** Fase 7.9.1: precios en la tarjeta. Caja cerrada: total de la caja = precio por unidad. */
+  function preciosTarjeta(p, ps) {
+    const upc = n0(p.unidades_por_caja);
+    const pu = n0(ps.precio_unidad), pm = n0(ps.precio_mayor), pc = n0(ps.precio_caja);
+    if (!pu && !pm && !pc) return '<span class="prod-precios"><span class="suave">Sin precio</span></span>';
+    return '<span class="prod-precios">' +
+      (pu ? '<span>Unidad <b>' + U.bs(pu) + '</b></span>' : '') +
+      (pm ? '<span>Mayor <b>' + U.bs(pm) + '</b>' + (n0(ps.cantidad_min_mayor) ? ' (' + fmt(ps.cantidad_min_mayor) + '+)' : '') + '</span>' : '') +
+      (pc ? (upc > 1
+        ? '<span class="pc-caja">Caja de ' + fmt(upc) + ' <b>' + U.bs(pc) + '</b> = <b>' + U.bs(redondear(pc / upc, 2)) + '</b> c/u</span>'
+        : '<span class="pc-caja">Caja cerrada <b>' + U.bs(pc) + '</b> c/u</span>') : '') +
+      '</span>';
+  }
+
   App.pantalla('buscar', {
     refrescar: true,
     async render(el) {
@@ -2452,6 +2467,19 @@
       const stock = suc ? await stocks(suc.id) : new Map();
       const ing = suc ? await ingresos(suc.id) : new Map();
       const diasNuevo = await diasNuevoStock(suc && suc.empresa_id);
+      // Fase 7.9.1: "toda la empresa" = productos asignados en las OTRAS sucursales de la empresa (con sus precios).
+      // Nunca el catálogo general completo (ahí no hay precios).
+      const empresa = ctx.empresa || null;
+      const sucsEmp = empresa ? (await Datos.listar('SUCURSALES', x => activo(x) && mismo(x.empresa_id, empresa.id))) : [];
+      const nomSuc = new Map(sucsEmp.map(x => [String(x.id), x.nombre]));
+      const stTodas = await stocks();
+      const enOtra = new Map();      // producto_id → { ps, suc, stock } (la otra sucursal con precio y más stock)
+      (await Datos.listar('PRODUCTOS_SUCURSAL', x => activo(x) && nomSuc.has(String(x.sucursal_id)) && (!suc || !mismo(x.sucursal_id, suc.id)))).forEach(x => {
+        const k = String(x.producto_id);
+        const o = { ps: x, suc: String(x.sucursal_id), stock: stTodas.get(x.sucursal_id + '|' + x.producto_id) || 0, precio: n0(x.precio_unidad) > 0 || n0(x.precio_caja) > 0 || n0(x.precio_mayor) > 0 };
+        const ya = enOtra.get(k);
+        if (!ya || (o.precio && !ya.precio) || (o.precio === ya.precio && o.stock > ya.stock)) enOtra.set(k, o);
+      });
       const todo = !suc || fBus.todo;
 
       raiz.innerHTML =
@@ -2466,7 +2494,7 @@
         (suc ? '<div class="campo corto"><label for="bOrden">Ordenar</label>' + lista('bOrden', ORDEN_BUS, fBus.orden) + '</div>' : '') +
         (fBus.categoria || fBus.uso ? '<button class="btn btn-borde" data-acc="limpiar">Quitar filtros</button>' : '') + '</div>' +
         (suc ? '<label class="check chico" style="margin:-4px 0 14px"><input type="checkbox" id="bTodo"' + (fBus.todo ? ' checked' : '') + '>' +
-          '<span>Incluir productos del catálogo que no están en esta sucursal</span></label>' : '') +
+          '<span>Incluir productos de las otras sucursales de ' + esc(empresa ? empresa.nombre : 'la empresa') + '</span></label>' : '') +
         '<div id="bRes"></div>';
       const iQ = $('#bQ', raiz);
       Escaner.boton(iQ, { enter: true, titulo: 'Escanee el producto' });
@@ -2480,7 +2508,8 @@
             (Escaner.soportado() ? '' : '<p class="nota">En este navegador la cámara no lee códigos: use un lector USB o escriba el código.</p>') + '</div>';
           return;
         }
-        const ids = todo ? null : new Set(Array.from(asignados.values()).filter(activo).map(x => String(x.producto_id)));
+        const ids = new Set(Array.from(asignados.values()).filter(activo).map(x => String(x.producto_id)));
+        if (todo) enOtra.forEach((v, k) => ids.add(k));
         let lista2 = await buscar(fBus.q, { ids: ids, uso: fBus.uso, categorias: fBus.categoria ? descendientes(c, fBus.categoria) : null });
         // Orden: "Automático" = por relevancia si se escribió algo; si no, más stock primero
         const orden = fBus.orden === 'AUTO' ? (txt(fBus.q) ? '' : 'MAS') : fBus.orden;
@@ -2492,8 +2521,8 @@
         if (!lista2.length) {
           const cod = codigoLimpio(fBus.q);
           cont.innerHTML = vacio('search', (txt(fBus.q) ? 'No se encontró «' + esc(fBus.q) + '»' : 'Ningún producto con esos filtros') +
-            (hayFiltro && txt(fBus.q) ? ' con los filtros elegidos' : '') + (todo ? '.' : ' en esta sucursal.'),
-            (!todo ? '<button class="btn btn-borde" data-acc="todo" style="margin-top:12px">Buscar en todo el catálogo</button> ' : '') +
+            (hayFiltro && txt(fBus.q) ? ' con los filtros elegidos' : '') + (todo ? ' en la empresa.' : ' en esta sucursal.'),
+            (!todo && enOtra.size ? '<button class="btn btn-borde" data-acc="todo" style="margin-top:12px">Buscar en las otras sucursales de la empresa</button> ' : '') +
             (editaCatalogo() && cod && !/\s/.test(txt(fBus.q)) ? '<button class="btn btn-principal" data-acc="crear" data-cod="' + esc(cod) + '" style="margin-top:12px">' +
               icoX('mas') + 'Crear producto con este código</button>' : ''));
           return;
@@ -2503,21 +2532,21 @@
         const mostrar = lista2.slice(pg.ini, pg.fin);
         cont.innerHTML = (pg.paginas > 1 ? barraPaginas(pg, lista2.length, 'producto(s)') : '') +
           '<div class="prod-tarjetas f7-rejilla">' + mostrar.map(p => {
-          const ps = asignados.get(String(p.id));
-          const asig = activo(ps);
-          const s = stock.get(String(p.id)) || 0;
-          const min = asig ? n0(ps.stock_minimo) : 0;
-          const clase = !asig ? 'gris' : s <= 0 ? 'roja' : min > 0 && s <= min ? 'amarilla' : 'verde';
-          const simbolo = !asig ? '' : s <= 0 ? '⊘ ' : min > 0 && s <= min ? '⚠ ' : '';
-          return '<button class="prod-tarjeta" data-acc="ver" data-id="' + esc(p.id) + '">' + miniatura(p, c, 'grande') +
-            '<span class="prod-info"><b>' + esc(p.nombre) + (asig && esNuevo(ing.get(String(p.id)), diasNuevo) ? ETQ_NUEVO : '') + '</b>' +
+          const psAqui = asignados.get(String(p.id));
+          const aqui = activo(psAqui);
+          const otra = !aqui ? enOtra.get(String(p.id)) : null;     // Fase 7.9.1: producto de otra sucursal de la empresa
+          const ps = aqui ? psAqui : otra ? otra.ps : null;
+          const s = aqui ? (stock.get(String(p.id)) || 0) : otra ? otra.stock : 0;
+          const min = ps ? n0(ps.stock_minimo) : 0;
+          const clase = !ps ? 'gris' : s <= 0 ? 'roja' : min > 0 && s <= min ? 'amarilla' : 'verde';
+          const simbolo = !ps ? '' : s <= 0 ? '⊘ ' : min > 0 && s <= min ? '⚠ ' : '';
+          return '<button class="prod-tarjeta' + (otra ? ' otra-suc' : '') + '" data-acc="ver" data-id="' + esc(p.id) + '">' + miniatura(p, c, 'grande') +
+            '<span class="prod-info"><b>' + esc(p.nombre) + (aqui && esNuevo(ing.get(String(p.id)), diasNuevo) ? ETQ_NUEVO : '') + '</b>' +
             '<small>' + subConMarca(c, p, [p.codigo]) + '</small>' +
-            (asig && txt(ps.ubicacion) ? '<small>📍 ' + esc(ps.ubicacion) + '</small>' : '') +
-            (asig ? '<span class="prod-precios">' + (n0(ps.precio_unidad) ? '<span>Unidad <b>' + U.bs(ps.precio_unidad) + '</b></span>' : '<span class="suave">Sin precio</span>') +
-              (n0(ps.precio_mayor) ? '<span>Mayor <b>' + U.bs(ps.precio_mayor) + '</b>' + (n0(ps.cantidad_min_mayor) ? ' (' + fmt(ps.cantidad_min_mayor) + '+)' : '') + '</span>' : '') +
-              (n0(ps.precio_caja) ? '<span>Caja <b>' + U.bs(ps.precio_caja) + '</b></span>' : '') + '</span>'
-              : suc ? '<small class="txt-rojo">No asignado a esta sucursal</small>' : '') + '</span>' +
-            (suc ? '<span class="prod-stock ' + clase + '"><b>' + simbolo + (asig ? fmt(s) : '—') + '</b><small>' + esc(p.unidad || 'UND') + '</small></span>' : '') +
+            (otra ? '<small class="otra-etq">En ' + esc(nomSuc.get(otra.suc) || 'otra sucursal') + ' · con sus precios</small>' : '') +
+            (ps && txt(ps.ubicacion) ? '<small>📍 ' + esc(ps.ubicacion) + '</small>' : '') +
+            (ps ? preciosTarjeta(p, ps) : '') + '</span>' +
+            (suc || otra ? '<span class="prod-stock ' + clase + '"><b>' + simbolo + (ps ? fmt(s) : '—') + '</b><small>' + esc(p.unidad || 'UND') + '</small></span>' : '') +
             '</button>';
         }).join('') + '</div>' + barraPaginas(pg, lista2.length, 'producto(s)');
       };
