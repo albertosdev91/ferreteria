@@ -1649,7 +1649,7 @@
         d.det.forEach(x => {
           const p = x.producto_id ? c.porId.get(String(x.producto_id)) : null;
           const u = p ? Catalogo.imagen(p, c) : '';
-          if (u && u !== sinImg) d.imagenes.set(String(x.id), u);
+          if (u && u !== sinImg && u !== Catalogo.SIN_IMAGEN) d.imagenes.set(String(x.id), u);
         });
       }
       const html = documentoVenta(d);
