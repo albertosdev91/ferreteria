@@ -4,7 +4,7 @@
  * Sin internet: usa la copia guardada.
  * Al publicar una fase nueva, cambie VERSION y agregue los archivos nuevos a ARCHIVOS.
  */
-const VERSION = 'ferreteria-v7.9.2';
+const VERSION = 'ferreteria-v7.10.0';
 const IMAGENES = 'ferreteria-imagenes';    // Fase 7.9: fotos ya vistas (se conservan entre versiones)
 const MAX_IMAGENES = 600;
 const ARCHIVOS = [
@@ -30,6 +30,8 @@ const ARCHIVOS = [
   './js/fase7-marcas.js',
   './js/fase7-red.js',
   './js/fase7-interfaz.js',
+  './js/fase7-pdf.js',
+  './js/lib/pdf-lib.min.js',
   './img/sin-imagen.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
