@@ -4,7 +4,7 @@
  * Sin internet: usa la copia guardada.
  * Al publicar una fase nueva, cambie VERSION y agregue los archivos nuevos a ARCHIVOS.
  */
-const VERSION = 'ferreteria-v7.7.0';
+const VERSION = 'ferreteria-v7.8.0';
 const ARCHIVOS = [
   './',
   './index.html',
@@ -26,6 +26,7 @@ const ARCHIVOS = [
   './js/fase6-importaciones.js',
   './js/fase7-ventas.js',
   './js/fase7-marcas.js',
+  './js/fase7-red.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'
