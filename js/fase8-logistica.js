@@ -212,11 +212,12 @@
             texto: nomSuc(t.sucursal_destino_id) + ' registró el traspaso ' + t.numero + ' desde ' + nomSuc(t.sucursal_origen_id) });
         }
         if (t.tipo !== 'DIRECTO' && t.estado === 'RECIBIDO' && mismo(t.enviado_por, me) && (txt(t.obs_recepcion) || t.diferencias === 'SI') && !t.obs_leida_por) {
-          r.push({ id: 'O' + t.id, tipo: 'OBSERVACION', traspaso: t.id, pantalla: 'traspasos',
+          r.push({ id: 'O' + t.id, tipo: 'OBSERVACION', traspaso: t.id, pedido: t.pedido_id || '', pantalla: t.pedido_id ? 'pedidos' : 'traspasos',
             texto: 'El envío ' + t.numero + ' llegó ' + (t.diferencias === 'SI' ? 'con diferencias' : 'con una observación') + ' a ' + nomSuc(t.sucursal_destino_id) });
         }
         if (esAdmin() && t.diferencias === 'SI' && t.diferencias_resueltas !== 'SI' && t.estado === 'RECIBIDO') {
-          r.push({ id: 'F' + t.id, tipo: 'DIFERENCIA', traspaso: t.id, pantalla: 'traspasos', texto: 'Resolver las diferencias del envío ' + t.numero });
+          r.push({ id: 'F' + t.id, tipo: 'DIFERENCIA', traspaso: t.id, pedido: t.pedido_id || '', pantalla: t.pedido_id ? 'pedidos' : 'traspasos',
+            texto: 'Resolver las diferencias del envío ' + t.numero });
         }
       });
     }
@@ -373,7 +374,8 @@
   // ============================================================
   const fPed = { empresaId: '', sucursalId: '', vista: 'TODOS', buscar: '', limite: 50 };
   const VISTAS_PED = [['ATENDER', 'Por atender (me piden)'], ['ALISTANDO', 'Alistando'], ['CAMINO', 'En camino (hacia mi sucursal)'],
-    ['MIOS', 'Pedidos de mi sucursal'], ['CERRADOS', 'Recibidos / rechazados'], ['TODOS', 'Todos']];
+    ['MIOS', 'Pedidos de mi sucursal'], ['AVISOS', 'Enviados que llegaron con observación'], ['DIFERENCIAS', 'Con diferencias por resolver'],
+    ['CERRADOS', 'Recibidos / rechazados'], ['TODOS', 'Todos']];
 
   App.pantalla('pedidos', {
     refrescar: true,
@@ -391,7 +393,15 @@
       const pend = await pendientesDe('PEDIDOS');
       const pide = p => filtroIds.has(String(p.sucursal_solicita_id)), atiende = p => filtroIds.has(String(p.sucursal_atiende_id));
       const peds = L.peds.filter(p => pide(p) || atiende(p));
+      // 8.3: el envío (traspaso) de cada pedido se maneja aquí: observaciones y diferencias de la recepción
+      const envioDe = new Map();
+      L.trps.filter(t => t.pedido_id && !anulado(t)).forEach(t => { if (!envioDe.has(String(t.pedido_id))) envioDe.set(String(t.pedido_id), t); });
+      const envio = p => envioDe.get(String(p.id));
+      const conAviso = p => { const t = envio(p); return !!t && t.estado === 'RECIBIDO' && atiende(p) && (txt(t.obs_recepcion) || t.diferencias === 'SI') && !t.obs_leida_por; };
+      const conDif = p => { const t = envio(p); return !!t && t.estado === 'RECIBIDO' && t.diferencias === 'SI' && t.diferencias_resueltas !== 'SI'; };
       const cuenta = {
+        AVISOS: peds.filter(conAviso),
+        DIFERENCIAS: peds.filter(conDif),
         ATENDER: peds.filter(p => atiende(p) && p.estado === 'PENDIENTE'),
         ALISTANDO: peds.filter(p => atiende(p) && p.estado === 'ACEPTADO'),
         CAMINO: peds.filter(p => pide(p) && p.estado === 'ENVIADO'),
@@ -405,7 +415,9 @@
         '<div class="acciones-fila"><button class="btn btn-principal" data-acc="nuevo">' + ic('mas') + 'Nuevo pedido</button></div></div>' +
         '<div class="tiles">' + tile('ATENDER', 'Por atender' + (urgAt ? ' · ' + urgAt + ' urgente(s)' : ''), cuenta.ATENDER.length, urgAt ? 'roja' : cuenta.ATENDER.length ? 'amarilla' : '') +
         tile('ALISTANDO', 'Alistando', cuenta.ALISTANDO.length) + tile('CAMINO', 'En camino hacia aquí', cuenta.CAMINO.length, cuenta.CAMINO.length ? 'verde' : '') +
-        tile('MIOS', 'Pedidos de mi sucursal abiertos', cuenta.MIOS.length) + '</div>' +
+        tile('MIOS', 'Pedidos de mi sucursal abiertos', cuenta.MIOS.length) +
+        (cuenta.AVISOS.length ? tile('AVISOS', 'Llegaron con observación', cuenta.AVISOS.length, 'amarilla') : '') +
+        (cuenta.DIFERENCIAS.length && esAdmin() ? tile('DIFERENCIAS', 'Diferencias por resolver', cuenta.DIFERENCIAS.length, 'roja') : '') + '</div>' +
         '<div class="filtros">' +
         (rol() === AG && a.empresas.length > 1 ? '<div class="campo corto"><label for="pdEmp">Empresa</label>' + lista('pdEmp', a.empresas.map(e => [e.id, e.nombre]), fPed.empresaId) + '</div>' : '') +
         (misSucs.length > 1 ? '<div class="campo corto"><label for="pdSuc">Mi sucursal</label>' + lista('pdSuc', [['', 'Todas']].concat(misSucs.map(s => [s.id, nomSuc(s.id)])), fPed.sucursalId) + '</div>' : '') +
@@ -438,7 +450,9 @@
               '<td>' + esc(fechaHora(p.fecha || p.creado_en)) + (p.fecha_requerida ? '<span class="sub">Para el ' + fechaTxt(p.fecha_requerida) + '</span>' : '') + '</td>' +
               '<td>' + esc(nomSuc(p.sucursal_solicita_id)) + '<span class="sub">' + esc(nomU(p.creado_por)) + '</span></td><td class="f8-flecha">→</td>' +
               '<td>' + esc(nomSuc(p.sucursal_atiende_id)) + '</td><td>' + esc(nomU(p.asignado_a) || '—') + (mio ? ' <span class="etiqueta verde">Usted</span>' : '') + '</td>' +
-              '<td class="num">' + det.length + '</td><td>' + etqPedido(p, det) + etqUrgente(p) + '</td></tr>';
+              '<td class="num">' + det.length + '</td><td>' + etqPedido(p, det) + etqUrgente(p) +
+              (conDif(p) ? ' <span class="etiqueta roja">Con diferencias</span>' : envio(p) && envio(p).diferencias === 'SI' ? ' <span class="etiqueta">Diferencias resueltas</span>' : '') +
+              (conAviso(p) ? ' <span class="etiqueta amarilla">Aviso</span>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' + (vista.length - mostrar.length) + ')</button></div>' : '');
       };
@@ -1169,8 +1183,8 @@
   //  PANTALLA: TRASPASOS
   // ============================================================
   const fTrp = { empresaId: '', sucursalId: '', vista: 'TODOS', buscar: '', limite: 50 };
-  const VISTAS_TRP = [['AQUI', 'En camino hacia mi sucursal'], ['ALLA', 'Enviados en camino'], ['AVISOS', 'Avisos sin leer'],
-    ['DIFERENCIAS', 'Con diferencias por resolver'], ['DIRECTOS', 'Traspasos directos'], ['TODOS', 'Todos']];
+  // 8.3: Traspasos = solo traspasos DIRECTOS. El envío de un pedido se ve, se recibe y se resuelve en Pedidos.
+  const VISTAS_TRP = [['AVISOS', 'Avisos sin leer'], ['MES', 'Este mes'], ['ANULADOS', 'Anulados'], ['TODOS', 'Todos']];
 
   App.pantalla('traspasos', {
     refrescar: true,
@@ -1188,22 +1202,19 @@
       const pend = await pendientesDe('TRASPASOS');
       const peds = new Map(L.peds.map(p => [String(p.id), p]));
       const me = yo();
-      const trps = L.trps.filter(t => ids.has(String(t.sucursal_origen_id)) || ids.has(String(t.sucursal_destino_id)));
+      const trps = L.trps.filter(t => t.tipo === 'DIRECTO' && (ids.has(String(t.sucursal_origen_id)) || ids.has(String(t.sucursal_destino_id))));
+      const mes = U.ahoraISO().slice(0, 7);
       const grupos = {
-        AQUI: trps.filter(t => t.estado === 'EN_CAMINO' && ids.has(String(t.sucursal_destino_id))),
-        ALLA: trps.filter(t => t.estado === 'EN_CAMINO' && ids.has(String(t.sucursal_origen_id))),
-        AVISOS: trps.filter(t => !anulado(t) && ((t.tipo === 'DIRECTO' && ids.has(String(t.sucursal_origen_id)) && !mismo(t.creado_por, me) && !t.aviso_leido_por) ||
-          (t.tipo !== 'DIRECTO' && t.estado === 'RECIBIDO' && ids.has(String(t.sucursal_origen_id)) && (txt(t.obs_recepcion) || t.diferencias === 'SI') && !t.obs_leida_por))),
-        DIFERENCIAS: trps.filter(t => t.estado === 'RECIBIDO' && t.diferencias === 'SI' && t.diferencias_resueltas !== 'SI'),
-        DIRECTOS: trps.filter(t => t.tipo === 'DIRECTO')
+        AVISOS: trps.filter(t => !anulado(t) && ids.has(String(t.sucursal_origen_id)) && !mismo(t.creado_por, me) && !t.aviso_leido_por),
+        MES: trps.filter(t => !anulado(t) && String(t.fecha_envio || t.creado_en).slice(0, 7) === mes),
+        ANULADOS: trps.filter(anulado)
       };
       const tile = (v, tt, n, clase) => '<button class="tarjeta tile' + (fTrp.vista === v ? ' elegida' : '') + '" data-vista="' + v + '"><span>' + tt + '</span><b class="cifra' + (clase ? ' ' + clase : '') + '">' + n + '</b></button>';
-      raiz.innerHTML = '<div class="titulo"><div><h1>Traspasos</h1><p>Envíos de los pedidos y traspasos directos entre sucursales de la empresa. ' +
-        'Un <b>traspaso directo</b> (lo que se pidió por llamada) es inmediato: sale del origen y entra al destino al registrarlo.</p></div>' +
+      raiz.innerHTML = '<div class="titulo"><div><h1>Traspasos</h1><p>Traspasos <b>directos</b> entre sucursales de la empresa: un administrador elige de dónde sale y a dónde entra, ' +
+        'y es inmediato (sale y entra al registrarlo). Los envíos de los <b>pedidos</b> se ven y se reciben en <a href="#/pedidos">Pedidos</a>.</p></div>' +
         (esAdmin() ? '<div class="acciones-fila"><button class="btn btn-principal" data-acc="directo">' + ic('mas') + 'Traspaso directo</button></div>' : '') + '</div>' +
-        '<div class="tiles">' + tile('AQUI', 'En camino hacia aquí', grupos.AQUI.length, grupos.AQUI.length ? 'verde' : '') +
-        tile('ALLA', 'Enviados en camino', grupos.ALLA.length) + tile('AVISOS', 'Avisos sin leer', grupos.AVISOS.length, grupos.AVISOS.length ? 'amarilla' : '') +
-        tile('DIFERENCIAS', 'Diferencias por resolver', grupos.DIFERENCIAS.length, grupos.DIFERENCIAS.length ? 'roja' : '') + '</div>' +
+        '<div class="tiles">' + tile('AVISOS', 'Avisos sin leer (salió de mi sucursal)', grupos.AVISOS.length, grupos.AVISOS.length ? 'amarilla' : '') +
+        tile('MES', 'Traspasos de este mes', grupos.MES.length) + tile('TODOS', 'Todos', trps.length) + '</div>' +
         '<div class="filtros">' +
         (rol() === AG && a.empresas.length > 1 ? '<div class="campo corto"><label for="tpEmp">Empresa</label>' + lista('tpEmp', a.empresas.map(e => [e.id, e.nombre]), fTrp.empresaId) + '</div>' : '') +
         (misSucs.length > 1 ? '<div class="campo corto"><label for="tpSuc">Mi sucursal</label>' + lista('tpSuc', [['', 'Todas']].concat(misSucs.map(s => [s.id, nomSuc(s.id)])), fTrp.sucursalId) + '</div>' : '') +
@@ -1215,11 +1226,11 @@
         const vista = (fTrp.vista === 'TODOS' ? trps : grupos[fTrp.vista] || trps).filter(t => !pal.length ||
           pal.every(w => norm([t.numero, nomSuc(t.sucursal_origen_id), nomSuc(t.sucursal_destino_id), nomU(t.enviado_por), nomU(t.recibido_por), (peds.get(String(t.pedido_id)) || {}).numero].join(' ')).indexOf(w) >= 0));
         const cont = $('#tpLista', raiz);
-        if (!trps.length) { cont.innerHTML = vacio('swap', '<b>Todavía no hay traspasos.</b>' + (esAdmin() ? '' : '<br>Se crean al enviar un pedido.')); return; }
+        if (!trps.length) { cont.innerHTML = vacio('swap', '<b>Todavía no hay traspasos directos.</b>' + (esAdmin() ? '' : '<br>Los registra un administrador.')); return; }
         if (!vista.length) { cont.innerHTML = vacio('search', 'Ningún traspaso en esta vista.'); return; }
         const mostrar = vista.slice(0, fTrp.limite);
-        cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Número</th><th>Enviado</th><th>De</th><th></th><th>A</th><th>Origen</th>' +
-          '<th class="num">Productos</th><th>Recibido</th><th>Estado</th></tr></thead><tbody>' +
+        cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Número</th><th>Fecha</th><th>Sale de</th><th></th><th>Entra a</th>' +
+          '<th class="num">Productos</th><th>Observación</th><th>Estado</th></tr></thead><tbody>' +
           mostrar.map(t => {
             const det = L.trpDet.get(String(t.id)) || [];
             const ped = peds.get(String(t.pedido_id));
@@ -1228,10 +1239,9 @@
               (avisoMio ? ' <span class="etiqueta amarilla">Aviso</span>' : '') + '</td>' +
               '<td>' + esc(fechaHora(t.fecha_envio || t.creado_en)) + '<span class="sub">' + esc(nomU(t.enviado_por)) + '</span></td>' +
               '<td>' + esc(nomSuc(t.sucursal_origen_id)) + '</td><td class="f8-flecha">→</td><td>' + esc(nomSuc(t.sucursal_destino_id)) + '</td>' +
-              '<td>' + (t.tipo === 'DIRECTO' ? 'Directo' : ped ? 'Pedido <span class="mono">' + esc(ped.numero) + '</span>' : 'Pedido') + '</td>' +
               '<td class="num">' + det.filter(d => n0(d.cantidad_enviada) > 0).length + '</td>' +
-              '<td>' + (t.fecha_recepcion && t.estado === 'RECIBIDO' ? esc(fechaHora(t.fecha_recepcion)) + '<span class="sub">' + esc(nomU(t.recibido_por)) + '</span>' : '—') + '</td>' +
-              '<td>' + etqTraspaso(t) + '</td></tr>';
+              '<td>' + (txt(t.observacion) ? esc(txt(t.observacion).slice(0, 60)) : '<span class="suave">—</span>') + '</td>' +
+              '<td>' + etq(EST_TRP, t.estado) + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más (' + (vista.length - mostrar.length) + ')</button></div>' : '');
       };
