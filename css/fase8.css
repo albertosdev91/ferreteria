@@ -117,3 +117,7 @@
   .f8-tabla-envio tr { border-radius: 10px; margin-bottom: 6px; }
   .f8-progreso { margin-left: 0; width: 100%; }
 }
+
+/* ===== Fase 8.2: traspaso directo, botón para intercambiar origen y destino ===== */
+.f8-cambiar { align-self: end; margin-bottom: 14px; min-width: 44px; font-size: 18px; font-weight: 700; }
+@media (max-width: 640px) { .f8-cambiar { justify-self: center; margin: -4px 0 4px; transform: rotate(90deg); } }
