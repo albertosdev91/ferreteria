@@ -16,7 +16,10 @@
  *  la papelera de Drive (servidor 2.22.1, acción "imagenesPendientes").
  *
  *  F7Editor.proponer({ accion: 'CREAR'|'EDITAR'|'ESTADO', registro_id, resumen, registros: [{ tabla, fila }] })
- *  F7Editor.panel(contenedor)   → panel en Catálogo general
+ *  F7Editor.panel(contenedor)   → panel en Catálogo general (7.11.3: el editor ve sus 3 últimos cambios;
+ *                                 el administrador hasta 5 por aprobar; el resto en el historial)
+ *  F7Editor.historial()         → todos los cambios con filtros: fechas, estado (en espera, aprobados,
+ *                                 rechazados, cancelados), editor (solo administradores) y producto
  *  F7Editor.ver(cambio)         → ventana de revisión
  *  F7Editor.pendientes()        → cantidad por aprobar (para Inicio)
  * ============================================================
@@ -98,25 +101,112 @@
       const hace30 = Date.now() - 30 * 86400000;
       lista = todos.filter(x => mismo(x.creado_por, yo) && (x.estado === 'PENDIENTE' || Date.parse(x.revisado_en || x.actualizado_en || x.creado_en) > hace30)).slice(0, 15);
     }
-    if (!lista.length) { cont.innerHTML = ''; return; }
+    // 7.11.3: el editor ve solo sus 3 últimos (el resto en "Ver todos mis cambios"); el administrador hasta 5 por aprobar
+    const propios = esAdmin() ? [] : todos.filter(x => mismo(x.creado_por, yo));
+    if (esAdmin() && !lista.length) {   // nada por aprobar: solo el acceso al historial (si hay cambios)
+      cont.innerHTML = todos.length ? '<div class="ed-panel-mini"><button type="button" class="btn btn-borde btn-chico" data-ed-historial>' + ico('book') +
+        'Historial de cambios del editor</button></div>' : '';
+      cont.onclick = ev => { if (ev.target.closest('[data-ed-historial]')) { ev.stopPropagation(); historial(); } };
+      return;
+    }
+    if (!esAdmin() && !propios.length) { cont.innerHTML = ''; return; }
+    const max = esAdmin() ? 5 : 3;
+    const visibles = esAdmin() ? lista.slice(0, max) : propios.slice(0, max);
     const titulo = esAdmin() ? 'Cambios del catálogo por aprobar (' + lista.length + ')' : 'Mis cambios enviados';
-    cont.innerHTML = '<div class="tarjeta pa-panel ed-panel" style="margin-bottom:14px"><h3>' + ico('book') + esc(titulo) + '</h3>' +
-      (esAdmin() ? '<p class="nota" style="margin:0 0 8px">Los propone el <b>Editor del catálogo</b>. Revise cada uno y apruébelo o rechácelo.</p>' : '') +
-      '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Fecha</th>' + (esAdmin() ? '<th>Editor</th>' : '') +
-      '<th>Tipo</th><th>Producto</th><th>Estado</th><th></th></tr></thead><tbody>' +
-      lista.map(x => '<tr class="clic" data-cambio="' + esc(x.id) + '"><td>' + esc(U.fechaCorta(x.creado_en)) + '</td>' +
-        (esAdmin() ? '<td>' + esc(nom(x.creado_por)) + '</td>' : '') +
-        '<td>' + esc(ACCION[x.accion] || x.accion) + '</td><td><b>' + esc(x.resumen) + '</b>' + textoCambios(x) +
-        (x.estado === 'RECHAZADO' && x.motivo_rechazo ? '<span class="sub txt-rojo">Motivo: ' + esc(x.motivo_rechazo) + '</span>' : '') + '</td>' +
-        '<td>' + etqEstado(x.estado) + '</td><td class="acc"><button type="button" class="btn btn-chico ' + (esAdmin() ? 'btn-principal' : 'btn-borde') +
-        '" data-cambio="' + esc(x.id) + '">' + (esAdmin() ? 'Revisar' : 'Ver') + '</button></td></tr>').join('') + '</tbody></table></div></div>';
+    const enEspera = propios.filter(x => x.estado === 'PENDIENTE').length;
+    const btnTodos = esAdmin()
+      ? '<button type="button" class="btn btn-borde btn-chico" data-ed-historial>' + ico('book') + (lista.length > max ? 'Ver los ' + lista.length + ' por aprobar' : 'Historial de cambios') + '</button>'
+      : '<button type="button" class="btn btn-borde btn-chico" data-ed-historial>' + ico('book') + 'Ver todos mis cambios (' + propios.length + ')</button>';
+    cont.innerHTML = '<div class="tarjeta pa-panel ed-panel" style="margin-bottom:14px"><div class="ed-panel-cab"><h3>' + ico('book') + esc(titulo) + '</h3>' + btnTodos + '</div>' +
+      (esAdmin() ? '<p class="nota" style="margin:0 0 8px">Los propone el <b>Editor del catálogo</b>. Revise cada uno y apruébelo o rechácelo.</p>'
+        : '<p class="nota" style="margin:0 0 8px">Últimos ' + visibles.length + ' de ' + propios.length + (enEspera ? ' · <b>' + enEspera + ' en espera de aprobación</b>' : '') + '</p>') +
+      tablaCambios(visibles, nom, esAdmin()) + '</div>';
     cont.onclick = ev => {
+      if (ev.target.closest('[data-ed-historial]')) { ev.stopPropagation(); historial(); return; }
       const b = ev.target.closest('[data-cambio]');
       if (!b) return;
       ev.stopPropagation();
-      const x = lista.find(y => mismo(y.id, b.dataset.cambio));
+      const x = todos.find(y => mismo(y.id, b.dataset.cambio));
       if (x) ver(x);
     };
+  }
+
+  /** Tabla de cambios (panel e historial). */
+  function tablaCambios(lista, nom, conEditor, conRevision) {
+    if (!lista.length) return '<p class="vacio-txt" style="margin:10px 0">No hay cambios con esos filtros.</p>';
+    return '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Fecha</th>' + (conEditor ? '<th>Editor</th>' : '') +
+      '<th>Tipo</th><th>Producto</th><th>Estado</th>' + (conRevision ? '<th>Revisado</th>' : '') + '<th></th></tr></thead><tbody>' +
+      lista.map(x => '<tr class="clic" data-cambio="' + esc(x.id) + '"><td>' + esc(U.fechaCorta(x.creado_en)) + '</td>' +
+        (conEditor ? '<td>' + esc(nom(x.creado_por)) + '</td>' : '') +
+        '<td>' + esc(ACCION[x.accion] || x.accion) + '</td><td><b>' + esc(x.resumen) + '</b>' + textoCambios(x) +
+        (x.estado === 'RECHAZADO' && x.motivo_rechazo ? '<span class="sub txt-rojo">Motivo: ' + esc(x.motivo_rechazo) + '</span>' : '') + '</td>' +
+        '<td>' + etqEstado(x.estado) + '</td>' +
+        (conRevision ? '<td>' + (x.revisado_en ? esc(U.fechaCorta(x.revisado_en)) + '<span class="sub">' + esc(nom(x.revisado_por)) + '</span>' : '—') + '</td>' : '') +
+        '<td class="acc"><button type="button" class="btn btn-chico ' + (esAdmin() && x.estado === 'PENDIENTE' ? 'btn-principal' : 'btn-borde') +
+        '" data-cambio="' + esc(x.id) + '">' + (esAdmin() && x.estado === 'PENDIENTE' ? 'Revisar' : 'Ver') + '</button></td></tr>').join('') + '</tbody></table></div>';
+  }
+
+  // ============================================================
+  //  7.11.3: HISTORIAL — todos los cambios con filtros (fechas, estado, editor)
+  // ============================================================
+  const diaLocal = iso => String(iso || '').slice(0, 10);   // las fechas se guardan con hora de Bolivia (…-04:00)
+  const hoyTxt = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const menosDias = (txtFecha, n) => { const d = new Date(txtFecha + 'T12:00:00'); d.setDate(d.getDate() - n); return d.getFullYear() + '-' +
+    String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+  async function historial() {
+    const nom = await nombres();
+    const yo = Sesion.actual.usuario_id;
+    const admin = esAdmin();
+    const base = (await Datos.listar('CAMBIOS_CATALOGO')).filter(x => admin || mismo(x.creado_por, yo))
+      .sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
+    const editores = admin ? Array.from(new Set(base.map(x => String(x.creado_por)))).map(id => [id, nom(id) || id]).sort((a, b) => a[1].localeCompare(b[1], 'es')) : [];
+    const hoy = hoyTxt();
+    const estados = [['', 'Todos'], ['PENDIENTE', 'En espera'], ['APROBADO', 'Aprobados'], ['RECHAZADO', 'Rechazados'], ['CANCELADO', 'Cancelados']];
+    const html = '<div class="ed-filtros">' +
+      '<label>Desde<input type="date" class="entrada" id="edDesde" value="' + menosDias(hoy, 30) + '" max="' + hoy + '"></label>' +
+      '<label>Hasta<input type="date" class="entrada" id="edHasta" value="' + hoy + '" max="' + hoy + '"></label>' +
+      '<label>Rango<select class="entrada" id="edRango"><option value="30">Últimos 30 días</option><option value="7">Últimos 7 días</option>' +
+        '<option value="90">Últimos 3 meses</option><option value="365">Último año</option><option value="todo">Todo</option><option value="">Elegir fechas</option></select></label>' +
+      (admin ? '<label>Editor<select class="entrada" id="edEditor"><option value="">Todos</option>' +
+        editores.map(e => '<option value="' + esc(e[0]) + '">' + esc(e[1]) + '</option>').join('') + '</select></label>' : '') +
+      '<label class="ed-buscar">Producto<input type="search" class="entrada" id="edBuscar" placeholder="Código o nombre"></label></div>' +
+      '<div class="ed-chips" id="edChips"></div><div id="edLista"></div>';
+    const f = App.modal({ titulo: admin ? 'Historial de cambios del catálogo' : 'Mis cambios del catálogo', html: html, botones: [{ t: 'Cerrar' }] });
+    $('.modal', f).classList.add('ancho');
+    let estado = admin ? 'PENDIENTE' : '';
+    const dibujar = () => {
+      const desde = $('#edDesde', f).value, hasta = $('#edHasta', f).value;
+      const editor = admin ? $('#edEditor', f).value : '';
+      const q = txt($('#edBuscar', f).value).toLowerCase();
+      // Lo filtrado por fechas, editor y texto (los números de cada estado salen de aquí)
+      const enRango = base.filter(x => (!desde || diaLocal(x.creado_en) >= desde) && (!hasta || diaLocal(x.creado_en) <= hasta) &&
+        (!editor || mismo(x.creado_por, editor)) && (!q || String(x.resumen || '').toLowerCase().indexOf(q) >= 0));
+      const cuenta = e => enRango.filter(x => !e || x.estado === e).length;
+      $('#edChips', f).innerHTML = estados.map(([e, t]) => '<button type="button" class="ed-chip' + (e === estado ? ' activo' : '') + (e ? ' ed-chip-' + e.toLowerCase() : '') +
+        '" data-estado="' + e + '">' + esc(t) + ' <b>' + cuenta(e) + '</b></button>').join('');
+      const lista = enRango.filter(x => !estado || x.estado === estado);
+      $('#edLista', f).innerHTML = tablaCambios(lista.slice(0, 300), nom, admin, true) +
+        (lista.length > 300 ? '<p class="nota">Se muestran los 300 más recientes. Acorte el rango de fechas para ver los anteriores.</p>' : '');
+    };
+    $('#edRango', f).onchange = () => {
+      const v = $('#edRango', f).value;
+      if (v === 'todo') { $('#edDesde', f).value = ''; $('#edHasta', f).value = hoy; }
+      else if (v) { $('#edDesde', f).value = menosDias(hoy, Number(v)); $('#edHasta', f).value = hoy; }
+      dibujar();
+    };
+    ['#edDesde', '#edHasta'].forEach(id => { $(id, f).onchange = () => { $('#edRango', f).value = ''; dibujar(); }; });
+    if (admin) $('#edEditor', f).onchange = dibujar;
+    $('#edBuscar', f).oninput = dibujar;
+    f.addEventListener('click', ev => {
+      const chip = ev.target.closest('[data-estado]');
+      if (chip) { estado = chip.dataset.estado; dibujar(); return; }
+      const b = ev.target.closest('[data-cambio]');
+      if (!b) return;
+      const x = base.find(y => mismo(y.id, b.dataset.cambio));
+      if (x) ver(x);
+    });
+    dibujar();
   }
 
   // ============================================================
@@ -359,5 +449,5 @@
     return (await Datos.listar('CAMBIOS_CATALOGO', x => x.estado === 'PENDIENTE')).length;
   }
 
-  window.F7Editor = { proponer: proponer, panel: panel, ver: ver, pendientes: pendientes };
+  window.F7Editor = { proponer: proponer, panel: panel, ver: ver, historial: historial, pendientes: pendientes };
 })();
