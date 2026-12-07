@@ -16,6 +16,10 @@
  *
  *  Pantallas: #/pedidos y #/traspasos. Además: aviso en el nombre del usuario (menú), "En camino" en
  *  Buscar producto y stock, panel "Logística" en Inicio y PDF (pedido / guía de traspaso, sin precios).
+ *  8.1: quien alista ve la UBICACIÓN de cada producto, lo marca como APARTADO (verde / amarillo si envía menos /
+ *  rojo si no envía; el avance se guarda solo), puede enviar en otra presentación (pidieron 1 caja, van 7 unidades)
+ *  y deja motivo + observación por producto. Quien recibe marca cada producto, escribe lo que llegó en unidades,
+ *  paquetes o cajas, el motivo y una observación por producto, y ve por qué no se envió lo pedido.
  *  Objeto global F8 (ver al final).
  * ============================================================
  */
@@ -610,6 +614,9 @@
     const stO = await Catalogo.stocks(p.sucursal_atiende_id);
     const me = yo();
     const atiende = rolAtiende() && ids.has(String(p.sucursal_atiende_id));
+    const abierto = ['PENDIENTE', 'ACEPTADO'].indexOf(p.estado) >= 0;
+    const asig = abierto && atiende ? await asignadosDe(p.sucursal_atiende_id) : new Map();   // 8.1: ubicación para quien alista
+    const motE = await lista2('MOTIVO_ENVIO', MOTIVO_ENVIO_DEF), motR = await lista2('MOTIVO_RECEPCION', MOTIVO_RECEP_DEF);
     const recibe = rolAtiende() && ids.has(String(p.sucursal_solicita_id));
     const creador = mismo(p.creado_por, me);
     const porProd = new Map(tdet.map(d => [String(d.producto_id), d]));
@@ -627,13 +634,17 @@
       const pr = c.porId.get(String(d.producto_id)) || { nombre: '(producto)', codigo: '' };
       const t = porProd.get(String(d.producto_id));
       const env = t ? n0(t.cantidad_enviada) : null, rec = t && txt(t.cantidad_recibida) !== '' ? n0(t.cantidad_recibida) : null;
-      return '<tr><td>' + (k + 1) + '</td><td><b>' + esc(pr.nombre) + '</b><span class="sub mono">' + esc(pr.codigo) + '</span></td>' +
+      const ap = p.estado === 'ACEPTADO' && d.apartado === 'SI';
+      return '<tr' + (ap ? ' class="f8-ap-verde"' : '') + '><td>' + (k + 1) + '</td><td><b>' + esc(pr.nombre) + '</b><span class="sub mono">' + esc(pr.codigo) + '</span>' +
+        (abierto && atiende ? ubicTxt((asig.get(String(d.producto_id)) || {}).ubicacion) : '') + '</td>' +
         '<td>' + esc(textoPres(pr, d.presentacion || 'UNIDAD', d.cantidad || d.cantidad_solicitada)) +
         (d.presentacion && d.presentacion !== 'UNIDAD' ? '<span class="sub">= ' + fmt(d.cantidad_solicitada) + ' ' + esc(unidadTxt(pr)) + '</span>' : '') + '</td>' +
-        (['PENDIENTE', 'ACEPTADO'].indexOf(p.estado) >= 0 ? '<td class="num"><span class="f8-st' + ((stO.get(String(d.producto_id)) || 0) < n0(d.cantidad_solicitada) ? ' cero' : '') + '">' + fmt(stO.get(String(d.producto_id)) || 0) + '</span></td>' : '') +
-        (trp ? '<td class="num">' + (env === null ? '—' : '<b>' + fmt(env) + '</b>') + (t && t.motivo_envio ? '<span class="sub txt-amarillo">' + esc(nombreDe(MOTIVO_ENVIO_DEF, t.motivo_envio)) + '</span>' : '') +
+        (p.estado === 'ACEPTADO' ? '<td class="f8-chk">' + (ap ? '<b class="txt-verde">✓</b>' : '<span class="suave">—</span>') + '</td>' : '') +
+        (abierto ? '<td class="num"><span class="f8-st' + ((stO.get(String(d.producto_id)) || 0) < n0(d.cantidad_solicitada) ? ' cero' : '') + '">' + fmt(stO.get(String(d.producto_id)) || 0) + '</span></td>' : '') +
+        (trp ? '<td class="num">' + (env === null ? '—' : '<b>' + fmt(env) + '</b>') + (t && motivoEnvioTxt(t, motE) ? '<span class="sub txt-amarillo">' + esc(motivoEnvioTxt(t, motE)) + '</span>' : '') +
           (t && t.sin_stock === 'SI' ? '<span class="sub txt-amarillo">sin stock en el sistema</span>' : '') + '</td>' +
-          '<td class="num">' + (rec === null ? '—' : '<b' + (rec !== env ? ' class="txt-rojo"' : '') + '>' + fmt(rec) + '</b>') + '</td>' : '') + '</tr>';
+          '<td class="num">' + (rec === null ? '—' : '<b' + (rec !== env ? ' class="txt-rojo"' : '') + '>' + fmt(rec) + '</b>') +
+          (t && motivoRecepTxt(t, motR) ? '<span class="sub txt-rojo">' + esc(motivoRecepTxt(t, motR)) + '</span>' : '') + '</td>' : '') + '</tr>';
     }).join('');
     const html = '<div class="f8-cab-doc"><div><b class="mono">' + esc(p.numero) + '</b> ' + etqPedido(p, det) + etqUrgente(p) + '</div>' +
       '<div class="f8-ruta-txt">' + esc(nomSuc(p.sucursal_solicita_id)) + ' <span>pide a</span> ' + esc(nomSuc(p.sucursal_atiende_id)) + '</div></div>' + pasos +
@@ -644,10 +655,11 @@
       (p.estado === 'RECHAZADO' ? '<div class="f8-col2"><span>Rechazado por ' + esc(nomU(p.rechazado_por)) + '</span><b class="txt-rojo">' + esc(p.motivo_rechazo || '') + '</b></div>' : '') +
       (anulado(p) ? '<div class="f8-col2"><span>Anulado</span><b class="txt-rojo">' + esc(p.motivo_anulacion || '') + '</b></div>' : '') + '</div>' +
       (txt(p.observacion) ? '<div class="msg msg-info"><b>Observación:</b> ' + esc(p.observacion) + '</div>' : '') +
+      (p.estado === 'ACEPTADO' ? '<p class="nota f8-progreso">Apartados: <b>' + det.filter(d => d.apartado === 'SI').length + ' de ' + det.length + '</b></p>' : '') +
       (trp && txt(trp.observacion) ? '<div class="msg msg-info"><b>Nota del envío:</b> ' + esc(trp.observacion) + '</div>' : '') +
       (trp && txt(trp.obs_recepcion) ? '<div class="msg msg-aviso"><b>Mensaje de quien recibió:</b> ' + esc(trp.obs_recepcion) + (trp.obs_leida_por ? '<small class="sub">Leído por ' + esc(nomU(trp.obs_leida_por)) + '</small>' : '') + '</div>' : '') +
       '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>#</th><th>Producto</th><th>Pedido</th>' +
-      (['PENDIENTE', 'ACEPTADO'].indexOf(p.estado) >= 0 ? '<th class="num">Stock allá</th>' : '') + (trp ? '<th class="num">Enviado</th><th class="num">Recibido</th>' : '') +
+      (p.estado === 'ACEPTADO' ? '<th>Apartado</th>' : '') + (abierto ? '<th class="num">Stock allá</th>' : '') + (trp ? '<th class="num">Enviado</th><th class="num">Recibido</th>' : '') +
       '</tr></thead><tbody>' + filas + '</tbody></table></div>';
 
     const b = [{ t: 'Cerrar' }, { t: 'PDF', clase: 'btn-borde', accion: () => { pdfPedido(p.id); return false; } }];
@@ -733,84 +745,179 @@
 
   // ============================================================
   //  ALISTAR Y ENVIAR (el stock sale del origen)
+  //  8.1: ubicación de cada producto, marcar "apartado" (verde / amarillo si envía menos / rojo si no envía),
+  //  cambiar la presentación (pidieron 1 caja pero hay 7 unidades), motivo + observación por producto
+  //  y el avance se guarda solo (se puede cerrar y seguir después, también en otro equipo).
   // ============================================================
+  const leerAlistado = d => { try { return JSON.parse(d.alistado || '{}') || {}; } catch (e) { return {}; } };
+  const FAC = (p, pres, def) => pres === 'UNIDAD' ? 1 : (Catalogo.factor(p, pres) || def || 1);
+  /** Color de una línea marcada: rojo = no va / no llegó, amarillo = menos (o distinto), verde = completo. */
+  const colorLinea = (u, esperado) => u <= 0.0001 ? 'f8-ap-rojo' : Math.abs(u - esperado) > 0.0001 ? 'f8-ap-amarillo' : 'f8-ap-verde';
+  const ubicTxt = u => txt(u) ? '<span class="f8-ubic" title="Ubicación en la sucursal que envía">📍 ' + esc(u) + '</span>' : '<span class="f8-ubic vacia">Sin ubicación</span>';
+  const MOTIVOS_FALLA = 'OTRO';
+
   async function formEnvio(p) {
     const det = (await Datos.listar('PEDIDOS_DETALLE', d => mismo(d.pedido_id, p.id))).sort((a, b) => n0(a.orden) - n0(b.orden));
     const c = await Catalogo.cargar();
     const stO = await Catalogo.stocks(p.sucursal_atiende_id);
+    const asig = await asignadosDe(p.sucursal_atiende_id);
     const nomSuc = nomSucDe(await sucursalesPorId());
     const motivos = await lista2('MOTIVO_ENVIO', MOTIVO_ENVIO_DEF);
     const lin = det.map(d => {
       const pr = c.porId.get(String(d.producto_id)) || { id: d.producto_id, nombre: '(producto)', codigo: '', unidad: '' };
-      const factor = n0(d.factor) || Catalogo.factor(pr, d.presentacion || 'UNIDAD') || 1;
-      const pedido = n0(d.cantidad) || red(n0(d.cantidad_solicitada) / factor, 3);
-      return { d: d, p: pr, factor: factor, pedido: pedido, envia: pedido, stock: stO.get(String(d.producto_id)) || 0, motivo: '' };
+      const presP = d.presentacion || 'UNIDAD';
+      const factorP = n0(d.factor) || FAC(pr, presP);
+      const pedido = n0(d.cantidad) || red(n0(d.cantidad_solicitada) / factorP, 3);
+      const pedidoU = n0(d.cantidad_solicitada) || red(pedido * factorP, 3);
+      const av = leerAlistado(d);
+      const pres = av.p && opcionesPres(pr).some(o => o[0] === av.p) ? av.p : presP;
+      return { d: d, p: pr, presP: presP, factorP: factorP, pedido: pedido, pedidoU: pedidoU,
+        pres: pres, cant: av.c != null && av.c !== '' ? n0(av.c) : pedido, motivo: av.m || '', obs: av.o || '',
+        apartado: d.apartado === 'SI', stock: stO.get(String(d.producto_id)) || 0, ubic: (asig.get(String(d.producto_id)) || {}).ubicacion || '' };
     });
+    const factorDe = l => l.pres === l.presP ? l.factorP : FAC(l.p, l.pres, 1);
+    const unidades = l => red(n0(l.cant) * factorDe(l), 3);
+    const envMenos = l => unidades(l) + 0.0001 < l.pedidoU;
+    let orden = 'pedido';
     const html = '<div class="f8-cab-doc"><div><b class="mono">' + esc(p.numero) + '</b>' + etqUrgente(p) + '</div>' +
       '<div class="f8-ruta-txt">' + esc(nomSuc(p.sucursal_atiende_id)) + ' <span>envía a</span> ' + esc(nomSuc(p.sucursal_solicita_id)) + '</div></div>' +
-      '<p class="nota">Escriba lo que <b>realmente envía</b>. Si envía menos, elija el motivo. Si envía más de lo que dice el sistema, se marca ' +
-      '"sin stock en el sistema" y el administrador recibe un aviso para corregir el stock. <b>El stock sale de esta sucursal al enviar.</b></p>' +
-      '<div class="acciones-fila" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="btn btn-borde btn-chico" data-llenar="todo">Todo lo pedido</button>' +
+      '<p class="nota">1) Busque cada producto (📍 ubicación) y <b>márquelo</b> cuando lo aparte. 2) Escriba lo que <b>realmente envía</b>: puede cambiar ' +
+      'a unidades (ej. pidieron 1 caja y solo hay 7 unidades). Si envía menos, elija el motivo. 3) <b>Enviar</b>: el stock sale de esta sucursal. ' +
+      'Lo que marque se guarda solo: puede cerrar y seguir después.</p>' +
+      '<div class="f8-leyenda"><span class="f8-ap-verde">Completo</span><span class="f8-ap-amarillo">Envía menos</span><span class="f8-ap-rojo">No se envía</span></div>' +
+      '<div class="acciones-fila f8-acc-envio"><button type="button" class="btn btn-borde btn-chico" data-llenar="todo">Todo lo pedido</button>' +
       '<button type="button" class="btn btn-borde btn-chico" data-llenar="stock">Según el stock del sistema</button>' +
-      '<button type="button" class="btn btn-borde btn-chico" data-llenar="cero">Todo en 0</button></div>' +
+      '<button type="button" class="btn btn-borde btn-chico" data-llenar="cero">Todo en 0</button>' +
+      '<button type="button" class="btn btn-borde btn-chico" data-orden>Ordenar por ubicación</button>' +
+      '<span class="f8-progreso" id="feProg"></span></div>' +
       '<div id="feLineas"></div>' + campo('feObs', 'Nota para quien recibe (opcional)', '', { area: true, attrs: ' maxlength="300"' }) + '<div class="f-msg"></div>';
     const f = modalAncho({ titulo: 'Alistar y enviar · ' + p.numero, html: html, cerrable: false, botones: [
-      { t: 'Cancelar' }, { t: 'Enviar', clase: 'btn-principal', accion: m => enviar(m) }] });
+      { t: 'Cerrar', accion: async () => { await guardarAvance(true); return true; } },
+      { t: 'Enviar', clase: 'btn-principal', accion: m => enviar(m) }] });
+    $('.modal', f).classList.add('f8-modal-envio');
+
+    // ---------- Avance (apartado + lo que enviará): se guarda solo ----------
+    const sucios = new Set();
+    let tGuardar = null;
+    const marcarSucio = l => { sucios.add(l); clearTimeout(tGuardar); tGuardar = setTimeout(() => guardarAvance(false), 900); };
+    async function guardarAvance(final) {
+      clearTimeout(tGuardar);
+      if (!sucios.size) return;
+      const regs = Array.from(sucios).map(l => ({ tabla: 'PEDIDOS_DETALLE', fila: { id: l.d.id, apartado: l.apartado ? 'SI' : 'NO',
+        alistado: JSON.stringify({ c: n0(l.cant), p: l.pres, m: envMenos(l) ? l.motivo : '', o: envMenos(l) ? l.obs : '' }) } }));
+      sucios.clear();
+      try { await Datos.guardarVarios(regs); if (final) App.aviso('Avance guardado: puede seguir después', 'ok'); }
+      catch (e) { console.warn('No se guardó el avance:', e); }
+    }
+
+    const filaHtml = (l, k) => {
+      const u = unidades(l), menos = envMenos(l), sinSt = u > l.stock + 0.0001;
+      const clase = l.apartado ? colorLinea(u, l.pedidoU) : '';
+      return '<tr data-k="' + k + '" class="' + clase + '">' +
+        '<td class="f8-chk"><label class="f8-check-ap" title="Marcar como apartado"><input type="checkbox" data-ap' + (l.apartado ? ' checked' : '') + '><span>Apartado</span></label></td>' +
+        '<td><b>' + esc(l.p.nombre) + '</b><span class="sub mono">' + esc(l.p.codigo) + '</span>' + ubicTxt(l.ubic) + '</td>' +
+        '<td>' + esc(textoPres(l.p, l.presP, l.pedido)) + (l.presP !== 'UNIDAD' ? '<span class="sub">= ' + fmt(l.pedidoU) + ' ' + esc(unidadTxt(l.p)) + '</span>' : '') + '</td>' +
+        '<td class="num"><span class="f8-st' + (l.stock <= 0 ? ' cero' : '') + '">' + fmt(l.stock) + '</span></td>' +
+        '<td><div class="f8-cant"><input class="entrada num-in" inputmode="decimal" data-envia value="' + esc(fmt(l.cant)) + '">' +
+          lista('feP' + k, opcionesPres(l.p), l.pres, ' data-pres') + '</div>' +
+          (l.pres !== 'UNIDAD' ? '<span class="sub">= ' + fmt(u) + ' ' + esc(unidadTxt(l.p)) + '</span>' : '') +
+          (sinSt ? '<span class="sub txt-amarillo">⚠ Más de lo que dice el sistema: se marcará "sin stock en el sistema"</span>' : '') + '</td>' +
+        '<td class="f8-motivo">' + (menos ? lista('feM' + k, [['', '— Elija —']].concat(motivos), l.motivo, ' data-motivo') +
+          (l.motivo === MOTIVOS_FALLA ? '<input class="entrada f8-obs-item" data-obs maxlength="200" placeholder="Escriba el motivo (obligatorio)" value="' + esc(l.obs) + '">' : '')
+          : '<span class="suave">—</span>') + '</td></tr>';
+    };
     const pintar = () => {
-      $('#feLineas', f).innerHTML = '<div class="tabla-env"><table class="tabla compacta f8-tabla-lineas"><thead><tr><th>Producto</th><th>Pidieron</th>' +
-        '<th class="num">Stock aquí</th><th>Envía</th><th>Motivo si envía menos</th></tr></thead><tbody>' +
-        lin.map((l, k) => {
-          const u = red(n0(l.envia) * l.factor, 3), menos = n0(l.envia) + 0.0001 < l.pedido, sinSt = u > l.stock + 0.0001;
-          const pres = l.d.presentacion && l.d.presentacion !== 'UNIDAD' ? ' ' + (l.d.presentacion === 'CAJA' ? 'caja(s)' : 'paquete(s)') : ' ' + unidadTxt(l.p);
-          return '<tr data-k="' + k + '"' + (menos ? ' class="f8-menos"' : '') + '><td><b>' + esc(l.p.nombre) + '</b><span class="sub mono">' + esc(l.p.codigo) + '</span></td>' +
-            '<td>' + esc(textoPres(l.p, l.d.presentacion || 'UNIDAD', l.pedido)) + '</td>' +
-            '<td class="num"><span class="f8-st' + (l.stock <= 0 ? ' cero' : '') + '">' + fmt(l.stock) + '</span></td>' +
-            '<td><div class="f8-cant"><input class="entrada num-in" inputmode="decimal" data-envia value="' + esc(fmt(l.envia)) + '"><span class="dv-unid">' + esc(pres) + '</span></div>' +
-            (l.factor > 1 ? '<span class="sub">= ' + fmt(u) + ' ' + esc(unidadTxt(l.p)) + '</span>' : '') +
-            (sinSt ? '<span class="sub txt-amarillo">⚠ Más de lo que dice el sistema: se marcará "sin stock en el sistema"</span>' : '') + '</td>' +
-            '<td>' + (menos ? lista('feM' + k, [['', '— Elija —']].concat(motivos), l.motivo, ' data-motivo') : '<span class="suave">—</span>') + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
+      const idx = lin.map((l, k) => k);
+      if (orden === 'ubic') idx.sort((a, b) => (txt(lin[a].ubic) ? 0 : 1) - (txt(lin[b].ubic) ? 0 : 1) ||
+        String(lin[a].ubic).localeCompare(String(lin[b].ubic), 'es', { numeric: true }) || a - b);
+      $('#feLineas', f).innerHTML = '<div class="tabla-env"><table class="tabla compacta f8-tabla-lineas f8-tabla-envio"><thead><tr><th></th><th>Producto · ubicación</th><th>Pidieron</th>' +
+        '<th class="num">Stock aquí</th><th>Envía</th><th>Motivo si envía menos</th></tr></thead><tbody>' + idx.map(k => filaHtml(lin[k], k)).join('') + '</tbody></table></div>';
+      pintarProgreso();
+    };
+    const pintarProgreso = () => {
+      const n = lin.filter(l => l.apartado).length;
+      $('#feProg', f).innerHTML = 'Apartados: <b>' + n + ' de ' + lin.length + '</b>' + (n === lin.length ? ' ✓' : '');
+    };
+    /** Repinta solo una fila (así no se pierde lo que se está escribiendo en otra). */
+    const repintarFila = k => {
+      const tr = $('#feLineas tr[data-k="' + k + '"]', f);
+      if (!tr) return pintar();
+      const tmp = document.createElement('tbody');
+      tmp.innerHTML = filaHtml(lin[k], k);
+      tr.replaceWith(tmp.firstChild);
+      pintarProgreso();
     };
     pintar();
+    const lineaDe = e => { const tr = e.target.closest('[data-k]'); return tr ? Number(tr.dataset.k) : -1; };
     f.addEventListener('change', e => {
-      const tr = e.target.closest('[data-k]');
-      if (!tr) return;
-      const l = lin[Number(tr.dataset.k)];
-      if (e.target.matches('[data-envia]')) { l.envia = Math.max(0, num(e.target.value) || 0); pintar(); }
-      if (e.target.matches('[data-motivo]')) l.motivo = e.target.value;
+      const k = lineaDe(e); if (k < 0) return;
+      const l = lin[k];
+      if (e.target.matches('[data-ap]')) l.apartado = e.target.checked;
+      else if (e.target.matches('[data-envia]')) l.cant = Math.max(0, num(e.target.value) || 0);
+      else if (e.target.matches('[data-pres]')) l.pres = e.target.value;
+      else if (e.target.matches('[data-motivo]')) { l.motivo = e.target.value; }
+      else if (e.target.matches('[data-obs]')) { l.obs = txt(e.target.value); marcarSucio(l); return; }
+      else return;
+      marcarSucio(l);
+      repintarFila(k);
+      if (e.target.matches('[data-motivo]') && l.motivo === MOTIVOS_FALLA) { const o = $('tr[data-k="' + k + '"] [data-obs]', f); if (o) o.focus(); }
+    });
+    f.addEventListener('input', e => {
+      if (!e.target.matches('[data-obs]')) return;
+      const k = lineaDe(e); if (k < 0) return;
+      lin[k].obs = txt(e.target.value);
+      marcarSucio(lin[k]);
     });
     f.addEventListener('click', e => {
+      if (e.target.closest('[data-orden]')) {
+        orden = orden === 'ubic' ? 'pedido' : 'ubic';
+        e.target.closest('[data-orden]').textContent = orden === 'ubic' ? 'Orden del pedido' : 'Ordenar por ubicación';
+        return pintar();
+      }
       const b = e.target.closest('[data-llenar]');
       if (!b) return;
-      lin.forEach(l => { l.envia = b.dataset.llenar === 'todo' ? l.pedido : b.dataset.llenar === 'cero' ? 0 : Math.max(0, Math.min(l.pedido, Math.floor(l.stock / l.factor * 1000) / 1000)); });
+      lin.forEach(l => {
+        if (b.dataset.llenar === 'todo') { l.pres = l.presP; l.cant = l.pedido; }
+        else if (b.dataset.llenar === 'cero') l.cant = 0;
+        else if (l.stock + 0.0001 >= l.pedidoU) { l.pres = l.presP; l.cant = l.pedido; }
+        else { l.pres = 'UNIDAD'; l.cant = Math.max(0, Math.floor(l.stock * 1000) / 1000); }
+        marcarSucio(l);
+      });
       pintar();
     });
 
     async function enviar(m) {
       try {
-        $$('[data-envia]', m).forEach(i => { const l = lin[Number(i.closest('[data-k]').dataset.k)]; l.envia = Math.max(0, num(i.value) || 0); });
-        const sinMotivo = lin.find(l => n0(l.envia) + 0.0001 < l.pedido && !l.motivo);
+        $$('[data-envia]', m).forEach(i => { lin[Number(i.closest('[data-k]').dataset.k)].cant = Math.max(0, num(i.value) || 0); });
+        $$('[data-obs]', m).forEach(i => { lin[Number(i.closest('[data-k]').dataset.k)].obs = txt(i.value); });
+        const sinMotivo = lin.find(l => envMenos(l) && !l.motivo);
         if (sinMotivo) { pintar(); return mensaje(m, 'Elija el motivo de «' + sinMotivo.p.nombre + '» (envía menos de lo pedido).'); }
-        if (!lin.some(l => n0(l.envia) > 0)) return mensaje(m, 'No envía nada. Si no puede atender el pedido, use "Rechazar" (con el motivo).');
-        const sinSt = lin.filter(l => n0(l.envia) * l.factor > l.stock + 0.0001);
-        const parte = lin.some(l => n0(l.envia) + 0.0001 < l.pedido);
+        const sinObs = lin.find(l => envMenos(l) && l.motivo === MOTIVOS_FALLA && !l.obs);
+        if (sinObs) { pintar(); return mensaje(m, 'Escriba la observación de «' + sinObs.p.nombre + '» (el motivo es "Otro").'); }
+        if (!lin.some(l => unidades(l) > 0)) return mensaje(m, 'No envía nada. Si no puede atender el pedido, use "Rechazar" (con el motivo).');
+        const sinSt = lin.filter(l => unidades(l) > l.stock + 0.0001);
+        const parte = lin.some(envMenos);
+        const sinMarcar = lin.filter(l => !l.apartado && unidades(l) > 0).length;
         if (!(await App.confirmar('Enviar el pedido ' + p.numero,
-          'Se descuenta del stock de ' + nomSuc(p.sucursal_atiende_id) + ' lo que envía (' + lin.filter(l => n0(l.envia) > 0).length + ' producto(s)).' +
+          'Se descuenta del stock de ' + nomSuc(p.sucursal_atiende_id) + ' lo que envía (' + lin.filter(l => unidades(l) > 0).length + ' producto(s)).' +
+          (sinMarcar ? ' ⚠ ' + sinMarcar + ' producto(s) no están marcados como apartados.' : '') +
           (parte ? ' El pedido queda "atendido en parte": lo que falta se pide en un pedido nuevo.' : '') +
           (sinSt.length ? ' ⚠ ' + sinSt.length + ' producto(s) quedarán con stock negativo en el sistema (se avisará al administrador).' : ''), 'Enviar'))) return false;
+        clearTimeout(tGuardar); sucios.clear();
         const trId = U.uuid(), numero = await Datos.numero('TRP', p.sucursal_atiende_id), ahora = U.ahoraISO();
         const regs = [{ tabla: 'TRASPASOS', fila: { id: trId, numero: numero, empresa_id: p.empresa_id, sucursal_origen_id: p.sucursal_atiende_id,
           sucursal_destino_id: p.sucursal_solicita_id, pedido_id: p.id, fecha_envio: ahora, enviado_por: yo(), fecha_recepcion: '', recibido_por: '',
           observacion: txt($('#feObs', m).value), estado: 'EN_CAMINO', tipo: 'PEDIDO', diferencias: '', diferencias_resueltas: '' } }];
         lin.forEach((l, k) => {
-          const u = red(n0(l.envia) * l.factor, 3), detId = U.uuid();
+          const u = unidades(l), detId = U.uuid(), menos = envMenos(l);
           regs.push({ tabla: 'TRASPASOS_DETALLE', fila: { id: detId, traspaso_id: trId, producto_id: l.p.id, cantidad_enviada: u, cantidad_recibida: '',
-            observacion: '', presentacion: l.d.presentacion || 'UNIDAD', cantidad: n0(l.envia), factor: l.factor, cantidad_solicitada: n0(l.d.cantidad_solicitada),
-            sin_stock: u > l.stock + 0.0001 ? 'SI' : 'NO', motivo_envio: u + 0.0001 < n0(l.d.cantidad_solicitada) ? l.motivo : '', motivo_recepcion: '', orden: k + 1 } });
+            observacion: menos ? l.obs : '', presentacion: l.pres, cantidad: n0(l.cant), factor: factorDe(l), cantidad_solicitada: l.pedidoU,
+            sin_stock: u > l.stock + 0.0001 ? 'SI' : 'NO', motivo_envio: menos ? l.motivo : '', motivo_recepcion: '', observacion_recepcion: '', orden: k + 1 } });
           if (u > 0) regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: ahora, empresa_id: p.empresa_id, sucursal_id: p.sucursal_atiende_id,
             producto_id: l.p.id, tipo: 'TRASPASO_SALIDA', cantidad: -u, documento_tipo: 'TRASPASO', documento_id: trId, documento_numero: numero, detalle_id: detId,
             observacion: 'Pedido ' + p.numero } });
-          regs.push({ tabla: 'PEDIDOS_DETALLE', fila: { id: l.d.id, cantidad_atendida: u } });
+          regs.push({ tabla: 'PEDIDOS_DETALLE', fila: { id: l.d.id, cantidad_atendida: u, apartado: l.apartado ? 'SI' : 'NO',
+            alistado: JSON.stringify({ c: n0(l.cant), p: l.pres, m: menos ? l.motivo : '', o: menos ? l.obs : '' }) } });
         });
         regs.push({ tabla: 'PEDIDOS', fila: { id: p.id, estado: 'ENVIADO', traspaso_id: trId } });
         await Datos.guardarVarios(regs);
@@ -822,8 +929,14 @@
     }
   }
 
+  /** Texto "Motivo · observación" de lo que no se envió (para quien recibe y en los detalles). */
+  const motivoEnvioTxt = (d, motE) => [d.motivo_envio ? nombreDe(motE || MOTIVO_ENVIO_DEF, d.motivo_envio) : '', txt(d.observacion)].filter(Boolean).join(' · ');
+  const motivoRecepTxt = (d, motR) => [d.motivo_recepcion ? nombreDe(motR || MOTIVO_RECEP_DEF, d.motivo_recepcion) : '', txt(d.observacion_recepcion)].filter(Boolean).join(' · ');
+
   // ============================================================
   //  CONFIRMAR RECEPCIÓN (entra el stock al destino)
+  //  8.1: por producto: marcar revisado, lo que llegó en unidades / paquetes / cajas, motivo y observación;
+  //  se ve por qué no se envió lo pedido.
   // ============================================================
   async function formRecepcion(trId) {
     const t = await Datos.obtener('TRASPASOS', trId);
@@ -833,56 +946,111 @@
     const nomSuc = nomSucDe(await sucursalesPorId());
     const nomU = await nombresUsuarios();
     const motivos = await lista2('MOTIVO_RECEPCION', MOTIVO_RECEP_DEF);
+    const motE = await lista2('MOTIVO_ENVIO', MOTIVO_ENVIO_DEF);
     const lin = det.map(d => {
       const pr = c.porId.get(String(d.producto_id)) || { id: d.producto_id, nombre: '(producto)', codigo: '', unidad: '' };
-      const factor = n0(d.factor) || 1;
-      const env = n0(d.cantidad) || red(n0(d.cantidad_enviada) / factor, 3);
-      return { d: d, p: pr, factor: factor, env: env, llego: env, motivo: '' };
+      const presE = d.presentacion || 'UNIDAD';
+      const factorE = n0(d.factor) || FAC(pr, presE);
+      const envU = n0(d.cantidad_enviada);
+      const env = n0(d.cantidad) || red(envU / factorE, 3);
+      return { d: d, p: pr, presE: presE, factorE: factorE, env: env, envU: envU, pres: presE, cant: env, motivo: '', obs: '', ok: false };
     });
-    const autoMotivo = l => n0(l.llego) === 0 ? 'NO_LLEGO' : n0(l.llego) < l.env ? 'LLEGO_MENOS' : 'LLEGO_MAS';
+    const factorDe = l => l.pres === l.presE ? l.factorE : FAC(l.p, l.pres, 1);
+    const llegoU = l => red(n0(l.cant) * factorDe(l), 3);
+    const hayDif = l => Math.abs(llegoU(l) - l.envU) > 0.0001;
+    const autoMotivo = l => llegoU(l) === 0 ? 'NO_LLEGO' : llegoU(l) < l.envU ? 'LLEGO_MENOS' : 'LLEGO_MAS';
+    const noEnviado = lin.filter(l => motivoEnvioTxt(l.d, motE) || l.envU + 0.0001 < n0(l.d.cantidad_solicitada)).length;
     const html = '<div class="f8-cab-doc"><div><b class="mono">' + esc(t.numero) + '</b> ' + etqTraspaso(t) + '</div>' +
       '<div class="f8-ruta-txt">' + esc(nomSuc(t.sucursal_origen_id)) + ' <span>envió a</span> ' + esc(nomSuc(t.sucursal_destino_id)) + '</div></div>' +
-      '<p class="nota">Envió <b>' + esc(nomU(t.enviado_por)) + '</b> el ' + esc(fechaHora(t.fecha_envio)) + '. Cuente lo que llegó y escriba la cantidad real ' +
-      '(<b>0</b> si no llegó). Si algo no coincide, elija el motivo y deje un mensaje para quien envió.</p>' +
+      '<p class="nota">Envió <b>' + esc(nomU(t.enviado_por)) + '</b> el ' + esc(fechaHora(t.fecha_envio)) + '. Cuente cada producto, escriba lo que llegó ' +
+      '(en unidades, paquetes o cajas; <b>0</b> si no llegó) y <b>márquelo</b>. Si no coincide, elija el motivo y escriba una observación.</p>' +
+      (noEnviado ? '<div class="msg msg-aviso">⚠ ' + noEnviado + ' producto(s) se enviaron con menos de lo pedido: el motivo está en cada fila.</div>' : '') +
       (txt(t.observacion) ? '<div class="msg msg-info"><b>Nota del envío:</b> ' + esc(t.observacion) + '</div>' : '') +
-      '<div id="frLineas"></div>' + campo('frObs', 'Mensaje / observaciones para quien envió', '', { area: true, attrs: ' maxlength="400" placeholder="Ej. La caja de tornillos llegó abierta"' }) +
+      '<div class="f8-leyenda"><span class="f8-ap-verde">Llegó completo</span><span class="f8-ap-amarillo">Llegó distinto</span><span class="f8-ap-rojo">No llegó</span></div>' +
+      '<div class="acciones-fila f8-acc-envio"><button type="button" class="btn btn-borde btn-chico" data-todo-ok>Todo llegó bien</button>' +
+      '<span class="f8-progreso" id="frProg"></span></div>' +
+      '<div id="frLineas"></div>' + campo('frObs', 'Mensaje general para quien envió (opcional)', '', { area: true, attrs: ' maxlength="400" placeholder="Ej. La caja de tornillos llegó abierta"' }) +
       '<div class="f-msg"></div>';
     const f = modalAncho({ titulo: 'Confirmar recepción · ' + t.numero, html: html, cerrable: false, botones: [
       { t: 'Cancelar' }, { t: 'Confirmar recepción', clase: 'btn-principal', accion: m => confirmar(m) }] });
+    $('.modal', f).classList.add('f8-modal-envio');
+    const filaHtml = (l, k) => {
+      const dif = hayDif(l), u = llegoU(l);
+      const porque = motivoEnvioTxt(l.d, motE);
+      const pidio = n0(l.d.cantidad_solicitada);
+      return '<tr data-k="' + k + '" class="' + (l.ok ? colorLinea(u, l.envU) : '') + '">' +
+        '<td class="f8-chk"><label class="f8-check-ap" title="Marcar como revisado"><input type="checkbox" data-ok' + (l.ok ? ' checked' : '') + '><span>Revisado</span></label></td>' +
+        '<td><b>' + esc(l.p.nombre) + '</b><span class="sub mono">' + esc(l.p.codigo) + '</span></td>' +
+        '<td>' + (pidio ? fmt(pidio) + ' ' + esc(unidadTxt(l.p)) : '—') + '</td>' +
+        '<td>' + (l.envU > 0 ? esc(textoPres(l.p, l.presE, l.env)) + (l.presE !== 'UNIDAD' ? '<span class="sub">= ' + fmt(l.envU) + ' ' + esc(unidadTxt(l.p)) + '</span>' : '')
+          : '<b class="txt-rojo">No se envió</b>') +
+          (porque ? '<span class="sub f8-porque">Motivo: ' + esc(porque) + '</span>' : '') + '</td>' +
+        '<td><div class="f8-cant"><input class="entrada num-in" inputmode="decimal" data-llego value="' + esc(fmt(l.cant)) + '">' +
+          lista('frP' + k, opcionesPres(l.p), l.pres, ' data-pres') + '</div>' +
+          (l.pres !== 'UNIDAD' ? '<span class="sub">= ' + fmt(u) + ' ' + esc(unidadTxt(l.p)) + '</span>' : '') + '</td>' +
+        '<td class="f8-motivo">' + (dif ? lista('frM' + k, motivos, l.motivo || autoMotivo(l), ' data-motivo') +
+          '<input class="entrada f8-obs-item" data-obs maxlength="200" placeholder="' + ((l.motivo || autoMotivo(l)) === 'OTRO' ? 'Observación (obligatoria)' : 'Observación (opcional)') +
+          '" value="' + esc(l.obs) + '">' : (l.envU > 0 ? '<span class="suave">✓ Coincide</span>' : '<span class="suave">—</span>')) + '</td></tr>';
+    };
+    const pintarProgreso = () => {
+      const n = lin.filter(l => l.ok).length;
+      $('#frProg', f).innerHTML = 'Revisados: <b>' + n + ' de ' + lin.length + '</b>' + (n === lin.length ? ' ✓' : '');
+    };
     const pintar = () => {
-      $('#frLineas', f).innerHTML = '<div class="tabla-env"><table class="tabla compacta f8-tabla-lineas"><thead><tr><th>Producto</th><th>Enviaron</th><th>Llegó</th><th>Motivo si no coincide</th></tr></thead><tbody>' +
-        lin.map((l, k) => {
-          const dif = Math.abs(n0(l.llego) - l.env) > 0.0001;
-          const pres = l.d.presentacion && l.d.presentacion !== 'UNIDAD' ? (l.d.presentacion === 'CAJA' ? 'caja(s)' : 'paquete(s)') : unidadTxt(l.p);
-          return '<tr data-k="' + k + '"' + (dif ? ' class="f8-menos"' : '') + '><td><b>' + esc(l.p.nombre) + '</b><span class="sub mono">' + esc(l.p.codigo) + '</span></td>' +
-            '<td>' + (l.env > 0 ? esc(textoPres(l.p, l.d.presentacion || 'UNIDAD', l.env)) : '<span class="suave">No se envió</span>') + '</td>' +
-            '<td>' + (l.env > 0 || n0(l.llego) > 0 ? '<div class="f8-cant"><input class="entrada num-in" inputmode="decimal" data-llego value="' + esc(fmt(l.llego)) + '"><span class="dv-unid">' + esc(pres) + '</span></div>' +
-              (l.factor > 1 ? '<span class="sub">= ' + fmt(red(n0(l.llego) * l.factor, 3)) + ' ' + esc(unidadTxt(l.p)) + '</span>' : '') : '<span class="suave">—</span>') + '</td>' +
-            '<td>' + (dif ? lista('frM' + k, motivos, l.motivo || autoMotivo(l), ' data-motivo') : '<span class="suave">✓ Coincide</span>') + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
+      $('#frLineas', f).innerHTML = '<div class="tabla-env"><table class="tabla compacta f8-tabla-lineas f8-tabla-envio"><thead><tr><th></th><th>Producto</th><th>Pidieron</th>' +
+        '<th>Enviaron</th><th>Llegó</th><th>Motivo y observación si no coincide</th></tr></thead><tbody>' + lin.map(filaHtml).join('') + '</tbody></table></div>';
+      pintarProgreso();
+    };
+    const repintarFila = k => {
+      const tr = $('#frLineas tr[data-k="' + k + '"]', f);
+      if (!tr) return pintar();
+      const tmp = document.createElement('tbody');
+      tmp.innerHTML = filaHtml(lin[k], k);
+      tr.replaceWith(tmp.firstChild);
+      pintarProgreso();
     };
     pintar();
     f.addEventListener('change', e => {
       const tr = e.target.closest('[data-k]');
       if (!tr) return;
-      const l = lin[Number(tr.dataset.k)];
-      if (e.target.matches('[data-llego]')) { l.llego = Math.max(0, num(e.target.value) || 0); l.motivo = ''; pintar(); }
-      if (e.target.matches('[data-motivo]')) l.motivo = e.target.value;
+      const k = Number(tr.dataset.k), l = lin[k];
+      if (e.target.matches('[data-ok]')) l.ok = e.target.checked;
+      else if (e.target.matches('[data-llego]')) { l.cant = Math.max(0, num(e.target.value) || 0); l.motivo = ''; l.ok = true; }
+      else if (e.target.matches('[data-pres]')) { l.pres = e.target.value; l.motivo = ''; }
+      else if (e.target.matches('[data-motivo]')) l.motivo = e.target.value;
+      else if (e.target.matches('[data-obs]')) { l.obs = txt(e.target.value); return; }
+      else return;
+      repintarFila(k);
+    });
+    f.addEventListener('input', e => {
+      if (!e.target.matches('[data-obs]')) return;
+      const tr = e.target.closest('[data-k]');
+      if (tr) lin[Number(tr.dataset.k)].obs = txt(e.target.value);
+    });
+    f.addEventListener('click', e => {
+      if (!e.target.closest('[data-todo-ok]')) return;
+      lin.forEach(l => { l.pres = l.presE; l.cant = l.env; l.motivo = ''; l.obs = ''; l.ok = true; });
+      pintar();
     });
 
     async function confirmar(m) {
       try {
-        $$('[data-llego]', m).forEach(i => { const l = lin[Number(i.closest('[data-k]').dataset.k)]; l.llego = Math.max(0, num(i.value) || 0); });
+        $$('[data-llego]', m).forEach(i => { lin[Number(i.closest('[data-k]').dataset.k)].cant = Math.max(0, num(i.value) || 0); });
         $$('[data-motivo]', m).forEach(s => { lin[Number(s.closest('[data-k]').dataset.k)].motivo = s.value; });
-        const difs = lin.filter(l => Math.abs(n0(l.llego) - l.env) > 0.0001);
+        $$('[data-obs]', m).forEach(i => { lin[Number(i.closest('[data-k]').dataset.k)].obs = txt(i.value); });
+        const difs = lin.filter(hayDif);
+        const sinObs = difs.find(l => (l.motivo || autoMotivo(l)) === 'OTRO' && !l.obs);
+        if (sinObs) { pintar(); return mensaje(m, 'Escriba la observación de «' + sinObs.p.nombre + '» (el motivo es "Otro").'); }
+        const sinRevisar = lin.filter(l => !l.ok && (l.envU > 0 || llegoU(l) > 0)).length;
+        if (sinRevisar && !(await App.confirmar('Productos sin revisar', sinRevisar + ' producto(s) no están marcados como revisados. Se confirmarán con la cantidad escrita. ¿Continuar?', 'Continuar'))) return false;
         const obs = txt($('#frObs', m).value);
-        if (difs.length && !obs && !(await App.confirmar('Llegó distinto', difs.length + ' producto(s) no coinciden con lo enviado. ¿Confirmar sin escribir un mensaje para quien envió?', 'Confirmar igual'))) return false;
-        if (!difs.length && !(await App.confirmar('Confirmar recepción', 'Llegó todo lo enviado. El stock entra a ' + nomSuc(t.sucursal_destino_id) + '.', 'Confirmar'))) return false;
+        if (difs.length && !obs && !difs.some(l => l.obs) && !(await App.confirmar('Llegó distinto', difs.length + ' producto(s) no coinciden con lo enviado. ¿Confirmar sin escribir ninguna observación para quien envió?', 'Confirmar igual'))) return false;
+        if (!difs.length && !sinRevisar && !(await App.confirmar('Confirmar recepción', 'Llegó todo lo enviado. El stock entra a ' + nomSuc(t.sucursal_destino_id) + '.', 'Confirmar'))) return false;
         const ahora = U.ahoraISO();
         const regs = [{ tabla: 'TRASPASOS', fila: { id: t.id, estado: 'RECIBIDO', recibido_por: yo(), fecha_recepcion: ahora, obs_recepcion: obs, diferencias: difs.length ? 'SI' : 'NO' } }];
         lin.forEach(l => {
-          const u = red(n0(l.llego) * l.factor, 3);
-          regs.push({ tabla: 'TRASPASOS_DETALLE', fila: { id: l.d.id, cantidad_recibida: u, motivo_recepcion: Math.abs(n0(l.llego) - l.env) > 0.0001 ? (l.motivo || autoMotivo(l)) : '' } });
+          const u = llegoU(l), dif = hayDif(l);
+          regs.push({ tabla: 'TRASPASOS_DETALLE', fila: { id: l.d.id, cantidad_recibida: u, motivo_recepcion: dif ? (l.motivo || autoMotivo(l)) : '', observacion_recepcion: dif ? l.obs : '' } });
           if (u > 0) regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: ahora, empresa_id: t.empresa_id, sucursal_id: t.sucursal_destino_id, producto_id: l.p.id,
             tipo: 'TRASPASO_ENTRADA', cantidad: u, documento_tipo: 'TRASPASO', documento_id: t.id, documento_numero: t.numero, detalle_id: l.d.id, observacion: 'Recepción' } });
         });
@@ -952,7 +1120,8 @@
       difs.map((d, k) => {
         const pr = c.porId.get(String(d.producto_id)) || { nombre: '(producto)', codigo: '' };
         const dif = red(n0(d.cantidad_enviada) - n0(d.cantidad_recibida), 3);
-        return '<tr><td><b>' + esc(pr.nombre) + '</b><span class="sub">' + esc(nombreDe(motivos, d.motivo_recepcion)) + '</span></td><td class="num">' + fmt(d.cantidad_enviada) + '</td>' +
+        return '<tr><td><b>' + esc(pr.nombre) + '</b><span class="sub">' + esc(motivoRecepTxt(d, motivos)) + '</span>' +
+          (motivoEnvioTxt(d) ? '<span class="sub txt-amarillo">Al enviar: ' + esc(motivoEnvioTxt(d)) + '</span>' : '') + '</td><td class="num">' + fmt(d.cantidad_enviada) + '</td>' +
           '<td class="num">' + fmt(d.cantidad_recibida) + '</td><td class="num"><b class="' + (dif > 0 ? 'txt-rojo' : 'txt-amarillo') + '">' + (dif > 0 ? 'Faltó ' : 'Sobró ') + fmt(Math.abs(dif)) + '</b></td>' +
           '<td>' + lista('fdR' + k, [['', '— Más tarde —']].concat(opciones(dif)), '', ' data-res="' + k + '"') + '</td></tr>';
       }).join('') + '</tbody></table></div><div class="f-msg"></div>';
@@ -1101,9 +1270,9 @@
       return '<tr' + (dif ? ' class="f8-menos"' : '') + '><td>' + (k + 1) + '</td><td><b>' + esc(pr.nombre) + '</b><span class="sub mono">' + esc(pr.codigo) + '</span></td>' +
         (!directo ? '<td class="num">' + (n0(d.cantidad_solicitada) ? fmt(d.cantidad_solicitada) : '—') + '</td>' : '') +
         '<td class="num"><b>' + fmt(env) + '</b> <small class="suave">' + esc(unidadTxt(pr)) + '</small>' +
-        (d.motivo_envio ? '<span class="sub txt-amarillo">' + esc(nombreDe(motE, d.motivo_envio)) + '</span>' : '') + (d.sin_stock === 'SI' ? '<span class="sub txt-amarillo">sin stock en el sistema</span>' : '') + '</td>' +
+        (motivoEnvioTxt(d, motE) ? '<span class="sub txt-amarillo">' + esc(motivoEnvioTxt(d, motE)) + '</span>' : '') + (d.sin_stock === 'SI' ? '<span class="sub txt-amarillo">sin stock en el sistema</span>' : '') + '</td>' +
         '<td class="num">' + (rec === null ? '—' : '<b' + (dif ? ' class="txt-rojo"' : '') + '>' + fmt(rec) + '</b>') +
-        (dif ? '<span class="sub txt-rojo">' + (dif < 0 ? 'Faltó ' : 'Sobró ') + fmt(Math.abs(dif)) + (d.motivo_recepcion ? ' · ' + esc(nombreDe(motR, d.motivo_recepcion)) : '') + '</span>' : '') +
+        (dif ? '<span class="sub txt-rojo">' + (dif < 0 ? 'Faltó ' : 'Sobró ') + fmt(Math.abs(dif)) + (motivoRecepTxt(d, motR) ? ' · ' + esc(motivoRecepTxt(d, motR)) : '') + '</span>' : '') +
         (d.resolucion ? '<span class="sub">' + esc(RES[d.resolucion] || d.resolucion) + '</span>' : '') + '</td></tr>';
     }).join('');
     const html = '<div class="f8-cab-doc"><div><b class="mono">' + esc(t.numero) + '</b> ' + etqTraspaso(t) + '</div>' +
@@ -1262,14 +1431,22 @@
       M.datos(H, [['Pide', nomSuc(p.sucursal_solicita_id)], ['A', nomSuc(p.sucursal_atiende_id)], ['Hizo el pedido', nomU(p.creado_por)],
         ['Encargado', nomU(p.asignado_a) || '—'], ['Estado', (EST_PED[p.estado] || ['', p.estado])[1]], ['Envío', trp ? trp.numero : '—']]);
       const conEnv = !!trp;
-      const cols = [{ t: '#', w: 20, a: 'r' }, { t: 'Código', w: 64 }, { t: 'Producto', w: 0 }, { t: 'Pedido', w: 110 }, { t: 'Unidades', w: 54, a: 'r' }]
-        .concat(conEnv ? [{ t: 'Enviado', w: 50, a: 'r' }, { t: 'Recibido', w: 52, a: 'r' }] : []);
+      const conUbic = ['PENDIENTE', 'ACEPTADO'].indexOf(p.estado) >= 0;   // 8.1: hoja para alistar, con la ubicación en la sucursal que envía
+      const asig = conUbic ? await asignadosDe(p.sucursal_atiende_id) : new Map();
+      const motE = await lista2('MOTIVO_ENVIO', MOTIVO_ENVIO_DEF);
+      const cols = [{ t: '#', w: 20, a: 'r' }, { t: 'Código', w: 64 }, { t: 'Producto', w: 0 }].concat(conUbic ? [{ t: 'Ubicación', w: 70 }] : [],
+        [{ t: 'Pedido', w: 100 }, { t: 'Unidades', w: 50, a: 'r' }], conEnv ? [{ t: 'Enviado', w: 48, a: 'r' }, { t: 'Recibido', w: 50, a: 'r' }] : [],
+        conUbic ? [{ t: 'Listo', w: 34, a: 'c' }] : []);
       const filas = det.map((d, k) => {
         const pr = c.porId.get(String(d.producto_id)) || { nombre: '(producto)', codigo: '', unidad: '' };
         const t = tdet.get(String(d.producto_id));
-        return [String(k + 1), [{ t: pr.codigo, s: 7.5 }], [{ t: pr.nombre, b: true }, { t: [c.nombreMarca(pr.marca_id), pr.unidad].filter(Boolean).join(' · '), s: 7.5, c: H.gris }],
-          textoPres(pr, d.presentacion || 'UNIDAD', d.cantidad || d.cantidad_solicitada), fmt(d.cantidad_solicitada)]
-          .concat(conEnv ? [t ? fmt(t.cantidad_enviada) : '—', t && txt(t.cantidad_recibida) !== '' ? fmt(t.cantidad_recibida) : '—'] : []);
+        const porque = t ? motivoEnvioTxt(t, motE) : '';
+        return [String(k + 1), [{ t: pr.codigo, s: 7.5 }], [{ t: pr.nombre, b: true }, { t: [c.nombreMarca(pr.marca_id), pr.unidad].filter(Boolean).join(' · '), s: 7.5, c: H.gris }]
+          .concat(porque ? [{ t: 'Motivo: ' + porque, s: 7, i: true, c: H.gris }] : [])]
+          .concat(conUbic ? [[{ t: (asig.get(String(d.producto_id)) || {}).ubicacion || '—', s: 8 }]] : [],
+            [textoPres(pr, d.presentacion || 'UNIDAD', d.cantidad || d.cantidad_solicitada), fmt(d.cantidad_solicitada)],
+            conEnv ? [t ? fmt(t.cantidad_enviada) : '—', t && txt(t.cantidad_recibida) !== '' ? fmt(t.cantidad_recibida) : '—'] : [],
+            conUbic ? [d.apartado === 'SI' ? 'Si' : '[   ]'] : []);
       });
       M.tabla(H, cols, filas, { cebra: true });
       if (txt(p.observacion)) { M.subtitulo(H, 'Observación'); H.parrafo(p.observacion, M.MARGEN, M.ANCHO - 2 * M.MARGEN, 9.5); H.y += 6; }
@@ -1303,18 +1480,22 @@
         ['Recibió', t.estado === 'RECIBIDO' ? nomU(t.recibido_por) : '—'], ['Origen', directo ? 'Traspaso directo' : 'Pedido ' + (ped ? ped.numero : '')],
         ['Estado', (EST_TRP[t.estado] || ['', t.estado])[1]]]);
       const conRec = t.estado === 'RECIBIDO' && !directo;
+      const motE = await lista2('MOTIVO_ENVIO', MOTIVO_ENVIO_DEF), motR = await lista2('MOTIVO_RECEPCION', MOTIVO_RECEP_DEF);
       const cols = [{ t: '#', w: 20, a: 'r' }, { t: 'Código', w: 64 }, { t: 'Producto', w: 0 }, { t: 'Cantidad', w: 110 }, { t: 'Unidades', w: 54, a: 'r' }]
         .concat(conRec ? [{ t: 'Llegó', w: 48, a: 'r' }] : [], [{ t: 'Revisado', w: 52, a: 'c' }]);
       const filas = det.filter(d => n0(d.cantidad_enviada) > 0 || n0(d.cantidad_recibida) > 0).map((d, k) => {
         const pr = c.porId.get(String(d.producto_id)) || { nombre: '(producto)', codigo: '', unidad: '' };
         const dif = conRec && Math.abs(n0(d.cantidad_recibida) - n0(d.cantidad_enviada)) > 0.0001;
-        return [String(k + 1), [{ t: pr.codigo, s: 7.5 }], [{ t: pr.nombre, b: true }, { t: [c.nombreMarca(pr.marca_id), pr.unidad].filter(Boolean).join(' · '), s: 7.5, c: H.gris }],
+        const me = motivoEnvioTxt(d, motE), mr = conRec ? motivoRecepTxt(d, motR) : '';
+        return [String(k + 1), [{ t: pr.codigo, s: 7.5 }], [{ t: pr.nombre, b: true }, { t: [c.nombreMarca(pr.marca_id), pr.unidad].filter(Boolean).join(' · '), s: 7.5, c: H.gris }]
+          .concat(me ? [{ t: 'Envío: ' + me, s: 7, i: true, c: H.gris }] : [], mr ? [{ t: 'Recepción: ' + mr, s: 7, i: true, c: H.rojo }] : []),
           textoPres(pr, d.presentacion || 'UNIDAD', d.cantidad || d.cantidad_enviada), fmt(d.cantidad_enviada)]
           .concat(conRec ? [[{ t: fmt(d.cantidad_recibida), b: dif, c: dif ? H.rojo : null }]] : [], ['[   ]']);
       });
       M.tabla(H, cols, filas, { cebra: true });
       const sinEnviar = det.filter(d => n0(d.cantidad_enviada) === 0 && n0(d.cantidad_solicitada) > 0);
-      if (sinEnviar.length) H.parrafo('No se enviaron: ' + sinEnviar.map(d => (c.porId.get(String(d.producto_id)) || {}).nombre || '').join(', ') + '.', M.MARGEN, M.ANCHO - 2 * M.MARGEN, 8.5, H.f.i, H.gris);
+      if (sinEnviar.length) H.parrafo('No se enviaron: ' + sinEnviar.map(d => ((c.porId.get(String(d.producto_id)) || {}).nombre || '') +
+        (motivoEnvioTxt(d, motE) ? ' (' + motivoEnvioTxt(d, motE) + ')' : '')).join(', ') + '.', M.MARGEN, M.ANCHO - 2 * M.MARGEN, 8.5, H.f.i, H.gris);
       if (txt(t.observacion)) { M.subtitulo(H, 'Nota del envío'); H.parrafo(t.observacion, M.MARGEN, M.ANCHO - 2 * M.MARGEN, 9.5); H.y += 6; }
       if (txt(t.obs_recepcion)) { M.subtitulo(H, 'Mensaje de quien recibió'); H.parrafo(t.obs_recepcion, M.MARGEN, M.ANCHO - 2 * M.MARGEN, 9.5); H.y += 6; }
       M.firmas(H, ['Entregué conforme', nomU(t.enviado_por)], ['Recibí conforme', t.estado === 'RECIBIDO' ? nomU(t.recibido_por) : '']);
