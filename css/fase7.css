@@ -311,3 +311,21 @@ body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
   .ed-tiles .tile { padding: 8px 10px; }
   .ed-ficha-antes .ed-ficha-datos > div:not(.ed-cambio) { display: none; }   /* en el celular "Antes" muestra solo lo que cambió */
 }
+
+/* ===== Fase 7.11.3: panel corto y historial de cambios del catálogo ===== */
+.ed-panel-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ed-panel-cab h3 { margin: 0; }
+.ed-panel-mini { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.ed-filtros { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin-bottom: 10px; }
+.ed-filtros label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 600; color: var(--suave); }
+.ed-filtros .entrada { min-height: 36px; padding: 5px 8px; font-size: 14px; }
+.ed-filtros .ed-buscar { flex: 1 1 180px; }
+.ed-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ed-chip { border: 1px solid var(--borde); background: #fff; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13.5px; cursor: pointer; color: inherit; }
+.ed-chip b { margin-left: 4px; }
+.ed-chip.activo { background: var(--azul); border-color: var(--azul); color: #fff; }
+.ed-chip-pendiente:not(.activo) b { color: #8a5a00; }
+.ed-chip-aprobado:not(.activo) b { color: var(--verde); }
+.ed-chip-rechazado:not(.activo) b { color: var(--rojo); }
+@media (max-width: 600px) { .ed-filtros label { flex: 1 1 45%; } .ed-filtros .entrada { width: 100%; } }
+#edLista td:first-child, .ed-panel td:first-child { white-space: nowrap; }
