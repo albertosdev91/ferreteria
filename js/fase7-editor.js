@@ -22,6 +22,9 @@
  *                                 rechazados, cancelados), editor (solo administradores) y producto
  *  F7Editor.ver(cambio)         → ventana de revisión
  *  F7Editor.pendientes()        → cantidad por aprobar (para Inicio)
+ *  7.11.4: el EDITOR no crea marcas ni categorías ni exporta a Excel (botones ocultos, clic bloqueado
+ *  y servidor 2.22.2). Un producto nuevo del editor solo existe como propuesta hasta que se aprueba
+ *  (el servidor no le deja escribir en PRODUCTOS).
  * ============================================================
  */
 (function () {
@@ -91,6 +94,7 @@
   //  PANEL en Catálogo general
   // ============================================================
   async function panel(cont) {
+    marcarRol();
     if (!cont || (!esAdmin() && !esEditor())) return;
     const nom = await nombres();
     const todos = (await Datos.listar('CAMBIOS_CATALOGO')).sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
@@ -448,6 +452,33 @@
     if (!esAdmin()) return 0;
     return (await Datos.listar('CAMBIOS_CATALOGO', x => x.estado === 'PENDIENTE')).length;
   }
+
+  // ============================================================
+  //  7.11.4: el EDITOR no crea marcas ni categorías ni exporta a Excel
+  //  (se ocultan los botones y, por si acaso, se bloquea el clic). El servidor 2.22.2 también lo rechaza.
+  // ============================================================
+  const BLOQUEADOS = '[data-acc="categorias"], [data-acc="marcas"], [data-acc="exportar"], [data-nueva="MARCAS"], [data-nueva="CATEGORIAS"], [data-exportar], [data-acc="excel"]';
+  const marcarRol = () => { if (document.body) document.body.classList.toggle('f7-rol-editor', esEditor()); };
+  window.addEventListener('hashchange', marcarRol);
+  window.addEventListener('load', marcarRol);
+  document.addEventListener('click', ev => {
+    marcarRol();
+    if (!esEditor() || !ev.target.closest) return;
+    const b = ev.target.closest(BLOQUEADOS);
+    if (!b) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    App.aviso('El editor del catálogo no crea marcas ni categorías ni exporta a Excel. Pídaselo a un administrador.', 'info', 6);
+  }, true);
+  // Formulario de producto del editor: aviso junto a Marca / Categoría
+  new MutationObserver(() => {
+    if (!esEditor()) return;
+    const sel = document.querySelector('#pMarca');
+    if (!sel || sel.dataset.edNota) return;
+    sel.dataset.edNota = '1';
+    const campo = sel.closest('.campo') || sel.parentElement;
+    if (campo) campo.insertAdjacentHTML('afterend', '<p class="nota ed-nota-marca">¿Falta la marca o la categoría? Pídale a un administrador que la cree y luego elíjala aquí.</p>');
+  }).observe(document.documentElement, { childList: true, subtree: true });
 
   window.F7Editor = { proponer: proponer, panel: panel, ver: ver, historial: historial, pendientes: pendientes };
 })();
