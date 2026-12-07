@@ -11,6 +11,9 @@
  *  resalta los campos cambiados y, en nombre / descripción / características, las palabras
  *  quitadas (rojo tachado) y agregadas (verde). El panel dice qué campos cambia cada propuesta.
  *  El editor puede CANCELAR una propuesta suya mientras esté pendiente.
+ *  7.11.2: las fotos que sube el editor quedan en IMAGENES/PRODUCTOS/PENDIENTES (no cambian la foto
+ *  del producto). Al APROBAR pasan a su nombre definitivo (CODIGO.png); al RECHAZAR o CANCELAR van a
+ *  la papelera de Drive (servidor 2.22.1, acción "imagenesPendientes").
  *
  *  F7Editor.proponer({ accion: 'CREAR'|'EDITAR'|'ESTADO', registro_id, resumen, registros: [{ tabla, fila }] })
  *  F7Editor.panel(contenedor)   → panel en Catálogo general
@@ -249,6 +252,7 @@
       botones.push({ t: 'Cancelar el envío', clase: 'btn-peligro', accion: async () => {
         if (!(await App.confirmar('Cancelar el cambio', 'El cambio «' + cambio.resumen + '» ya no se enviará a aprobación.', 'Cancelar el envío', 'btn-peligro'))) return false;
         await Datos.guardar('CAMBIOS_CATALOGO', { id: cambio.id, estado: 'CANCELADO' });
+        await descartarImagenes(cambio);
         App.aviso('Cambio cancelado', 'ok');
         await App.refrescarContexto();
         return true;
@@ -260,12 +264,46 @@
     if (chk) chk.onchange = () => $('.ed-dif', f).classList.toggle('ver-todos', chk.checked);
   }
 
+  // ---------- 7.11.2: fotos provisionales del editor ----------
+  const PEND = 'IMAGENES/PRODUCTOS/PENDIENTES/';
+  function rutasPendientes(regs) {
+    const r = new Set();
+    (regs || []).forEach(x => {
+      const v = x.tabla === 'PRODUCTOS' ? x.fila.imagen_principal_url : x.tabla === 'PRODUCTO_IMAGENES' ? x.fila.url : '';
+      if (v && String(v).indexOf(PEND) === 0) r.add(String(v));
+    });
+    return Array.from(r);
+  }
+  /** APROBAR → { rutaProvisional: rutaDefinitiva } · DESCARTAR → {} (necesita internet). */
+  async function imagenesPendientes(accion, rutas) {
+    if (!rutas.length) return {};
+    if (!navigator.onLine || !Sesion.actual.token) throw new Error('sin internet');
+    let r;
+    try {
+      r = await Api.llamar('imagenesPendientes', { accion: accion, rutas: rutas }, Sesion.actual.token, { segundos: 120 });
+    } catch (e) {
+      if (e.codigo === 'ACCION') throw new Error('el servidor no está actualizado (Api.gs 2.22.1)');
+      throw e;
+    }
+    if (r.archivos && r.archivos.length) {
+      await Sesion.local.guardarDelServidor({ ARCHIVOS: r.archivos }, false);
+      window.dispatchEvent(new Event('datos-actualizados'));
+    }
+    return r.mapa || {};
+  }
+  /** Rechazo o cancelación: la foto provisional va a la papelera (si no hay internet, queda en PENDIENTES sin afectar al producto). */
+  async function descartarImagenes(cambio) {
+    try { await imagenesPendientes('DESCARTAR', rutasPendientes(leer(cambio).registros)); }
+    catch (e) { console.warn('No se descartaron las fotos provisionales: ' + (e.message || e)); }
+  }
+
   const msg = (m, t) => { const x = $('.f-msg', m); if (x) x.innerHTML = '<div class="msg msg-error">' + esc(t) + '</div>'; return false; };
 
   async function rechazar(m, cambio) {
     const motivo = txt($('#edMotivo', m).value);
     if (!motivo) { $('#edMotivo', m).focus(); return msg(m, 'Escriba el motivo del rechazo (el editor lo verá).'); }
     await Datos.guardar('CAMBIOS_CATALOGO', { id: cambio.id, estado: 'RECHAZADO', motivo_rechazo: motivo });
+    await descartarImagenes(cambio);
     App.aviso('Cambio rechazado', 'ok');
     await App.refrescarContexto();
     return true;
@@ -288,8 +326,21 @@
         const otro = c.productos.find(p => !mismo(p.id, id) && [p.codigo, p.codigo_barras_unidad, p.codigo_barras_paquete, p.codigo_barras_caja].some(z => z && codigoClave(z) === k));
         if (otro) return msg(m, (CAMPOS[col] || col) + ' ' + v + ' ya es de «' + otro.nombre + '». Rechace el cambio o corríjalo en el catálogo.');
       }
+      // 7.11.2: las fotos provisionales del editor pasan a su nombre definitivo (CODIGO.png)
+      let mapa = {};
+      const pendientes = rutasPendientes(regs);
+      if (pendientes.length) {
+        try {
+          mapa = await imagenesPendientes('APROBAR', pendientes);
+        } catch (e) {
+          if (!(await App.confirmar('Foto nueva sin confirmar', 'No se pudo pasar la foto nueva a su nombre definitivo (' + (e.message || e) +
+            '). El producto la mostrará igual con su nombre provisional. ¿Aprobar de todos modos?', 'Aprobar igual'))) return false;
+        }
+      }
       const registros = regs.map(r => {
         const fila = Object.assign({}, r.fila);
+        if (r.tabla === 'PRODUCTOS' && mapa[fila.imagen_principal_url]) fila.imagen_principal_url = mapa[fila.imagen_principal_url];
+        if (r.tabla === 'PRODUCTO_IMAGENES' && mapa[fila.url]) fila.url = mapa[fila.url];
         if (nuevo && r.tabla === 'PRODUCTOS') fila.creado_por = cambio.creado_por;   // queda como creado por el editor
         return { tabla: r.tabla, fila: fila };
       }).concat([{ tabla: 'CAMBIOS_CATALOGO', fila: { id: cambio.id, estado: 'APROBADO' } }]);
