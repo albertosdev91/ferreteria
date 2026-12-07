@@ -264,3 +264,50 @@ body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
 .ed-dif td { vertical-align: top; }
 .ed-dif td.ed-nuevo { background: #eef8f0; font-weight: 600; }
 .ed-dif td.ed-aviso { background: #fff4d6; }
+
+/* ===== Fase 7.11.1: revisión de cambios del catálogo (antes / después resaltado) ===== */
+.ed-fichas { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; margin: 12px 0 6px; }
+.ed-fichas.solo { grid-template-columns: minmax(0, 520px); }
+.ed-flecha { align-self: center; font-size: 26px; color: var(--suave); }
+.ed-ficha { border: 1px solid var(--borde); border-radius: 12px; padding: 10px 12px; background: #fff; min-width: 0; }
+.ed-ficha-antes { background: #fbfbfd; }
+.ed-ficha-despues { border-color: #9fd3ad; box-shadow: 0 0 0 2px #e6f4ea; }
+.ed-ficha-tit { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); margin-bottom: 8px; }
+.ed-ficha-despues .ed-ficha-tit { color: var(--verde); }
+.ed-ficha-cab { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.ed-ficha-cab img { width: 72px; height: 72px; object-fit: contain; border-radius: 8px; border: 1px solid var(--borde); background: #fff; flex: none; }
+.ed-ficha-cab img.ed-img-cambio { border: 3px solid #f2b705; }
+.ed-ficha-cab b { display: inline-block; font-size: 15px; line-height: 1.25; padding: 1px 4px; border-radius: 5px; }
+.ed-ficha-marca { margin-top: 4px; display: inline-block; padding: 2px 4px; border-radius: 6px; }
+.ed-ficha-datos { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.ed-ficha-datos > div { display: flex; flex-direction: column; padding: 3px 6px; border-radius: 6px; min-width: 0; }
+.ed-ficha-datos span { font-size: 11.5px; color: var(--suave); }
+.ed-ficha-datos b { font-size: 13.5px; overflow-wrap: anywhere; }
+/* Resaltado de lo que cambió */
+.ed-cambio.ed-antes { background: var(--rojo-f); }
+.ed-cambio.ed-antes b { text-decoration: line-through; text-decoration-color: var(--rojo); color: #7a1f1f; }
+.ed-cambio.ed-despues { background: #fff3c4; box-shadow: inset 3px 0 0 #f2b705; }
+.ed-cambio.ed-despues b, b.ed-cambio.ed-despues { color: #1d1d1d; }
+.ed-leyenda { margin: 2px 0 10px; }
+.ed-ley { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12.5px; margin-right: 4px; }
+.ed-ley.ed-antes { background: var(--rojo-f); color: #7a1f1f; text-decoration: line-through; }
+.ed-ley.ed-despues { background: #fff3c4; box-shadow: inset 3px 0 0 #f2b705; }
+.ed-det-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.ed-det-cab h4 { margin: 4px 0; }
+.ed-dif .ed-fila-igual { display: none; }
+.ed-dif.ver-todos .ed-fila-igual { display: table-row; color: var(--suave); }
+.ed-dif td.ed-txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ed-dif td.ed-antes { background: var(--rojo-f); }
+.ed-dif td.ed-despues { background: #fff8dc; }
+.ed-dif del { background: #f8c9c6; color: #7a1f1f; text-decoration: line-through; border-radius: 3px; padding: 0 2px; }
+.ed-dif ins { background: #c8ebd1; color: #0f5223; text-decoration: none; font-weight: 600; border-radius: 3px; padding: 0 2px; }
+.ed-ahora { display: block; margin-top: 4px; font-size: 12px; color: #8a5a00; }
+.ed-cambia { color: #8a5a00; }
+@media (max-width: 760px) {
+  .ed-fichas { grid-template-columns: 1fr; }
+  .ed-flecha { transform: rotate(90deg); justify-self: center; }
+  .ed-ficha-datos { grid-template-columns: 1fr; }
+  .ed-tiles { grid-template-columns: 1fr 1fr !important; gap: 8px; }
+  .ed-tiles .tile { padding: 8px 10px; }
+  .ed-ficha-antes .ed-ficha-datos > div:not(.ed-cambio) { display: none; }   /* en el celular "Antes" muestra solo lo que cambió */
+}
