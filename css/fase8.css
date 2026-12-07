@@ -1,0 +1,83 @@
+/* ============================================================
+   FASE 8 — pedidos y traspasos (se carga después de fase7.css)
+   ============================================================ */
+
+/* ---------- Círculo de avisos (nombre del usuario, menú, botón del menú en el celular) ---------- */
+.menu .usuario .avatar, #bMenu, .menu a[data-id="pedidos"], .menu a[data-id="traspasos"] { position: relative; }
+.f8-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; line-height: 1; color: #fff; box-shadow: 0 0 0 2px #fff; }
+.f8-badge.verde { background: #1e8e3e; }
+.f8-badge.rojo { background: #d93025; animation: f8Latido 1.2s ease-in-out infinite; }
+@keyframes f8Latido { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+.menu .usuario .avatar .f8-badge, #bMenu .f8-badge { position: absolute; top: -6px; right: -8px; }
+.menu a .f8-badge { margin-left: auto; box-shadow: none; }
+
+/* ---------- Estados ---------- */
+.etiqueta.f8-azul { background: #e3efff; color: #1a56b5; }
+.etiqueta.f8-urgente { font-weight: 800; letter-spacing: .03em; }
+.etiqueta.morada { background: #efe7fb; color: #6a3fb5; }
+.tabla tr.f8-fila-urgente td { background: #fff3f2; }
+.tabla tr.f8-fila-urgente td:first-child { box-shadow: inset 4px 0 0 #d93025; }
+.tabla tr.f8-mio td:first-child { box-shadow: inset 4px 0 0 #1e8e3e; }
+.tabla tr.f8-fila-urgente.f8-mio td:first-child { box-shadow: inset 4px 0 0 #d93025; }
+.tabla tr.f8-menos td { background: #fff8e6; }
+.f8-flecha { color: var(--suave); text-align: center; width: 18px; padding-left: 0 !important; padding-right: 0 !important; }
+.f8-st { display: inline-block; padding: 0 7px; border-radius: 999px; background: #e6f4ea; color: #137333; font-weight: 600; }
+.f8-st.cero { background: #fde8e7; color: #b3261e; }
+.tile .cifra.roja { color: var(--rojo); }
+.tile .cifra.amarilla { color: #b07800; }
+.tile .cifra.verde { color: var(--verde); }
+
+/* ---------- Formularios: ruta origen → destino, líneas ---------- */
+.f8-ruta { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: end; }
+.f8-ruta-flecha { font-size: 24px; color: var(--suave); padding-bottom: 22px; }
+.f8-datos { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: flex-start; }
+.f8-datos > .campo:first-child { flex: 1 1 280px; }
+.f8-check-urgente { align-self: center; border: 2px solid #f4b8b4; background: #fff6f5; border-radius: 10px; padding: 6px 12px; }
+.f8-check-urgente span { display: flex; flex-direction: column; line-height: 1.2; }
+.f8-check-urgente b { color: var(--rojo); }
+.f8-check-urgente small { color: var(--suave); font-size: 11.5px; }
+.f8-lineas { margin: 8px 0 12px; }
+.f8-cant { display: flex; gap: 4px; align-items: center; }
+.f8-cant .entrada { min-height: 34px; padding: 4px 8px; }
+.f8-cant .num-in { width: 80px; flex: none; }
+.f8-cant select.entrada { width: auto; max-width: 140px; font-size: 13px; padding: 4px; }
+.f8-tabla-lineas td { vertical-align: middle; }
+@media (max-width: 640px) {
+  .f8-ruta { grid-template-columns: 1fr; }
+  .f8-ruta-flecha { transform: rotate(90deg); justify-self: center; padding: 0; }
+}
+
+/* ---------- Ver pedido / traspaso ---------- */
+.f8-cab-doc { display: flex; justify-content: space-between; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 10px;
+  border-left: 4px solid var(--acento, var(--naranja)); border-radius: 10px; background: #f6f7fb; }
+.f8-cab-doc .mono { font-size: 15px; color: var(--azul); }
+.f8-ruta-txt { font-weight: 700; color: var(--azul); }
+.f8-ruta-txt span { font-weight: 400; color: var(--suave); margin: 0 4px; }
+.f8-pasos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 12px; }
+.f8-paso { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 8px 26px; border-radius: 10px; background: #f4f5f9; color: var(--suave); min-width: 0; }
+.f8-paso b { font-size: 13px; }
+.f8-paso small { font-size: 11.5px; overflow-wrap: anywhere; }
+.f8-paso .f8-punto { position: absolute; left: 9px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: #c4c7d4; }
+.f8-paso.hecho { background: #e6f4ea; color: #0f5223; }
+.f8-paso.hecho .f8-punto { background: #1e8e3e; }
+@media (max-width: 640px) { .f8-pasos { grid-template-columns: 1fr 1fr; } }
+.f8-datos-doc { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; margin-bottom: 10px; }
+.f8-datos-doc > div { display: flex; flex-direction: column; min-width: 0; }
+.f8-datos-doc span { font-size: 12px; color: var(--suave); }
+.f8-datos-doc small { font-size: 12px; color: var(--suave); }
+.f8-datos-doc .f8-col2 { grid-column: 1 / -1; }
+
+/* ---------- Buscar: en camino ---------- */
+.f8-camino-etq { color: #1a56b5 !important; font-weight: 600; }
+
+/* ---------- Inicio ---------- */
+.f8-inicio { margin: 0 0 14px; border: 2px solid #9fd3ad; background: #f6fbf7; }
+.f8-inicio.urgente { border-color: #f4b8b4; background: #fff8f7; }
+.f8-inicio h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.f8-inicio .f8-badge { box-shadow: none; }
+.f8-inicio ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.f8-inicio li { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; background: #fff; border: 1px solid var(--borde); }
+.f8-inicio li.urgente { border-color: #f4b8b4; font-weight: 600; }
+.f8-inicio-acc { display: flex; gap: 6px; }
+#pdLista .mono, #tpLista .mono, .f8-cab-doc .mono { white-space: nowrap; }
