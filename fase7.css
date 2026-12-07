@@ -1,0 +1,313 @@
+/* ============================================================
+   FASE 7 — clientes, cotizaciones, ventas, caja, pagos y deudas
+   (archivo aparte: se carga después de app.css y fase6.css)
+   ============================================================ */
+
+/* Fase 7.1: precio siempre por unidad, unidades de la caja bajo la cantidad, comentario del ítem siempre visible */
+/* ---------- Editor de cotización / nota de venta ---------- */
+.dv-cabeza { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px;
+  border-left: 4px solid var(--naranja); border-radius: 10px; background: #f6f7fb; }
+.dv-emp { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dv-emp img { width: 42px; height: 42px; object-fit: contain; border-radius: 8px; background: #fff; }
+.dv-emp b { display: block; color: var(--azul); font-size: 16px; }
+.dv-emp small { display: block; color: var(--suave); font-size: 12.5px; }
+.dv-doc { text-align: right; }
+.dv-doc b { display: block; color: var(--azul); font-size: 15px; letter-spacing: .04em; }
+.dv-doc small { display: block; color: var(--suave); font-size: 12px; }
+
+.dv-datos { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
+.dv-cli { position: relative; }
+.dv-sug { position: absolute; left: 0; right: 0; top: calc(100% - 18px); z-index: 6; background: #fff; border: 1px solid var(--borde); border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .14); overflow: hidden; }
+.dv-sug:empty { display: none; }
+.dv-sug button { display: block; width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--borde); background: #fff; font: inherit; color: inherit; cursor: pointer; }
+.dv-sug button:last-child { border-bottom: 0; }
+.dv-sug button:hover { background: #fff8ee; }
+.dv-sug b { display: block; color: var(--azul); font-size: 14px; }
+.dv-sug small { color: var(--suave); font-size: 12px; }
+
+.dv-buscar { margin-bottom: 4px; }
+.dv-bus-fila { display: flex; gap: 8px; align-items: stretch; }
+.dv-bus-fila .con-camara { flex: 1; min-width: 0; }
+.dv-bus-fila .btn { white-space: nowrap; }
+.dv-res { max-height: 260px; }
+
+.dv-lineas { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
+.dv-vacio { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; color: var(--suave);
+  border: 2px dashed var(--borde); border-radius: 12px; }
+.dv-vacio .ico { width: 26px; height: 26px; flex: none; }
+.dv-linea { display: grid; grid-template-columns: 24px 44px minmax(170px, 1fr) 190px 230px 110px 34px;
+  grid-template-areas: "n img prod cant precio sub x" ". . extra extra extra extra extra";
+  gap: 4px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 12px; background: #fff; }
+.dv-linea.nueva { animation: dvNueva 1.4s ease; }
+@keyframes dvNueva { from { background: #fff1d6; } to { background: #fff; } }
+.dv-n { grid-area: n; color: var(--suave); font-weight: 700; text-align: center; }
+.dv-linea > .mini { grid-area: img; }
+.dv-prod { grid-area: prod; min-width: 0; }
+.dv-prod b { display: block; color: var(--azul); font-size: 14px; line-height: 1.3; }
+.dv-prod small { display: block; color: var(--suave); font-size: 12px; margin-top: 1px; }
+.dv-cant { grid-area: cant; }
+.dv-precio { grid-area: precio; }
+.dv-sub { grid-area: sub; text-align: right; }
+.dv-quitar { grid-area: x; color: var(--rojo); }
+.dv-extra { grid-area: extra; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.dv-linea label:not(.check) { display: block; font-size: 11.5px; color: var(--suave); margin-bottom: 2px; }
+.dv-fila { display: flex; gap: 4px; align-items: center; }
+.dv-fila .entrada { min-height: 36px; padding: 5px 8px; }
+.dv-fila select.entrada { width: auto; min-width: 0; max-width: 120px; padding: 5px 4px; font-size: 13px; }
+.dv-fila .entrada.num-in { width: 84px; }
+.dv-unid { font-size: 12.5px; color: var(--suave); }
+.dv-precio small { display: block; font-size: 11.5px; margin-top: 2px; min-height: 14px; color: var(--suave); }
+.dv-sub b { font-size: 15px; color: var(--azul); white-space: nowrap; }
+.entrada.precio-bajo { color: var(--rojo); border-color: var(--rojo); font-weight: 700; background: #fff6f5; }
+.dv-extra .check.chico { min-height: 0; padding: 2px 0; border: 0; background: none; font-size: 13px; }
+.dv-extra-campos { display: flex; gap: 6px; flex: none; }
+.dv-extra-campos .entrada { min-height: 34px; padding: 5px 8px; }
+.dv-extra-campos .num-in { width: 84px; flex: none; }
+.dv-extra .dv-extra-desc { flex: 1 1 280px; min-width: 0; min-height: 34px; padding: 5px 8px; }
+.dv-cant small { display: block; font-size: 11.5px; margin-top: 2px; color: var(--suave); min-height: 14px; }
+.dv-nostock span { color: var(--amarillo); }
+
+@media (max-width: 1000px) {
+  .dv-linea { grid-template-columns: 22px 40px minmax(0, 1fr) minmax(0, 1fr) 32px;
+    grid-template-areas: "n img prod prod x" "cant cant cant precio precio" "sub sub sub sub sub" "extra extra extra extra extra"; }
+  .dv-sub { text-align: right; }
+  .dv-sub label { display: inline !important; margin-right: 6px; }
+}
+@media (max-width: 700px) {
+  .dv-datos { grid-template-columns: 1fr 1fr; }
+  .dv-datos .dv-cli { grid-column: 1 / -1; }
+  .dv-linea { grid-template-areas: "n img prod prod x" "cant cant cant cant cant" "precio precio precio precio precio" "sub sub sub sub sub" "extra extra extra extra extra"; }
+  .dv-bus-fila .btn span { display: none; }
+  .dv-doc { text-align: left; }
+}
+
+.dv-pie { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+@media (max-width: 800px) { .dv-pie { grid-template-columns: 1fr; } }
+.dv-notas { border: 1px solid var(--borde); border-radius: 12px; padding: 4px 14px 10px; background: #fff; }
+.dv-notas summary { cursor: pointer; color: var(--azul); font-weight: 600; padding: 8px 0; }
+.dv-totales { border: 1px solid var(--borde); border-radius: 12px; padding: 10px 14px; background: #fafbfd; }
+.dv-totales .fila { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; }
+.dv-totales .fila b { color: var(--azul); }
+.dv-totales .sub-desc { justify-content: flex-end; padding-top: 0; }
+.dv-totales .sub-desc small { color: var(--suave); font-size: 12px; text-align: right; }
+.dv-totales .total { border-top: 1px dashed var(--borde); margin-top: 6px; padding-top: 8px; }
+.dv-totales .total span { font-weight: 700; color: var(--azul); }
+.dv-totales .total b { font-size: 25px; }
+.dv-desc { display: flex; gap: 4px; }
+.dv-desc .entrada { width: 96px; min-height: 34px; padding: 4px 8px; text-align: right; }
+.dv-desc select.entrada { width: auto; padding: 4px; }
+
+/* ---------- Cobro ---------- */
+.cb-total { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; margin-bottom: 12px; border-radius: 12px;
+  background: var(--azul); color: #fff; }
+.cb-total b { font-size: 28px; color: var(--naranja); }
+.cb-pago { display: grid; grid-template-columns: 150px 110px minmax(0, 1fr) 36px; gap: 6px; margin-bottom: 6px; }
+.cb-pago .entrada { min-height: 38px; }
+.cb-pago .num-in { width: 100%; }
+@media (max-width: 560px) { .cb-pago { grid-template-columns: 1fr 1fr 36px; } .cb-pago .cb-ref { grid-column: 1 / -1; grid-row: 2; } }
+.cb-res { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: #f6f7fb; font-size: 14px; }
+.cb-res.ok { background: var(--verde-f, #e6f4ea); color: var(--verde); }
+.cb-res.mal { background: #fff6f5; color: var(--rojo); }
+.cb-recibido { margin-top: 10px; }
+.cb-cambio b { font-size: 18px; }
+.check.deshabilitado { opacity: .55; }
+
+/* ---------- Documento y caja ---------- */
+.cifra-doc { font-size: 20px; font-weight: 700; color: var(--azul); }
+.caja-abierta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.etiqueta.naranja { white-space: nowrap; }
+
+/* ---------- Fase 7.2 ---------- */
+/* Stock visible: verde (hay), amarillo (poco), rojo (sin stock) */
+.stk { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap;
+  border: 1px solid transparent; }
+.stk b, .dv-prod .stk b { display: inline; font-size: 13px; color: inherit; line-height: inherit; }
+.stk.ok { background: #e6f4ea; color: #137333; border-color: #b7dfc2; }
+.stk.poco { background: #fff4d6; color: #8a5a00; border-color: #f2d58a; }
+.stk.cero { background: #fde8e7; color: #b3261e; border-color: #f4b8b4; }
+.bp-stk { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 2px; }
+.dv-prod small[data-stock] { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* Productos de OTRA sucursal: fondo naranja suave y borde */
+.bp-tarjeta.otra { background: #fff4e5; border-color: #f5b971; border-left: 4px solid #f59e0b; }
+.bp-tarjeta.otra:hover { background: #ffecd2; }
+.bp-otra-etq { color: #b45309 !important; font-weight: 700; text-transform: uppercase; font-size: 10.5px !important; letter-spacing: .04em; }
+.dv-linea.otra { background: #fff8ee; border-color: #f5b971; border-left: 5px solid #f59e0b; }
+.dv-prod .bp-marca { font-size: 11px; }
+
+/* Notas por cobrar (Ventas y Caja) */
+.pc-panel { border: 2px solid var(--naranja); background: #fffaf2; }
+.pc-panel h3 { color: #b45309; }
+.cifra-pc { font-size: 15px; }
+
+/* Colores de marcas */
+.mc-tabla td { vertical-align: middle; }
+.mc-color { display: flex; align-items: center; gap: 8px; }
+.mc-color input[type="color"] { width: 42px; height: 30px; padding: 0; border: 1px solid var(--borde); border-radius: 6px; background: #fff; cursor: pointer; }
+.mc-color input[type="color"]:disabled { opacity: .35; cursor: default; }
+.mc-color .mono { font-size: 12px; color: var(--suave); }
+.mc-prev { display: inline-block; padding: 2px 8px; border: 1px solid; font-weight: 600; }
+.mc-tabla tr.mc-cambiada td { background: #fff8ee; }
+/* Fase 7.2.1: pantalla Marcas */
+.mc-muestra { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--borde); vertical-align: -2px; margin-right: 5px; }
+.mc-vista { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--borde); border-radius: 10px; background: #fafbfd; }
+.mc-vista .mc-prev { font-size: 14px; padding: 3px 10px; }
+.mc-acciones { margin-left: auto; align-self: flex-end; }
+/* Fase 7.2.2: elegir empresa / sucursal en un documento nuevo */
+.dv-donde { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.dv-donde label { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--suave); font-weight: 600; }
+.dv-donde select.entrada { min-height: 34px; padding: 4px 8px; font-size: 13.5px; min-width: 170px; }
+@media (max-width: 700px) { .dv-donde { width: 100%; } .dv-donde label { flex: 1 1 140px; } .dv-donde select.entrada { min-width: 0; width: 100%; } }
+/* Fase 7.3: comprobante del pago */
+.comp-campo input[type="file"] { padding: 6px; }
+.comp-campo.resaltado { padding: 8px 10px; border: 2px dashed var(--naranja); border-radius: 10px; background: #fff8ee; }
+.comp-campo.resaltado label { color: #b45309; }
+/* Fase 7.4: estado de cuenta semanal */
+.tabla tr.es-actual td { background: #fff8ee; }
+
+/* ===== Fase 7.6: ventas de hoy en Inicio ===== */
+.vh-panel{margin:14px 0}
+.vh-panel small{font-weight:400;color:var(--texto-suave,#6b7088);font-size:.85em}
+.vh-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:8px 0 12px}
+.vh-kpis div{background:var(--fondo-suave,#f3f4f8);border-radius:10px;padding:8px 12px}
+.vh-kpis span{display:block;font-size:.8em;color:var(--texto-suave,#6b7088)}
+.vh-kpis b{font-size:1.15em}
+.vh-kpis .vh-alerta{background:#fdecec}
+.vh-kpis .vh-alerta b{color:#c0392b}
+
+/* ===== Fase 7.7: ventas por aprobar ===== */
+.etiqueta.morada { background: #efe7fb; color: #6a3fb5; }
+.pa-panel { border: 2px solid #b79ce6; background: #faf7ff; }
+.pa-panel h3 { color: #6a3fb5; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stk.poco { background: #fff8dc; }
+
+/* ===== Fase 7.8: conexión y sincronización ===== */
+body.f7-sincronizando::before { content: ''; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 9999;
+  background: linear-gradient(90deg, transparent, var(--naranja, #fe9f31), transparent); background-size: 50% 100%; background-repeat: no-repeat;
+  animation: f7Barra 1.1s linear infinite; }
+@keyframes f7Barra { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+.f7-red { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.f7-red-acc { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.dato b [data-f7-modo] { margin-left: 6px; vertical-align: middle; }
+.punto.off { background: #9aa0b4; }
+.cx-tabla .cx-linea { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #34a853; margin-right: 6px; box-shadow: 0 0 0 3px #e6f4ea; }
+.cx-tabla .cx-reciente { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #f2c037; margin-right: 6px; }
+.cx-tabla .cx-fuera { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #c4c7d4; margin-right: 6px; }
+
+/* ===== Fase 7.9: interfaz y organización ===== */
+/* Colores de la empresa: menú = color principal; opción elegida y botones principales = color secundario */
+:root { --menu: var(--azul); --menu-texto: #ffffff; --acento: var(--naranja); --acento-texto: var(--azul); }
+.menu { background: var(--menu); color: var(--menu-texto); }
+.menu a { color: var(--menu-texto); }
+.menu a:not(.activo) { opacity: .9; }
+.menu a:hover { background: rgba(255, 255, 255, .12); opacity: 1; }
+.menu .grupo { color: var(--menu-texto); opacity: .55; }
+.menu .usuario { background: rgba(255, 255, 255, .1); }
+.menu .usuario small { color: var(--menu-texto); opacity: .8; }
+.menu a .fase { background: rgba(255, 255, 255, .14); color: var(--menu-texto); }
+body.f7-menu-claro .menu a:hover { background: rgba(0, 0, 0, .07); }
+body.f7-menu-claro .menu .usuario { background: rgba(0, 0, 0, .06); }
+body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
+.menu a.activo { background: var(--acento); color: var(--acento-texto); opacity: 1; }
+.menu a.activo .fase { background: rgba(0, 0, 0, .12); color: var(--acento-texto); }
+.avatar { background: var(--acento); color: var(--acento-texto); }
+.btn-principal { background: var(--acento); color: var(--acento-texto); }
+.btn-principal:hover { background: var(--acento); filter: brightness(1.07); }
+
+/* "Sin imagen" propio (reemplaza la caja dibujada) */
+.mini::before { width: 100%; height: 100%; opacity: 1; background: no-repeat center / cover url("../img/sin-imagen.svg"); }
+.mini.grande::before { width: 100%; height: 100%; }
+.f7-logo-vista img { object-fit: contain; }
+
+/* Listas por páginas */
+.paginas { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.paginas span { color: var(--suave); font-size: 14px; text-align: center; }
+.paginas span b { color: var(--azul); }
+.paginas small { display: inline-block; }
+
+/* Más ancho de pantalla en PC para que entren 3 a 5 tarjetas por fila */
+.principal { max-width: 1720px; }
+
+/* Buscar: tarjetas en rejilla (PC y tablet); en celular, una por fila */
+@media (min-width: 600px) {
+  .prod-tarjetas.f7-rejilla { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .f7-rejilla .prod-tarjeta { position: relative; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
+  .f7-rejilla .prod-tarjeta .mini.grande { width: 100%; height: 150px; border-radius: 10px; }
+  .f7-rejilla .prod-tarjeta .mini.grande img { object-fit: contain; }
+  .f7-rejilla .prod-stock { position: absolute; top: 14px; right: 14px; z-index: 2; min-width: 64px; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+  .f7-rejilla .prod-stock b { font-size: 19px; }
+  .f7-rejilla .prod-info b { line-height: 1.3; }
+}
+@media (max-width: 599px) {
+  .prod-tarjetas.f7-rejilla { grid-template-columns: 1fr; }
+}
+.prod-info small .bp-marca, .tabla .sub .bp-marca, .ps-cabeza small .bp-marca, .ficha-sub .bp-marca, .fila-sel small .bp-marca, .l-sug small .bp-marca { font-size: 11px; vertical-align: 1px; }
+
+/* ===== Fase 7.9.1 ===== */
+/* Logo sin fondo blanco (un logo con letras blancas se ve sobre el color de la empresa) */
+.barra .empresa img, .emp-tarjeta .banda img, .vista-barra img { background: transparent; }
+.dv-emp img { background: var(--barra, #0f132e); padding: 2px; }
+.f7-logo-vista { background: #8a8fa6; }
+.f7-logo-vista img { background: transparent; }
+/* Buscar: producto de otra sucursal de la empresa y precio de caja cerrada */
+.prod-tarjeta.otra-suc { background: #fff8ee; border-color: #f5b971; }
+.prod-info small.otra-etq { color: #b45309; font-weight: 700; }
+.prod-precios .pc-caja { flex-basis: 100%; }
+
+/* ===== Fase 7.11: horario, equipos nuevos y editor del catálogo ===== */
+.hor-fila { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.hor-dias { display: flex; flex-wrap: wrap; gap: 6px; }
+.hor-horas { display: flex; gap: 10px; align-items: center; }
+.hor-horas label { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--suave); margin: 0; }
+.hor-horas .entrada { width: 120px; min-height: 38px; }
+.ed-dif td { vertical-align: top; }
+.ed-dif td.ed-nuevo { background: #eef8f0; font-weight: 600; }
+.ed-dif td.ed-aviso { background: #fff4d6; }
+
+/* ===== Fase 7.11.1: revisión de cambios del catálogo (antes / después resaltado) ===== */
+.ed-fichas { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; margin: 12px 0 6px; }
+.ed-fichas.solo { grid-template-columns: minmax(0, 520px); }
+.ed-flecha { align-self: center; font-size: 26px; color: var(--suave); }
+.ed-ficha { border: 1px solid var(--borde); border-radius: 12px; padding: 10px 12px; background: #fff; min-width: 0; }
+.ed-ficha-antes { background: #fbfbfd; }
+.ed-ficha-despues { border-color: #9fd3ad; box-shadow: 0 0 0 2px #e6f4ea; }
+.ed-ficha-tit { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); margin-bottom: 8px; }
+.ed-ficha-despues .ed-ficha-tit { color: var(--verde); }
+.ed-ficha-cab { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.ed-ficha-cab img { width: 72px; height: 72px; object-fit: contain; border-radius: 8px; border: 1px solid var(--borde); background: #fff; flex: none; }
+.ed-ficha-cab img.ed-img-cambio { border: 3px solid #f2b705; }
+.ed-ficha-cab b { display: inline-block; font-size: 15px; line-height: 1.25; padding: 1px 4px; border-radius: 5px; }
+.ed-ficha-marca { margin-top: 4px; display: inline-block; padding: 2px 4px; border-radius: 6px; }
+.ed-ficha-datos { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.ed-ficha-datos > div { display: flex; flex-direction: column; padding: 3px 6px; border-radius: 6px; min-width: 0; }
+.ed-ficha-datos span { font-size: 11.5px; color: var(--suave); }
+.ed-ficha-datos b { font-size: 13.5px; overflow-wrap: anywhere; }
+/* Resaltado de lo que cambió */
+.ed-cambio.ed-antes { background: var(--rojo-f); }
+.ed-cambio.ed-antes b { text-decoration: line-through; text-decoration-color: var(--rojo); color: #7a1f1f; }
+.ed-cambio.ed-despues { background: #fff3c4; box-shadow: inset 3px 0 0 #f2b705; }
+.ed-cambio.ed-despues b, b.ed-cambio.ed-despues { color: #1d1d1d; }
+.ed-leyenda { margin: 2px 0 10px; }
+.ed-ley { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12.5px; margin-right: 4px; }
+.ed-ley.ed-antes { background: var(--rojo-f); color: #7a1f1f; text-decoration: line-through; }
+.ed-ley.ed-despues { background: #fff3c4; box-shadow: inset 3px 0 0 #f2b705; }
+.ed-det-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.ed-det-cab h4 { margin: 4px 0; }
+.ed-dif .ed-fila-igual { display: none; }
+.ed-dif.ver-todos .ed-fila-igual { display: table-row; color: var(--suave); }
+.ed-dif td.ed-txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ed-dif td.ed-antes { background: var(--rojo-f); }
+.ed-dif td.ed-despues { background: #fff8dc; }
+.ed-dif del { background: #f8c9c6; color: #7a1f1f; text-decoration: line-through; border-radius: 3px; padding: 0 2px; }
+.ed-dif ins { background: #c8ebd1; color: #0f5223; text-decoration: none; font-weight: 600; border-radius: 3px; padding: 0 2px; }
+.ed-ahora { display: block; margin-top: 4px; font-size: 12px; color: #8a5a00; }
+.ed-cambia { color: #8a5a00; }
+@media (max-width: 760px) {
+  .ed-fichas { grid-template-columns: 1fr; }
+  .ed-flecha { transform: rotate(90deg); justify-self: center; }
+  .ed-ficha-datos { grid-template-columns: 1fr; }
+  .ed-tiles { grid-template-columns: 1fr 1fr !important; gap: 8px; }
+  .ed-tiles .tile { padding: 8px 10px; }
+  .ed-ficha-antes .ed-ficha-datos > div:not(.ed-cambio) { display: none; }   /* en el celular "Antes" muestra solo lo que cambió */
+}
