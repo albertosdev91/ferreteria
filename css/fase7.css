@@ -329,3 +329,9 @@ body.f7-menu-claro .menu a .fase { background: rgba(0, 0, 0, .08); }
 .ed-chip-rechazado:not(.activo) b { color: var(--rojo); }
 @media (max-width: 600px) { .ed-filtros label { flex: 1 1 45%; } .ed-filtros .entrada { width: 100%; } }
 #edLista td:first-child, .ed-panel td:first-child { white-space: nowrap; }
+
+/* ===== Fase 7.11.4: el editor no crea marcas ni categorías ni exporta a Excel ===== */
+body.f7-rol-editor [data-acc="categorias"], body.f7-rol-editor [data-acc="marcas"], body.f7-rol-editor [data-acc="exportar"],
+body.f7-rol-editor [data-nueva="MARCAS"], body.f7-rol-editor [data-nueva="CATEGORIAS"], body.f7-rol-editor [data-exportar],
+body.f7-rol-editor [data-acc="excel"] { display: none !important; }
+.ed-nota-marca { margin: -6px 0 8px; font-size: 12.5px; }
