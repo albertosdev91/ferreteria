@@ -159,7 +159,12 @@
     return m;
   }
 
+  /** 8.2: quien aceptó o envió el pedido no confirma su recepción (la confirma otra persona del destino). Excepción: AG y Administrador. */
+  const yoLoEnvie = (t, ped) => !!t && t.tipo !== 'DIRECTO' && !esAdmin() && (mismo(t.enviado_por, yo()) || (!!ped && mismo(ped.aceptado_por, yo())));
+  const AVISO_NO_RECIBE = 'Usted aceptó o envió este pedido: la recepción la confirma otra persona de Almacén de la sucursal que recibe, o un administrador.';
+
   /** Productos asignados (activos) de una sucursal: Map producto_id → fila de PRODUCTOS_SUCURSAL. */
+
   async function asignadosDe(sucId) {
     return new Map((await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, sucId) && activo(x))).map(x => [String(x.producto_id), x]));
   }
@@ -678,7 +683,8 @@
       b.splice(2, 0, { t: 'Cambiar encargado', clase: 'btn-borde', accion: () => { cambiarEncargado(p); return true; } });
     }
     if (p.estado === 'ENVIADO' && trp && trp.estado === 'EN_CAMINO') {
-      if (recibe) b.push({ t: 'Confirmar recepción', clase: 'btn-principal', accion: () => { formRecepcion(trp.id); return true; } });
+      if (recibe && yoLoEnvie(trp, p)) b.push({ t: '¿Quién recibe?', clase: 'btn-borde', accion: () => { App.aviso(AVISO_NO_RECIBE, 'info', 8); return false; } });
+      else if (recibe) b.push({ t: 'Confirmar recepción', clase: 'btn-principal', accion: () => { formRecepcion(trp.id); return true; } });
       else if (creador) b.push({ t: '¿Quién recibe?', clase: 'btn-borde', accion: () => { App.aviso('La recepción la confirma Almacén o un administrador de ' + nomSuc(p.sucursal_solicita_id) + '.', 'info', 7); return false; } });
       if (atiende || esAdmin()) b.splice(2, 0, { t: 'Anular el envío', clase: 'btn-peligro', accion: () => { anularTraspaso(trp); return true; } });
     }
@@ -941,6 +947,7 @@
   async function formRecepcion(trId) {
     const t = await Datos.obtener('TRASPASOS', trId);
     if (!t || t.estado !== 'EN_CAMINO') return App.aviso('Este envío ya no está en camino.', 'info');
+    if (yoLoEnvie(t, t.pedido_id ? await Datos.obtener('PEDIDOS', t.pedido_id) : null)) return App.aviso(AVISO_NO_RECIBE, 'info', 8);
     const det = (await Datos.listar('TRASPASOS_DETALLE', d => mismo(d.traspaso_id, trId))).sort((a, b) => n0(a.orden) - n0(b.orden));
     const c = await Catalogo.cargar();
     const nomSuc = nomSucDe(await sucursalesPorId());
@@ -1292,7 +1299,10 @@
     if (ped) b.push({ t: 'Ver pedido', clase: 'btn-borde', accion: () => { verPedido(ped.id); return true; } });
     if (t.estado === 'EN_CAMINO' && (esAdmin() || (rolAtiende() && ids.has(String(t.sucursal_origen_id))))) b.push({ t: 'Anular el envío', clase: 'btn-peligro', accion: () => { anularTraspaso(t); return true; } });
     if (directo && recibido && esAdmin()) b.push({ t: 'Anular', clase: 'btn-peligro', accion: () => { anularTraspaso(t); return true; } });
-    if (t.estado === 'EN_CAMINO' && rolAtiende() && ids.has(String(t.sucursal_destino_id))) b.push({ t: 'Confirmar recepción', clase: 'btn-principal', accion: () => { formRecepcion(t.id); return true; } });
+    if (t.estado === 'EN_CAMINO' && rolAtiende() && ids.has(String(t.sucursal_destino_id))) {
+      if (yoLoEnvie(t, ped)) b.push({ t: '¿Quién recibe?', clase: 'btn-borde', accion: () => { App.aviso(AVISO_NO_RECIBE, 'info', 8); return false; } });
+      else b.push({ t: 'Confirmar recepción', clase: 'btn-principal', accion: () => { formRecepcion(t.id); return true; } });
+    }
     if (directo && !anulado(t) && rolAtiende() && ids.has(String(t.sucursal_origen_id)) && !mismo(t.creado_por, me) && !t.aviso_leido_por) {
       b.push({ t: 'Marcar como leído', clase: 'btn-principal', accion: async () => { await marcarLeido(t, 'aviso'); return true; } });
     }
@@ -1308,19 +1318,33 @@
   // ============================================================
   async function formDirecto(op) {
     if (!esAdmin()) return App.aviso('Solo un administrador hace traspasos directos.', 'info');
-    const empresaId = op.empresaId || (App.contexto.empresa && App.contexto.empresa.id) || '';
-    const todas = (await Datos.listar('SUCURSALES', s => s.estado !== 'INACTIVO' && mismo(s.empresa_id, empresaId)))
-      .sort((x, y) => (y.es_central === 'SI') - (x.es_central === 'SI') || String(x.nombre).localeCompare(String(y.nombre), 'es'));
+    // 8.2: el origen y el destino se eligen aquí (cualquier sucursal de la empresa), sin cambiar la sucursal de arriba.
+    // El Admin general también elige la empresa.
+    const ordenar = l => l.sort((x, y) => (y.es_central === 'SI') - (x.es_central === 'SI') || String(x.nombre).localeCompare(String(y.nombre), 'es'));
+    const sucsTodas = await Datos.listar('SUCURSALES', s => s.estado !== 'INACTIVO');
+    const empresas = rol() === AG ? (await Datos.listar('EMPRESAS', e => e.estado !== 'INACTIVO'))
+      .filter(e => sucsTodas.filter(s => mismo(s.empresa_id, e.id)).length >= 2).sort((x, y) => String(x.nombre).localeCompare(String(y.nombre), 'es')) : [];
+    let empresaId = op.empresaId || (App.contexto.empresa && App.contexto.empresa.id) || (Sesion.actual && Sesion.actual.empresa_id) || '';
+    if (rol() === AG && !empresas.some(e => mismo(e.id, empresaId)) && empresas.length) empresaId = empresas[0].id;
+    let todas = [];
+    const nomSuc = nomSucDe(new Map(sucsTodas.map(s => [String(s.id), s])));
+    let origen = '', destino = '';
+    /** Origen = la Central; destino = la sucursal en la que está trabajando (o la primera que no sea la Central). */
+    const porDefecto = () => {
+      todas = ordenar(sucsTodas.filter(s => mismo(s.empresa_id, empresaId)));
+      const c = todas.find(s => s.es_central === 'SI') || todas[0];
+      origen = c ? c.id : '';
+      const act = todas.find(s => App.contexto.sucursal && mismo(s.id, App.contexto.sucursal.id) && !mismo(s.id, origen));
+      destino = (act || todas.find(s => !mismo(s.id, origen)) || {}).id || '';
+    };
+    porDefecto();
     if (todas.length < 2) return App.aviso('La empresa necesita al menos dos sucursales.', 'error');
-    const nomSuc = nomSucDe(new Map(todas.map(s => [String(s.id), s])));
-    let destino = (todas.find(s => App.contexto.sucursal && mismo(s.id, App.contexto.sucursal.id)) || todas[todas.length - 1]).id;
-    let origen = (todas.find(s => s.es_central === 'SI' && !mismo(s.id, destino)) || todas.find(s => !mismo(s.id, destino))).id;
     let lineas = [], uid = 0, stO = new Map();
-    const opcs = excluir => todas.filter(s => !mismo(s.id, excluir)).map(s => [s.id, nomSuc(s.id)]);
     const html = '<p class="nota">Para mercadería que ya llegó (por ejemplo, pedida por llamada). Es <b>inmediato</b>: sale de la sucursal de origen y entra a la de destino al guardar. ' +
-      'Se avisa a la sucursal de origen.</p>' +
+      'Se avisa a la sucursal de origen. Elija aquí de dónde sale y a dónde entra (cualquier sucursal de la empresa).</p>' +
+      (empresas.length > 1 ? '<div class="campo"><label for="tdEmp">Empresa</label>' + lista('tdEmp', empresas.map(e => [e.id, e.nombre]), empresaId) + '</div>' : '') +
       '<div class="f8-ruta"><div class="campo"><label for="tdOrigen">Sale de (tiene los productos)</label><select class="entrada" id="tdOrigen"></select></div>' +
-      '<div class="f8-ruta-flecha" aria-hidden="true">→</div>' +
+      '<button type="button" class="btn btn-borde f8-cambiar" id="tdCambiar" title="Intercambiar origen y destino" aria-label="Intercambiar origen y destino">⇄</button>' +
       '<div class="campo"><label for="tdDestino">Entra a (recibe)</label><select class="entrada" id="tdDestino"></select></div></div>' +
       '<div id="tdBuscador"></div><div id="tdLineas" class="f8-lineas"></div>' +
       campo('tdObs', 'Observación (opcional)', '', { area: true, attrs: ' maxlength="300" placeholder="Ej. Pedido por teléfono a Juan"' }) + '<div class="f-msg"></div>';
@@ -1328,8 +1352,9 @@
       { t: 'Cancelar', accion: async () => !lineas.length || await App.confirmar('Descartar', 'Se perderán los productos agregados.', 'Descartar', 'btn-peligro') },
       { t: 'Registrar traspaso', clase: 'btn-principal', accion: m => guardar(m) }] });
     const pintarSelects = () => {
-      $('#tdOrigen', f).innerHTML = opcs(destino).map(o => '<option value="' + esc(o[0]) + '"' + (mismo(o[0], origen) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
-      $('#tdDestino', f).innerHTML = opcs(origen).map(o => '<option value="' + esc(o[0]) + '"' + (mismo(o[0], destino) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
+      const opc = sel => todas.map(s => '<option value="' + esc(s.id) + '"' + (mismo(s.id, sel) ? ' selected' : '') + '>' + esc(nomSuc(s.id)) + '</option>').join('');
+      $('#tdOrigen', f).innerHTML = opc(origen);
+      $('#tdDestino', f).innerHTML = opc(destino);
     };
     const pintarLineas = () => {
       const cont = $('#tdLineas', f);
@@ -1355,8 +1380,12 @@
       if (lineas.length && !(await App.confirmar('Cambiar de sucursal', 'Se quitarán los productos agregados.', 'Cambiar'))) { sel.value = antes; return; }
       fn(); lineas = []; bus.reiniciar(); pintarSelects(); stO = await Catalogo.stocks(origen); pintarLineas();
     };
-    $('#tdOrigen', f).onchange = e => cambiar(() => { origen = e.target.value; }, e.target, origen);
-    $('#tdDestino', f).onchange = e => cambiar(() => { destino = e.target.value; }, e.target, destino);
+    // Si elige la misma sucursal en los dos lados, se intercambian (no hace falta cambiar la sucursal de arriba)
+    $('#tdOrigen', f).onchange = e => cambiar(() => { const v = e.target.value; if (mismo(v, destino)) destino = origen; origen = v; }, e.target, origen);
+    $('#tdDestino', f).onchange = e => cambiar(() => { const v = e.target.value; if (mismo(v, origen)) origen = destino; destino = v; }, e.target, destino);
+    $('#tdCambiar', f).onclick = e => cambiar(() => { const o = origen; origen = destino; destino = o; }, { value: '' }, '');
+    const selEmp = $('#tdEmp', f);
+    if (selEmp) selEmp.onchange = e => cambiar(() => { empresaId = e.target.value; porDefecto(); }, e.target, empresaId);
     $('#tdLineas', f).addEventListener('change', e => {
       const tr = e.target.closest('[data-l]'); if (!tr) return;
       const l = lineas.find(x => String(x.uid) === tr.dataset.l); if (!l) return;
