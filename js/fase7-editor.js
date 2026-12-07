@@ -7,6 +7,9 @@
  *  como propuesta en CAMBIOS_CATALOGO (estado PENDIENTE).
  *  Un ADMINISTRADOR o el ADMIN_GENERAL la revisa (antes / ahora / propuesto)
  *  y la APRUEBA (se guardan los productos) o la RECHAZA con motivo.
+ *  7.11.1: la revisión muestra el producto ANTES y DESPUÉS lado a lado (con foto y marca),
+ *  resalta los campos cambiados y, en nombre / descripción / características, las palabras
+ *  quitadas (rojo tachado) y agregadas (verde). El panel dice qué campos cambia cada propuesta.
  *  El editor puede CANCELAR una propuesta suya mientras esté pendiente.
  *
  *  F7Editor.proponer({ accion: 'CREAR'|'EDITAR'|'ESTADO', registro_id, resumen, registros: [{ tabla, fila }] })
@@ -70,6 +73,14 @@
     App.aviso('Enviado para aprobación. Un administrador debe aprobarlo para que se vea en el catálogo.', 'ok', 7);
   }
 
+  /** Fase 7.11.1: "Cambia: Nombre, Marca y 2 más" debajo del producto en el panel. */
+  function textoCambios(x) {
+    if (x.accion === 'CREAR') return '';
+    const ks = camposCambiados(leer(x), x.accion).map(k => CAMPOS[k]);
+    if (!ks.length) return '';
+    return '<span class="sub ed-cambia">Cambia: ' + esc(ks.slice(0, 3).join(', ') + (ks.length > 3 ? ' y ' + (ks.length - 3) + ' más' : '')) + '</span>';
+  }
+
   // ============================================================
   //  PANEL en Catálogo general
   // ============================================================
@@ -92,7 +103,7 @@
       '<th>Tipo</th><th>Producto</th><th>Estado</th><th></th></tr></thead><tbody>' +
       lista.map(x => '<tr class="clic" data-cambio="' + esc(x.id) + '"><td>' + esc(U.fechaCorta(x.creado_en)) + '</td>' +
         (esAdmin() ? '<td>' + esc(nom(x.creado_por)) + '</td>' : '') +
-        '<td>' + esc(ACCION[x.accion] || x.accion) + '</td><td><b>' + esc(x.resumen) + '</b>' +
+        '<td>' + esc(ACCION[x.accion] || x.accion) + '</td><td><b>' + esc(x.resumen) + '</b>' + textoCambios(x) +
         (x.estado === 'RECHAZADO' && x.motivo_rechazo ? '<span class="sub txt-rojo">Motivo: ' + esc(x.motivo_rechazo) + '</span>' : '') + '</td>' +
         '<td>' + etqEstado(x.estado) + '</td><td class="acc"><button type="button" class="btn btn-chico ' + (esAdmin() ? 'btn-principal' : 'btn-borde') +
         '" data-cambio="' + esc(x.id) + '">' + (esAdmin() ? 'Revisar' : 'Ver') + '</button></td></tr>').join('') + '</tbody></table></div></div>';
@@ -106,7 +117,69 @@
   }
 
   // ============================================================
-  //  REVISAR: antes / ahora / propuesto → aprobar, rechazar o cancelar
+  //  Fase 7.11.1: COMPARAR antes / después (resaltado)
+  // ============================================================
+  const vacio = v => v == null ? '' : String(v);
+  const igual = (a, b) => vacio(a).trim() === vacio(b).trim();
+  // Campos de la ficha (tarjeta del producto). Los textos largos van solo en el detalle.
+  const FICHA = ['codigo', 'unidad', 'categoria_id', 'usos', 'codigo_barras_unidad', 'codigo_barras_paquete', 'codigo_barras_caja',
+    'unidades_por_paquete', 'unidades_por_caja', 'caja_ancho_cm', 'caja_alto_cm', 'caja_prof_cm', 'estado'];
+  const LARGOS = ['nombre', 'descripcion', 'caracteristicas'];   // se resaltan palabra por palabra
+
+  /** Diferencia palabra por palabra: devuelve [htmlAntes, htmlDespues] con <del> / <ins>. */
+  function difPalabras(a, b) {
+    const A = vacio(a).split(/(\s+)/).filter(x => x !== ''), B = vacio(b).split(/(\s+)/).filter(x => x !== '');
+    if (A.length * B.length > 60000) return ['<del>' + esc(a) + '</del>', '<ins>' + esc(b) + '</ins>'];   // texto enorme: todo marcado
+    const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1));
+    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) {
+      L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    }
+    let i = 0, j = 0, ha = '', hb = '';
+    const marca = (tag, s) => /^\s+$/.test(s) ? esc(s) : '<' + tag + '>' + esc(s) + '</' + tag + '>';
+    while (i < A.length && j < B.length) {
+      if (A[i] === B[j]) { ha += esc(A[i]); hb += esc(B[j]); i++; j++; }
+      else if (L[i + 1][j] >= L[i][j + 1]) ha += marca('del', A[i++]);
+      else hb += marca('ins', B[j++]);
+    }
+    while (i < A.length) ha += marca('del', A[i++]);
+    while (j < B.length) hb += marca('ins', B[j++]);
+    return [ha, hb];
+  }
+
+  /** Tarjeta del producto (como se ve en el catálogo). marcar = campos cambiados; lado = 'antes' | 'despues'. */
+  function fichaProducto(c, p, marcar, lado, titulo) {
+    const cl = k => marcar.has(k) ? ' class="ed-cambio ed-' + lado + '"' : '';
+    const img = Catalogo.imagen(p, c);
+    const filas = FICHA.filter(k => !k.startsWith('caja_')).map(k => {
+      const v = mostrar(c, k, p[k]);
+      if (v === '—' && !marcar.has(k)) return '';
+      return '<div' + cl(k) + '><span>' + esc(CAMPOS[k]) + '</span><b>' + esc(v) + '</b></div>';
+    }).join('');
+    const med = ['caja_ancho_cm', 'caja_alto_cm', 'caja_prof_cm'];
+    const medTxt = med.map(k => vacio(p[k]) || '—').join(' × ');
+    const medMarca = med.some(k => marcar.has(k));
+    const medidas = medTxt !== '— × — × —' || medMarca ?
+      '<div' + (medMarca ? ' class="ed-cambio ed-' + lado + '"' : '') + '><span>Caja (cm)</span><b>' + esc(medTxt) + '</b></div>' : '';
+    return '<div class="ed-ficha ed-ficha-' + lado + '"><div class="ed-ficha-tit">' + esc(titulo) + '</div>' +
+      '<div class="ed-ficha-cab"><img' + (marcar.has('imagen_principal_url') ? ' class="ed-img-cambio"' : '') + ' src="' + esc(img) +
+      '" alt="" onerror="this.onerror=null;this.src=\'' + esc(Catalogo.SIN_IMAGEN) + '\'">' +
+      '<div><b' + cl('nombre') + '>' + esc(vacio(p.nombre) || '—') + '</b>' +
+      '<div class="ed-ficha-marca' + (marcar.has('marca_id') ? ' ed-cambio ed-' + lado : '') + '">' +
+      (c.nombreMarca(p.marca_id) ? '<span class="bp-marca">' + esc(c.nombreMarca(p.marca_id)) + '</span>' : '<span class="sub">Sin marca</span>') + '</div></div></div>' +
+      '<div class="ed-ficha-datos">' + filas + medidas + '</div></div>';
+  }
+
+  /** Campos del producto que el editor cambió (o todos los que envió si es nuevo). */
+  function camposCambiados(d, accion) {
+    const prod = (d.registros || []).find(r => r.tabla === 'PRODUCTOS');
+    if (!prod) return [];
+    const ks = Object.keys(prod.fila).filter(k => CAMPOS[k]);
+    if (accion === 'CREAR') return ks.filter(k => vacio(prod.fila[k]).trim() !== '');
+    return ks.filter(k => !igual(d.antes && d.antes[k], prod.fila[k]));
+  }
+
+  // ============================================================
+  //  REVISAR: antes / después resaltado → aprobar, rechazar o cancelar
   // ============================================================
   async function ver(cambio) {
     const c = await Catalogo.cargar();
@@ -117,26 +190,54 @@
     const imgs = regs.filter(r => r.tabla === 'PRODUCTO_IMAGENES');
     const actual = c.porId.get(String(cambio.registro_id)) || null;
     const nuevo = cambio.accion === 'CREAR';
-    const campos = prod ? Object.keys(prod.fila).filter(k => CAMPOS[k]) : [];
-    const filas = campos.map(k => {
-      const antes = d.antes && Object.prototype.hasOwnProperty.call(d.antes, k) ? d.antes[k] : '';
-      const ahora = actual ? actual[k] : '';
-      const cambioIntermedio = !nuevo && String(antes == null ? '' : antes) !== String(ahora == null ? '' : ahora);
-      return '<tr><td><b>' + esc(CAMPOS[k]) + '</b></td>' +
-        (nuevo ? '' : '<td>' + esc(mostrar(c, k, antes)) + '</td><td' + (cambioIntermedio ? ' class="ed-aviso" title="Cambió después de que el editor lo envió"' : '') + '>' +
-          esc(mostrar(c, k, ahora)) + (cambioIntermedio ? ' ⚠' : '') + '</td>') +
-        '<td class="ed-nuevo">' + esc(mostrar(c, k, prod.fila[k])) + '</td></tr>';
-    }).join('');
+    const antesObj = Object.assign({}, actual || {}, d.antes || {});
+    const despuesObj = Object.assign({}, nuevo ? {} : antesObj, prod ? prod.fila : {});
+    const cambiados = camposCambiados(d, cambio.accion);
+    const marcar = new Set(nuevo ? [] : cambiados);
+    // ¿Alguien cambió el catálogo después de que el editor lo envió?
+    const intermedios = nuevo || !actual || !prod ? [] : Object.keys(prod.fila).filter(k => CAMPOS[k] && d.antes &&
+      Object.prototype.hasOwnProperty.call(d.antes, k) && !igual(d.antes[k], actual[k]));
+
+    // Detalle campo por campo: primero lo que cambió; "Mostrar también…" agrega el resto
+    const todos = prod ? Object.keys(prod.fila).filter(k => CAMPOS[k]) : [];
+    const fila = (k, cambio2) => {
+      const a = d.antes ? d.antes[k] : '', b = prod.fila[k];
+      let ha, hb;
+      if (cambio2 && LARGOS.indexOf(k) >= 0 && !nuevo) [ha, hb] = difPalabras(a, b);
+      else { ha = esc(mostrar(c, k, a)); hb = esc(mostrar(c, k, b)); }
+      const aviso = intermedios.indexOf(k) >= 0 ?
+        '<span class="ed-ahora">⚠ Ahora en el catálogo: ' + esc(mostrar(c, k, actual[k])) + '</span>' : '';
+      const m = cambio2 && !nuevo;
+      return '<tr class="' + (cambio2 ? 'ed-fila-cambio' : 'ed-fila-igual') + '"><td><b>' + esc(CAMPOS[k]) + '</b></td>' +
+        (nuevo ? '' : '<td class="ed-txt' + (m ? ' ed-antes' : '') + '">' + ha + '</td>') +
+        '<td class="ed-txt' + (m ? ' ed-despues' : '') + '">' + hb + aviso + '</td></tr>';
+    };
+    const filasCambio = cambiados.map(k => fila(k, true)).join('');
+    const filasIguales = nuevo ? '' : todos.filter(k => cambiados.indexOf(k) < 0).map(k => fila(k, false)).join('');
     const imgTxt = imgs.length ? '<p class="nota">Imágenes extra: ' + imgs.map(r => r.fila.estado === 'INACTIVO' ? 'se quita una imagen' : esc(r.fila.url || '(cambia el orden)')).join(' · ') + '</p>' : '';
     const pend = cambio.estado === 'PENDIENTE';
-    const html = '<div class="tiles"><div class="tarjeta tile"><span>Tipo</span><b class="cifra chica">' + esc(ACCION[cambio.accion] || cambio.accion) + '</b></div>' +
+    const resumenCambios = nuevo ? 'Producto nuevo' : (cambiados.length ? cambiados.length + ' campo' + (cambiados.length === 1 ? '' : 's') : 'Ninguno');
+    const html = '<div class="tiles ed-tiles"><div class="tarjeta tile"><span>Tipo</span><b class="cifra chica">' + esc(ACCION[cambio.accion] || cambio.accion) + '</b></div>' +
       '<div class="tarjeta tile"><span>Propuesto por</span><b class="cifra chica">' + esc(nom(cambio.creado_por) || '—') + '</b></div>' +
+      '<div class="tarjeta tile"><span>Cambios</span><b class="cifra chica">' + esc(resumenCambios) + '</b></div>' +
       '<div class="tarjeta tile"><span>Estado</span><b class="cifra chica">' + etqEstado(cambio.estado) + '</b></div></div>' +
       (cambio.estado === 'RECHAZADO' ? '<div class="msg msg-error">Rechazado por ' + esc(nom(cambio.revisado_por)) + ': ' + esc(cambio.motivo_rechazo || '') + '</div>' : '') +
       (cambio.estado === 'APROBADO' ? '<div class="msg msg-ok">Aprobado por ' + esc(nom(cambio.revisado_por)) + ' el ' + esc(U.fechaCorta(cambio.revisado_en)) + '.</div>' : '') +
       (!nuevo && !actual ? '<div class="msg msg-error">El producto ya no existe en este equipo. Sincronice e intente de nuevo.</div>' : '') +
-      '<div class="tabla-env"><table class="tabla compacta ed-dif"><thead><tr><th>Campo</th>' + (nuevo ? '' : '<th>Cuando lo envió</th><th>Ahora en el catálogo</th>') +
-      '<th>Propuesto</th></tr></thead><tbody>' + (filas || '<tr><td colspan="4">Sin cambios de datos.</td></tr>') + '</tbody></table></div>' + imgTxt +
+      (intermedios.length && pend ? '<div class="msg msg-aviso">⚠ Después de que el editor envió este cambio, alguien modificó en el catálogo: <b>' +
+        esc(intermedios.map(k => CAMPOS[k]).join(', ')) + '</b>. Si lo aprueba, se reemplaza por lo propuesto.</div>' : '') +
+      // Vista del producto: antes | después (o solo el nuevo)
+      (prod ? '<div class="ed-fichas' + (nuevo ? ' solo' : '') + '">' +
+        (nuevo ? fichaProducto(c, despuesObj, new Set(), 'despues', 'Producto nuevo (así se verá)') :
+          fichaProducto(c, antesObj, marcar, 'antes', 'Antes') + '<div class="ed-flecha" aria-hidden="true">→</div>' +
+          fichaProducto(c, despuesObj, marcar, 'despues', 'Después (propuesto)')) + '</div>' : '') +
+      (!nuevo ? '<p class="nota ed-leyenda"><span class="ed-ley ed-antes">Así estaba</span> <span class="ed-ley ed-despues">Así queda</span> ' +
+        'Lo resaltado es lo que cambió el editor.</p>' : '') +
+      // Detalle
+      '<div class="ed-det-cab"><h4>' + (nuevo ? 'Datos del producto' : 'Lo que cambió') + '</h4>' +
+      (filasIguales ? '<label class="check"><input type="checkbox" id="edTodos"> Mostrar también los campos sin cambios</label>' : '') + '</div>' +
+      '<div class="tabla-env"><table class="tabla compacta ed-dif"><thead><tr><th>Campo</th>' + (nuevo ? '<th>Valor</th>' : '<th>Antes</th><th>Después</th>') +
+      '</tr></thead><tbody>' + (filasCambio || '<tr><td colspan="3">Sin cambios de datos.</td></tr>') + filasIguales + '</tbody></table></div>' + imgTxt +
       (pend && esAdmin() ? '<div class="campo" style="margin-top:10px"><label for="edMotivo">Motivo (solo si lo rechaza)</label>' +
         '<input class="entrada" id="edMotivo" maxlength="200" placeholder="Ej. El código de barras está mal"></div>' : '') +
       '<div class="f-msg"></div>';
@@ -155,6 +256,8 @@
     }
     const f = App.modal({ titulo: (ACCION[cambio.accion] || 'Cambio') + ' · ' + cambio.resumen, html: html, botones: botones });
     $('.modal', f).classList.add('ancho');
+    const chk = $('#edTodos', f);
+    if (chk) chk.onchange = () => $('.ed-dif', f).classList.toggle('ver-todos', chk.checked);
   }
 
   const msg = (m, t) => { const x = $('.f-msg', m); if (x) x.innerHTML = '<div class="msg msg-error">' + esc(t) + '</div>'; return false; };
