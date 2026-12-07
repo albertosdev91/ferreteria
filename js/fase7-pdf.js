@@ -650,5 +650,9 @@
     });
   }
 
-  window.PDFDoc = { documento: documento, recibo: recibo, estadoSemanal: estadoSemanal, lista: lista, libreria: libreria, _limpio: limpio };
+  window.PDFDoc = { documento: documento, recibo: recibo, estadoSemanal: estadoSemanal, lista: lista, libreria: libreria, _limpio: limpio,
+    // Fase 8: el motor queda disponible para otros documentos (pedidos, traspasos…)
+    motor: { nuevaHoja: nuevaHoja, cabecera: cabecera, tabla: tabla, datos: datos, banda: banda, anulado: anulado, firmas: firmas,
+      subtitulo: subtitulo, pies: pies, entregar: entregar, conCarga: conCarga, logoDe: logoDe, nombreArchivo: nombreArchivo, limpio: limpio,
+      MARGEN: MARGEN, ANCHO: ANCHO } };
 })();
