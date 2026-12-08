@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  FASE 10 — REPORTES (parte 1: dinero)
+ *  FASE 10 — REPORTES (parte 1: dinero · la parte 2 está en js/fase10-inventario.js)
  * ============================================================
  *  Pantalla #/reportes (menú Reportes). Cada reporte se abre con #/reportes?r=<id>.
  *  Todo se calcula EN EL EQUIPO con los datos ya descargados (funciona sin internet).
@@ -45,7 +45,7 @@
   const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   const TODAS = '*';
 
-  // ---------- Menú: Reportes para gerencia, cajero y vendedor (Almacén llega en la parte 2) ----------
+  // ---------- Menú: Reportes para gerencia, cajero y vendedor (Almacén se agrega en js/fase10-inventario.js) ----------
   (function ajustarMenu() {
     const it = App.itemMenu('reportes');
     if (it) { it.roles = [AG, ADM, CON, CAJ, VEN]; it.t = 'Reportes'; }
@@ -76,12 +76,8 @@
   ];
   // Lo que llega en las partes 2 y 3 (se muestra como "Próximamente" a la gerencia)
   const PROXIMOS = [
-    { grupo: 'Inventario', t: 'Stock, stock bajo y especiales' }, { grupo: 'Inventario', t: 'Valor del inventario' },
-    { grupo: 'Inventario', t: 'Kardex de un producto' }, { grupo: 'Inventario', t: 'Productos sin movimiento' },
-    { grupo: 'Inventario', t: 'Ajustes, mermas y devoluciones' }, { grupo: 'Compras', t: 'Compras y proveedores' },
-    { grupo: 'Logística', t: 'Pedidos y traspasos' }, { grupo: 'Control', t: 'Descuentos y anulaciones' },
-    { grupo: 'Control', t: 'Actividad por usuario y bitácora' }
-  ];
+    { grupo: 'Control', t: 'Descuentos y anulaciones' }, { grupo: 'Control', t: 'Actividad por usuario y bitácora' }
+  ];   // 10.1.0: Inventario, Compras y Logística llegaron (js/fase10-inventario.js)
   const GRUPOS = ['Ventas', 'Dinero', 'Deudas', 'Caja', 'Inventario', 'Compras', 'Logística', 'Control'];
   const ICO_GRUPO = { Ventas: 'cart', Dinero: 'cash', Deudas: 'wallet', Caja: 'cash', Inventario: 'box', Compras: 'download', 'Logística': 'swap', Control: 'shield' };
 
@@ -773,7 +769,7 @@
     return F.agrupar[rep.id];
   }
   function opcionesAgrupar(rep) {
-    let o = rep.id === 'ventas' ? AGR_VENTAS : rep.id === 'ganancias' ? AGR_GANANCIAS : rep.id === 'flujo' ? AGRUPAR_TIEMPO.concat([['SUCURSAL', 'Sucursal']]) : [];
+    let o = rep.agrupar ? rep.agrupar : rep.id === 'ventas' ? AGR_VENTAS : rep.id === 'ganancias' ? AGR_GANANCIAS : rep.id === 'flujo' ? AGRUPAR_TIEMPO.concat([['SUCURSAL', 'Sucursal']]) : [];
     if (F.empresaId === TODAS && o.length) o = o.concat([['EMPRESA', 'Empresa (comparar)']]);
     if (rol() === VEN) o = o.filter(x => ['VENDEDOR', 'SUCURSAL', 'EMPRESA'].indexOf(x[0]) < 0);
     return o;
@@ -851,7 +847,7 @@
     if (f.indexOf('dia') >= 0) h += '<div class="campo corto"><label for="f10Dia">Día</label><input class="entrada" type="date" id="f10Dia" value="' + esc(F.dia || hoy()) + '" max="' + hoy() + '"></div>';
     if (f.indexOf('agrupar') >= 0) {
       const o = opcionesAgrupar(rep);
-      h += '<div class="campo corto"><label for="f10Agr">Ver por</label>' + lista('f10Agr', o, agruparDe(rep, rep.id === 'ganancias' ? 'MES' : 'DIA')) + '</div>';
+      h += '<div class="campo corto"><label for="f10Agr">Ver por</label>' + lista('f10Agr', o, agruparDe(rep, rep.agrDef || (rep.id === 'ganancias' ? 'MES' : 'DIA'))) + '</div>';
     }
     if (f.indexOf('vendedor') >= 0 && rol() !== VEN) {
       const vs = await vendedores(al);
@@ -859,6 +855,12 @@
       h += '<div class="campo corto"><label for="f10Ven">Vendedor</label>' + lista('f10Ven', [['', 'Todos']].concat(vs.map(u => [u.id, u.nombre])), F.vendedor) + '</div>';
     }
     if (f.indexOf('cliente') >= 0) h += '<div class="campo corto"><label for="f10Cli">Cliente</label><select class="entrada" id="f10Cli"><option value="">Todos</option></select></div>';
+    // 10.1.0: filtros propios de cada reporte (select) y producto (kardex)
+    (rep.extras || []).forEach(x => {
+      if (F[x.k] == null || !x.ops.some(o => mismo(o[0], F[x.k]))) F[x.k] = x.def;
+      h += '<div class="campo corto"><label for="f10X_' + x.k + '">' + esc(x.t) + '</label>' + lista('f10X_' + x.k, x.ops, F[x.k]) + '</div>';
+    });
+    if (f.indexOf('producto') >= 0) h += await (window.F10 && F10._productoHtml ? F10._productoHtml(al) : '');
     return h;
   }
   function enlazarFiltros(raiz, rep) {
@@ -872,6 +874,9 @@
     on('f10Agr', v => { F.agrupar[rep.id] = v; });
     on('f10Ven', v => { F.vendedor = v; F.cliente = ''; });
     on('f10Cli', v => { F.cliente = v; });
+    (rep.extras || []).forEach(x => on('f10X_' + x.k, v => { F[x.k] = v; }));
+    const ip = $('#f10Prod', raiz);
+    if (ip) ip.onchange = () => { const v = F10._productoDe(ip.value); if (v !== null) { F.producto = v; refrescar(); } else App.aviso('Elija un producto de la lista.', 'info'); };
     raiz.addEventListener('click', ev => {
       const b = ev.target.closest('[data-f10]');
       if (!b || !actual) return;
@@ -1047,5 +1052,9 @@
   }
 
   window.F10 = { REPORTES: REPORTES, filtros: F, rango: rango, calcular: async id => { const rep = REPORTES.find(x => x.id === id); const al = await alcanceRep(rep); return rep.fn(rep, al); },
-    excel: excel, pdf: pdf, abrirTicket: abrirTicket, svgBarras: svgBarras };
+    excel: excel, pdf: pdf, abrirTicket: abrirTicket, svgBarras: svgBarras,
+    // 10.1.0: para los reportes de otros archivos (js/fase10-inventario.js)
+    registrar: r => { if (!REPORTES.some(x => x.id === r.id)) REPORTES.push(r); },
+    _: { acumulador: acumulador, ordenar: ordenar, enRango: enRango, textoRango: textoRango, claveTiempo: claveTiempo, etiquetaTiempo: etiquetaTiempo,
+      esTiempo: esTiempo, agruparDe: agruparDe, refrescar: refrescar, diasVencida: diasVencida, AGRUPAR_TIEMPO: AGRUPAR_TIEMPO, TODAS: TODAS } };
 })();
