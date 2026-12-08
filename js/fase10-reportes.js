@@ -74,10 +74,7 @@
     { id: 'cajas', grupo: 'Caja', t: 'Cierres de caja', d: 'Cada caja con lo esperado, lo contado y si cuadró. Se puede imprimir cada cierre.',
       roles: [AG, ADM, CON, CAJ], fn: repCajas, filtros: ['empresa', 'sucursal', 'periodo'] }
   ];
-  // Lo que llega en las partes 2 y 3 (se muestra como "Próximamente" a la gerencia)
-  const PROXIMOS = [
-    { grupo: 'Control', t: 'Descuentos y anulaciones' }, { grupo: 'Control', t: 'Actividad por usuario y bitácora' }
-  ];   // 10.1.0: Inventario, Compras y Logística llegaron (js/fase10-inventario.js)
+  const PROXIMOS = [];   // 10.2.0: ya están todos
   const GRUPOS = ['Ventas', 'Dinero', 'Deudas', 'Caja', 'Inventario', 'Compras', 'Logística', 'Control'];
   const ICO_GRUPO = { Ventas: 'cart', Dinero: 'cash', Deudas: 'wallet', Caja: 'cash', Inventario: 'box', Compras: 'download', 'Logística': 'swap', Control: 'shield' };
 
@@ -856,10 +853,12 @@
     }
     if (f.indexOf('cliente') >= 0) h += '<div class="campo corto"><label for="f10Cli">Cliente</label><select class="entrada" id="f10Cli"><option value="">Todos</option></select></div>';
     // 10.1.0: filtros propios de cada reporte (select) y producto (kardex)
-    (rep.extras || []).forEach(x => {
-      if (F[x.k] == null || !x.ops.some(o => mismo(o[0], F[x.k]))) F[x.k] = x.def;
-      h += '<div class="campo corto"><label for="f10X_' + x.k + '">' + esc(x.t) + '</label>' + lista('f10X_' + x.k, x.ops, F[x.k]) + '</div>';
-    });
+    for (const x of (rep.extras || [])) {
+      // 10.2.0: las opciones pueden salir de una función (ej. usuarios de la empresa)
+      const ops = typeof x.ops === 'function' ? await x.ops(al) : x.ops;
+      if (F[x.k] == null || !ops.some(o => mismo(o[0], F[x.k]))) F[x.k] = x.def;
+      h += '<div class="campo corto"><label for="f10X_' + x.k + '">' + esc(x.t) + '</label>' + lista('f10X_' + x.k, ops, F[x.k]) + '</div>';
+    }
     if (f.indexOf('producto') >= 0) h += await (window.F10 && F10._productoHtml ? F10._productoHtml(al) : '');
     return h;
   }
@@ -970,6 +969,7 @@
   // ============================================================
   async function pdf(doc) {
     if (!window.PDFDoc || !PDFDoc.motor) return App.aviso('Falta js/fase7-pdf.js (Fase 8).', 'error');
+    if (doc.pdfPropio) return doc.pdfPropio(doc);   // 10.2.0: documentos con su propio diseño (hoja de conteo)
     const M = PDFDoc.motor;
     return M.conCarga('Preparando el PDF del reporte…', async () => {
       const e = doc.empresa || {}, suc = doc.suc || {};
