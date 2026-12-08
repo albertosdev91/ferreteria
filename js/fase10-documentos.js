@@ -604,5 +604,17 @@
   F10.registrar({ id: 'actividad', grupo: 'Control', t: 'Actividad por usuario', d: 'Acciones, inicios de sesión, días trabajados y sincronizaciones de cada usuario. Necesita internet.',
     roles: GER, fn: repActividad, filtros: ['empresa', 'sucursal', 'periodo'], extras: [{ k: 'usuario', t: 'Usuario', ops: opcUsuarios, def: '' }] });
 
+  // 10.2.1: el menú "Bitácora de auditoría" (antes decía "Próximamente") abre el reporte Bitácora
+  (function () {
+    const it = App.itemMenu('bitacora');
+    if (it) { delete it.fase; it.roles = GER.slice(); }
+    App.pantalla('bitacora', {
+      async render(el) {
+        if (GER.indexOf(rol()) < 0) { el.innerHTML = '<div class="tarjeta vacio"><p>Su rol no ve la bitácora.</p></div>'; return; }
+        location.replace('#/reportes?r=bitacora');
+      }
+    });
+  })();
+
   F10.docs = { pdfCompra: pdfCompra, pdfAjuste: pdfAjuste, pdfPago: pdfPago, ticketDevolucion: ticketDevolucion, pdfConteo: pdfConteo };
 })();
