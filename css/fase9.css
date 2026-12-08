@@ -29,3 +29,6 @@
   .f9-tabla .num-in { width: 70px; }
   .f9-sug-tabla { max-height: 220px; }
 }
+/* 9.0.1: buscador de la devolución sin nota con botón "No registrado" */
+.f9-bus-fila { display: flex; gap: 8px; align-items: stretch; }
+.f9-bus-fila .entrada { flex: 1; min-width: 0; }
