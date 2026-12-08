@@ -1,0 +1,31 @@
+/* ============================================================
+   FASE 9 — Devoluciones y listas de productos (.f9-*)
+   ============================================================ */
+.f9-plazo { margin-bottom: 10px; }
+.f9-acc { justify-content: flex-start; margin: 6px 0 8px; flex-wrap: wrap; }
+.f9-tabla td { vertical-align: middle; }
+.f9-tabla .num-in { width: 90px; }
+.f9-in-cod { width: 110px; }
+.f9-buen td { background: #e8f5e9; }
+.f9-mal td { background: #fdecea; }
+.f9-fuera td { background: #fff8e1; }
+.f9-ya td { opacity: .6; }
+.f9-mia td:first-child { box-shadow: inset 4px 0 0 #2e7d32; }
+.f9-totales { margin: 10px 0; }
+.f9-cambio { margin: 12px 0 4px; padding: 10px 12px; border: 1px dashed #c5cae9; border-radius: 10px; background: #f7f8ff; }
+.f9-mias { align-self: flex-end; margin-bottom: 8px; }
+.f9-datos { margin-bottom: 12px; }
+
+/* Listas: grupos sugeridos con pestañas */
+.f9-sugeridos { border: 1px solid #e3e5ec; border-radius: 12px; padding: 8px; margin: 10px 0 12px; background: #fafbfd; }
+.f9-pestanas { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.f9-pest { border: 1px solid #d6d9e3; background: #fff; border-radius: 99px; padding: 6px 12px; cursor: pointer; font: inherit; font-size: 13px; }
+.f9-pest b { margin-left: 4px; }
+.f9-pest.activa { background: var(--acento, #fe9f31); color: var(--acento-texto, #0f132e); border-color: transparent; font-weight: 700; }
+.f9-sug-tabla { max-height: 260px; overflow: auto; }
+.f9-sug-tabla input[type="checkbox"], .f9-sug-tabla th input { width: 18px; height: 18px; }
+
+@media (max-width: 720px) {
+  .f9-tabla .num-in { width: 70px; }
+  .f9-sug-tabla { max-height: 220px; }
+}
