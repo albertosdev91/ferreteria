@@ -18,6 +18,7 @@
  *   - Lista para un posible pedido a proveedor. Sugiere: bajo el mínimo, cerca del mínimo (hasta 10 % arriba) y especiales.
  *   - Título obligatorio. Código, nombre, cantidad en unidades / cajas / paquetes. Productos no registrados a mano.
  *   - BORRADOR: solo quien la creó la edita → TERMINADA: queda fija (se puede copiar). Excel (sin stock) y PDF.
+ *  9.0.2: listas — nuevo grupo "Sin stock" (stock 0 o menos, tenga o no stock mínimo).
  *  9.0.1: la devolución SIN nota también agrega productos de OTRAS sucursales de la empresa
  *    (solo a esta devolución = no entra al stock, o asignarlo a la sucursal) y "No registrado", como en la venta.
  *  Objeto global F9 (ver al final).
@@ -822,18 +823,19 @@
     const a = await F6.alcance();
     return a;
   }
-  /** Productos de la sucursal con stock: bajo el mínimo, cerca del mínimo y especiales. */
+  /** Productos de la sucursal: sin stock (0 o menos), bajo el mínimo, cerca del mínimo y especiales. */
   async function sugeridos(sucId) {
     const c = await Catalogo.cargar();
     const st = await Catalogo.stocks(sucId);
     const filas = await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, sucId) && activo(x));
-    const r = { BAJO: [], CERCA: [], ESPECIAL: [] };
+    const r = { CERO: [], BAJO: [], CERCA: [], ESPECIAL: [] };
     filas.forEach(ps => {
       const p = c.porId.get(String(ps.producto_id));
       if (!p || p.estado === 'INACTIVO') return;
       const s = st.get(String(p.id)) || 0, min = n0(ps.stock_minimo);
       const x = { p: p, ps: ps, stock: s, min: min };
-      if (min > 0 && s <= min) r.BAJO.push(x);
+      if (s <= 0) r.CERO.push(x);                       // 9.0.2: sin stock, tenga o no stock mínimo
+      else if (min > 0 && s <= min) r.BAJO.push(x);
       else if (min > 0 && s <= red(min * (1 + CERCA), 3)) r.CERCA.push(x);
       if (ps.producto_especial === 'SI') r.ESPECIAL.push(x);
     });
@@ -879,7 +881,7 @@
       raiz.innerHTML = '<div class="titulo"><div><h1>Listas de productos</h1><p>Listas para un posible <b>pedido a proveedor</b>. No cambian el stock. ' +
         'Se guardan como <b>borrador</b> (solo quien la hizo la edita) hasta que la <b>termina</b>; después queda fija y se puede copiar. Se exportan a Excel (sin stock) y PDF.</p></div>' +
         '<div class="acciones-fila"><button class="btn btn-principal" data-acc="nueva">' + ic('mas') + 'Nueva lista</button></div></div>' +
-        '<div class="tiles">' + tile('BAJO', 'Bajo el mínimo en ' + esc(suc.nombre), sg.BAJO.length, 'roja') + tile('CERCA', 'Cerca del mínimo (hasta 10 % arriba)', sg.CERCA.length, 'amarilla') +
+        '<div class="tiles">' + tile('CERO', 'Sin stock en ' + esc(suc.nombre), sg.CERO.length, 'roja') + tile('BAJO', 'Bajo el mínimo', sg.BAJO.length, 'roja') + tile('CERCA', 'Cerca del mínimo (hasta 10 % arriba)', sg.CERCA.length, 'amarilla') +
         tile('ESPECIAL', 'Productos especiales', sg.ESPECIAL.length, '') + '</div>' +
         '<div class="filtros">' +
         (rol() === AG && a.empresas.length > 1 ? '<div class="campo corto"><label for="lsEmp">Empresa</label>' + lista('lsEmp', a.empresas.map(e => [e.id, e.nombre]), fLis.empresaId) + '</div>' : '') +
@@ -930,7 +932,7 @@
   }
 
   // ---------- Editor de lista (nueva, editar o copia) ----------
-  /** op: { sucursalId, lista (editar), copiaDe (lista a copiar), grupo: 'BAJO'|'CERCA'|'ESPECIAL' } */
+  /** op: { sucursalId, lista (editar), copiaDe (lista a copiar), grupo: 'CERO'|'BAJO'|'CERCA'|'ESPECIAL' } */
   async function editorLista(op) {
     op = op || {};
     if (!haceListas()) return;
@@ -953,7 +955,7 @@
       presentacion: d ? (d.presentacion || 'UNIDAD') : (p && n0(p.unidades_por_caja) > 1 ? 'CAJA' : 'UNIDAD') });
     if (base) (await lineasDe(base.id)).forEach(d => lin.push(nuevaLinea(d.producto_id ? c.porId.get(String(d.producto_id)) || null : null, d)));
     const quitados = [];   // ids de líneas que se quitaron (editar)
-    let grupo = op.grupo || (sg.BAJO.length ? 'BAJO' : sg.CERCA.length ? 'CERCA' : 'ESPECIAL');
+    let grupo = op.grupo || (sg.CERO.length ? 'CERO' : sg.BAJO.length ? 'BAJO' : sg.CERCA.length ? 'CERCA' : 'ESPECIAL');
 
     const html = '<div class="doc-cabeza"><b>' + esc(suc.nombre) + '</b><span>' + (editar ? 'Editar ' + esc(base.numero) : op.copiaDe ? 'Copia de ' + esc(op.copiaDe.numero) : 'Lista nueva') +
       ' · para un posible pedido a proveedor (no cambia el stock)</span></div>' +
@@ -971,8 +973,8 @@
 
     const enLista = id => lin.some(l => mismo(l.producto_id, id));
     const pintarSug = () => {
-      const NOM = { BAJO: 'Bajo el mínimo', CERCA: 'Cerca del mínimo', ESPECIAL: 'Especiales' };
-      $('#f9lTabs', f).innerHTML = ['BAJO', 'CERCA', 'ESPECIAL'].map(k => '<button type="button" class="f9-pest' + (grupo === k ? ' activa' : '') + '" data-f9-grupo="' + k + '">' +
+      const NOM = { CERO: 'Sin stock', BAJO: 'Bajo el mínimo', CERCA: 'Cerca del mínimo', ESPECIAL: 'Especiales' };
+      $('#f9lTabs', f).innerHTML = ['CERO', 'BAJO', 'CERCA', 'ESPECIAL'].map(k => '<button type="button" class="f9-pest' + (grupo === k ? ' activa' : '') + '" data-f9-grupo="' + k + '">' +
         NOM[k] + ' <b>' + sg[k].length + '</b></button>').join('');
       const l = sg[grupo];
       $('#f9lSug', f).innerHTML = !l.length ? '<p class="nota" style="padding:8px">No hay productos en este grupo.</p>' :
