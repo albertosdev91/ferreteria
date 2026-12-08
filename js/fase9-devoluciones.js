@@ -18,6 +18,8 @@
  *   - Lista para un posible pedido a proveedor. Sugiere: bajo el mínimo, cerca del mínimo (hasta 10 % arriba) y especiales.
  *   - Título obligatorio. Código, nombre, cantidad en unidades / cajas / paquetes. Productos no registrados a mano.
  *   - BORRADOR: solo quien la creó la edita → TERMINADA: queda fija (se puede copiar). Excel (sin stock) y PDF.
+ *  9.0.1: la devolución SIN nota también agrega productos de OTRAS sucursales de la empresa
+ *    (solo a esta devolución = no entra al stock, o asignarlo a la sucursal) y "No registrado", como en la venta.
  *  Objeto global F9 (ver al final).
  * ============================================================
  */
@@ -404,7 +406,7 @@
       const mal = u > l.disp + 0.0001 && !!v;
       return '<tr data-k="' + k + '" class="' + (u > 0 ? (l.estado === 'SI' ? 'f9-buen' : 'f9-mal') : '') + '">' +
         '<td><b>' + esc(l.desc) + '</b><span class="sub mono">' + esc(l.codigo) + '</span>' +
-        (l.tipo === 'PEDIDO' ? '<span class="sub">Conseguido para la venta</span>' : l.tipo === 'LIBRE' ? '<span class="sub">No registrado</span>' : '') + '</td>' +
+        (l.tipo === 'PEDIDO' ? '<span class="sub">' + (v ? 'Conseguido para la venta' : 'De otra sucursal · no entra al stock') + '</span>' : l.tipo === 'LIBRE' ? '<span class="sub">No registrado</span>' : '') + '</td>' +
         (v ? '<td class="num">' + fmt(l.vendidas) + ' <small class="suave">' + esc(String(l.unidad).toLowerCase()) + '</small>' +
           (l.ya ? '<span class="sub txt-amarillo">Ya devuelto: ' + fmt(l.ya) + '</span>' : '') + '</td>' : '') +
         '<td class="num">' + (v ? bs(l.precio) : '<input class="entrada num-in" inputmode="decimal" data-precio value="' + esc(l.precio === '' ? '' : String(l.precio)) + '" placeholder="Bs">') + '</td>' +
@@ -444,37 +446,140 @@
     };
     pintar();
 
-    // Sin nota: buscador de productos de la sucursal
+    // Sin nota: buscador de productos (9.0.1: también de otras sucursales de la empresa y "No registrado",
+    // igual que en la cotización y la venta)
     if (!v) {
+      const tienePrecio = x => !!x && (n0(x.precio_unidad) > 0 || n0(x.precio_mayor) > 0 || n0(x.precio_caja) > 0);
+      const sucsEmp = new Map((await Datos.listar('SUCURSALES', s => mismo(s.empresa_id, suc.empresa_id) && s.estado !== 'INACTIVO' && !mismo(s.id, suc.id))).map(s => [String(s.id), s]));
+      const otras = new Map();   // producto_id → [{ suc, ps }]
+      (await Datos.listar('PRODUCTOS_SUCURSAL', x => sucsEmp.has(String(x.sucursal_id)) && activo(x))).forEach(x => {
+        const k = String(x.producto_id);
+        if (!otras.has(k)) otras.set(k, []);
+        otras.get(k).push({ suc: sucsEmp.get(String(x.sucursal_id)), ps: x });
+      });
+      const mejorOtra = pid => (otras.get(String(pid)) || []).slice().sort((a, b) => tienePrecio(b.ps) - tienePrecio(a.ps))[0] || null;
       const cont = $('#f9Bus', f);
-      cont.innerHTML = '<div class="campo"><label for="f9BusI">Agregar producto <small class="suave">(de ' + esc(suc.nombre) + ' · código, código de barras o nombre)</small></label>' +
-        '<input class="entrada" id="f9BusI" autocomplete="off" enterkeyhint="search" placeholder="Ej. martillo 16, stanley"><div class="bp-resultados"></div></div>';
+      cont.innerHTML = '<div class="campo"><label for="f9BusI">Agregar producto <small class="suave">(código, código de barras o nombre)</small></label>' +
+        '<div class="f9-bus-fila"><input class="entrada" id="f9BusI" autocomplete="off" enterkeyhint="search" placeholder="Ej. martillo 16, stanley">' +
+        '<button type="button" class="btn btn-borde" id="f9Libre" title="Producto que no está en el catálogo">No registrado</button></div>' +
+        '<div class="bp-resultados"></div></div>';
       const iB = $('#f9BusI', f), sug = $('.bp-resultados', cont);
-      let res = [];
-      const agregar = p => {
-        const ps = psSuc.get(String(p.id)) || {};
-        lin.push({ d: null, p: p, codigo: p.codigo, desc: p.nombre, unidad: p.unidad || '', vendidas: 0, ya: 0, disp: Infinity,
-          precio: n0(ps.precio_unidad) > 0 ? n0(ps.precio_unidad) : '', cant: 1, alStock: true, estado: 'NO', tipo: 'SUCURSAL', uid: ++uid });
-        iB.value = ''; sug.innerHTML = '';
+      let res = [], verOtras = false;
+      const nuevaLinea = (p, tipo, precio, cant) => {
+        lin.push({ d: null, p: p, codigo: p ? p.codigo : '', desc: p ? p.nombre : '', unidad: p ? (p.unidad || '') : '', vendidas: 0, ya: 0, disp: Infinity,
+          precio: precio > 0 ? precio : '', cant: cant || 1, alStock: tipo === 'SUCURSAL', estado: 'NO', tipo: tipo, uid: ++uid });
+      };
+      const limpiar = () => { iB.value = ''; sug.innerHTML = ''; res = []; verOtras = false; };
+      const agregar = async p => {
+        if (!p) return;
+        if (lin.some(l => l.p && mismo(l.p.id, p.id))) { App.aviso('«' + p.nombre + '» ya está en la devolución: cambie la cantidad.', 'info', 4); limpiar(); return; }
+        let ps = psSuc.get(String(p.id));
+        if (ps) { nuevaLinea(p, 'SUCURSAL', n0(ps.precio_unidad)); limpiar(); return pintar(); }
+        const otra = mejorOtra(p.id);
+        const r = await preguntarOtraSucursal(p, otra);
+        if (!r) return;
+        if (r.asignar) {
+          ps = await asignarASucursal(p, otra);
+          if (ps) psSuc.set(String(p.id), ps);
+          nuevaLinea(p, 'SUCURSAL', n0(ps && ps.precio_unidad) || n0(otra && otra.ps.precio_unidad));
+        } else nuevaLinea(p, 'PEDIDO', n0(otra && otra.ps.precio_unidad));
+        limpiar();
         pintar();
       };
-      iB.oninput = async () => {
+      const pintarRes = async () => {
         const q = txt(iB.value);
         if (!q) { sug.innerHTML = ''; res = []; return; }
-        res = (await Catalogo.buscar(q, { ids: new Set(psSuc.keys()) })).slice(0, 20);
-        sug.innerHTML = res.length ? '<div class="bp-tarjetas">' + res.map(p => '<button type="button" class="bp-tarjeta" data-f9p="' + esc(p.id) + '"><span class="bp-info"><b>' + esc(p.nombre) +
-          '</b><small class="mono">' + esc(p.codigo) + '</small></span><em>+</em></button>').join('') + '</div>' : '<p class="nota">Ningún producto de la sucursal coincide.</p>';
+        const todos = await Catalogo.buscar(q);
+        const aqui = todos.filter(p => psSuc.has(String(p.id)));
+        const deOtras = todos.filter(p => !psSuc.has(String(p.id)) && otras.has(String(p.id)));
+        res = (verOtras ? aqui.concat(deOtras) : aqui).slice(0, 24);
+        const tarjeta = p => {
+          const ps = psSuc.get(String(p.id));
+          const info = ps ? (n0(ps.precio_unidad) > 0 ? '<small><b>' + bs(ps.precio_unidad) + '</b></small>' : '<small class="txt-amarillo">sin precio</small>')
+            : '<small class="bp-otra-etq">Otra sucursal</small><small class="suave">' + esc((otras.get(String(p.id)) || []).map(o => o.suc.nombre).join(' · ')) + '</small>';
+          return '<button type="button" class="bp-tarjeta' + (ps ? '' : ' otra') + '" data-f9p="' + esc(p.id) + '"><span class="bp-info"><b>' + esc(p.nombre) +
+            '</b><small class="mono">' + esc(p.codigo) + '</small>' + info + '</span><em>+</em></button>';
+        };
+        sug.innerHTML = (res.length ? '<div class="bp-tarjetas">' + res.map(tarjeta).join('') + '</div>'
+          : '<p class="nota">' + (deOtras.length ? 'No está en ' + esc(suc.nombre) + ', pero hay ' + deOtras.length + ' en otras sucursales de la empresa.'
+            : 'Ningún producto de la empresa coincide. Si no está en el catálogo, use <b>No registrado</b>.') + '</p>') +
+          (deOtras.length ? '<div class="bp-pie"><button type="button" class="btn btn-chico ' + (verOtras ? 'btn-borde' : 'btn-azul') + '" data-f9-otras>' +
+            (verOtras ? 'Ocultar productos de otras sucursales' : 'Mostrar productos de otras sucursales (' + deOtras.length + ')') + '</button></div>' : '');
       };
+      let espera = null;
+      iB.oninput = () => { verOtras = false; clearTimeout(espera); espera = setTimeout(pintarRes, 60); };
       iB.onkeydown = async ev => {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
         const r = await Catalogo.porCodigo(iB.value);
-        if (r && psSuc.has(String(r.producto.id))) return agregar(r.producto);
+        if (r && r.producto.estado !== 'INACTIVO') {
+          if (psSuc.has(String(r.producto.id)) || otras.has(String(r.producto.id))) return agregar(r.producto);
+          return App.aviso('«' + r.producto.nombre + '» no está en ninguna sucursal de esta empresa. Use "No registrado".', 'info', 6);
+        }
         if (res.length === 1) agregar(res[0]);
       };
-      sug.addEventListener('click', ev => { const b = ev.target.closest('[data-f9p]'); if (b) agregar(c.porId.get(String(b.dataset.f9p))); });
+      sug.addEventListener('click', ev => {
+        if (ev.target.closest('[data-f9-otras]')) { verOtras = !verOtras; return pintarRes(); }
+        const b = ev.target.closest('[data-f9p]');
+        if (b) agregar(c.porId.get(String(b.dataset.f9p)));
+      });
+      $('#f9Libre', f).onclick = async () => {
+        const r = await formNoRegistrado();
+        if (!r) return;
+        lin.push({ d: null, p: null, codigo: r.codigo, desc: r.descripcion, unidad: r.unidad, vendidas: 0, ya: 0, disp: Infinity,
+          precio: r.precio, cant: r.cantidad, alStock: false, estado: 'NO', tipo: 'LIBRE', uid: ++uid });
+        pintar();
+      };
       const sCli = $('#f9Cli', f);
       sCli.onchange = () => { const x = clientes.find(y => mismo(y.id, sCli.value)); if (x) $('#f9CliNom', f).value = x.razon_social; };
+
+      /** Producto de otra sucursal: solo a esta devolución (no vuelve al stock) o asignarlo a esta sucursal. */
+      function preguntarOtraSucursal(p, otra) {
+        return new Promise(listo => {
+          App.modal({ titulo: 'No está en ' + suc.nombre, cerrable: false,
+            html: '<p style="margin:0 0 10px;line-height:1.5">«<b>' + esc(p.nombre) + '</b>» (' + esc(p.codigo) + ') está en ' +
+              esc((otras.get(String(p.id)) || []).map(o => o.suc.nombre).join(', ')) + ', pero <b>no en esta sucursal</b>.' +
+              (otra && n0(otra.ps.precio_unidad) > 0 ? ' Se sugiere el precio de ' + esc(otra.suc.nombre) + ' (puede cambiarlo).' : ' Escriba el precio que pagó el cliente.') + '</p>' +
+              '<p class="nota" style="margin:0"><b>Solo a esta devolución:</b> se devuelve el dinero, pero el producto <b>no entra al stock</b>.<br>' +
+              '<b>Asignar a la sucursal:</b> queda en ' + esc(suc.nombre) + ' y, si está en buen estado, <b>vuelve al stock</b>.</p>',
+            botones: [{ t: 'Cancelar', accion: () => listo(null) },
+              { t: 'Solo a esta devolución', clase: 'btn-borde', accion: () => listo({}) },
+              { t: 'Asignar a la sucursal y agregar', clase: 'btn-principal', accion: () => listo({ asignar: true }) }] });
+        });
+      }
+      async function asignarASucursal(p, otra) {
+        const ant = (await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, suc.id) && mismo(x.producto_id, p.id)))[0];
+        const fila = ant ? { id: ant.id, estado: 'ACTIVO', _origen: 'MANUAL', _motivo: 'Asignado desde una devolución' }
+          : { id: U.uuid(), empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: p.id, ubicacion: '', stock_minimo: '', producto_especial: 'NO', estado: 'ACTIVO' };
+        const copia = otra && tienePrecio(otra.ps) && !tienePrecio(ant);
+        if (copia) ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'].forEach(k => { fila[k] = otra.ps[k] == null ? '' : otra.ps[k]; });
+        await Datos.guardar('PRODUCTOS_SUCURSAL', fila);
+        App.aviso('«' + p.nombre + '» asignado a ' + suc.nombre + (copia ? ' con los precios de ' + otra.suc.nombre + '.' : '. Cargue sus precios en Productos de la sucursal.'), 'ok', 6);
+        return await Datos.obtener('PRODUCTOS_SUCURSAL', fila.id);
+      }
+      /** Producto que no está en el catálogo: se devuelve solo el dinero. */
+      async function formNoRegistrado() {
+        let unidades = (await Datos.lista('UNIDAD')).map(u => [u.codigo, u.nombre]);
+        if (!unidades.length) unidades = [['UNIDAD', 'UNIDAD']];
+        return new Promise(listo => {
+          App.modal({ titulo: 'Producto no registrado', cerrable: false,
+            html: '<p class="nota">Para un producto que <b>no está en el catálogo</b>. Se devuelve el dinero, pero <b>no entra al stock</b>.</p>' +
+              '<div class="form-2">' + campo('nrDesc', 'Descripción del producto *', '', { clase: 'todo', attrs: ' maxlength="150" autocomplete="off"' }) +
+              '<div class="campo"><label for="nrUnidad">Unidad</label>' + lista('nrUnidad', unidades, unidades.some(u => u[0] === 'UNIDAD') ? 'UNIDAD' : unidades[0][0]) + '</div>' +
+              campoNum('nrCant', 'Cantidad que devuelve *', 1) + campoNum('nrPrecio', 'Precio que pagó por unidad (Bs) *', '') +
+              campo('nrCod', 'Código (opcional)', '', { attrs: ' maxlength="30" autocomplete="off"' }) + '</div><div class="f-msg"></div>',
+            botones: [{ t: 'Cancelar', accion: () => listo(null) }, { t: 'Agregar', clase: 'btn-principal', accion: m => {
+              const desc = txt($('#nrDesc', m).value);
+              if (!desc) return mensaje(m, 'Escriba la descripción del producto.');
+              const cant = num($('#nrCant', m).value), precio = num($('#nrPrecio', m).value);
+              if (!(cant > 0)) return mensaje(m, 'Escriba la cantidad (mayor que 0).');
+              if (!(precio > 0)) return mensaje(m, 'Escriba el precio que pagó (mayor que 0).');
+              listo({ descripcion: desc, codigo: txt($('#nrCod', m).value).toUpperCase().replace(/\s+/g, ''), unidad: $('#nrUnidad', m).value,
+                cantidad: red(cant, 3), precio: red(precio, 2) });
+              return true;
+            } }] });
+        });
+      }
     }
 
     const lineaDe = e => { const tr = e.target.closest('[data-k]'); return tr ? Number(tr.dataset.k) : -1; };
