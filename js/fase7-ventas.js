@@ -33,6 +33,9 @@
  *   - Un producto de otra sucursal trae los precios de esa sucursal y se ve resaltado.
  *   - Stock más visible (etiqueta de color) en el buscador y en cada producto.
  *
+ *  Fase 9: etiqueta "Devuelta" / "Devuelta en parte", botón "Devolver productos" (administradores) y la lista de
+ *  devoluciones en la nota (js/fase9-devoluciones.js). Una nota con devoluciones vigentes no se anula.
+ *
  *  Nada se borra: ventas, cotizaciones y pagos se ANULAN con motivo.
  * ============================================================
  */
@@ -132,7 +135,7 @@
     const l = (await Datos.lista('METODO_PAGO')).map(m => [m.codigo, m.nombre]);
     return l.length ? l : METODOS_DEF;
   }
-  const nombreMetodo = (lista2, cod) => ((lista2 || METODOS_DEF).find(m => m[0] === cod) || [cod, txt(cod)])[1];
+  const nombreMetodo = (lista2, cod) => cod === 'DEVOLUCION' ? 'Descuento por devolución' : ((lista2 || METODOS_DEF).find(m => m[0] === cod) || [cod, txt(cod)])[1];   // Fase 9
 
   async function pendientesDe(tabla) {
     const m = {};
@@ -1312,7 +1315,10 @@
   const ETQ_COT = { VIGENTE: '<span class="etiqueta verde">Vigente</span>', VENCIDA: '<span class="etiqueta amarilla">Vencida</span>',
     VENDIDA: '<span class="etiqueta naranja">Vendida</span>', ANULADA: '<span class="etiqueta roja">Anulada</span>', REEMPLAZADA: '<span class="etiqueta">Reemplazada</span>' };
   function etiquetaVenta(v, saldo) {
-    return etiquetaVentaBase(v, saldo) + (porAprobar(v) ? ' <span class="etiqueta morada">Por aprobar</span>' +
+    // Fase 9: devoluciones de la nota
+    const dev = !anulado(v) && v.devolucion === 'TOTAL' ? ' <span class="etiqueta morada">Devuelta</span>' :
+      !anulado(v) && v.devolucion === 'PARCIAL' ? ' <span class="etiqueta">Devuelta en parte</span>' : '';
+    return etiquetaVentaBase(v, saldo) + dev + (porAprobar(v) ? ' <span class="etiqueta morada">Por aprobar</span>' +
       (v.descuento_revisar === 'SI' ? ' <span class="etiqueta roja">Descuento a revisar</span>' : '') : '');
   }
   function etiquetaVentaBase(v, saldo) {
@@ -1361,6 +1367,7 @@
     if (esCot && doc.reemplazada_por_id) ligado = await Datos.obtener('COTIZACIONES', doc.reemplazada_por_id);
     if (!esCot && doc.cotizacion_id) ligado = await Datos.obtener('COTIZACIONES', doc.cotizacion_id);
     const vence = esCot && doc.fecha_vencimiento ? diasHasta(doc.fecha_vencimiento) : null;
+    const devHtml = !esCot && window.F9 ? await F9.htmlDevolucionesVenta(doc.id) : '';   // Fase 9
 
     const html = '<div class="doc-cabeza"><b>' + esc(d.empresa.nombre || '') + ' · ' + esc(d.suc.nombre || '') + '</b><span>' +
       (esCot ? 'Cotización' : 'Nota de venta') + ' · ' + esc(doc.cliente_nombre || 'Cliente general') + '</span></div>' +
@@ -1411,6 +1418,7 @@
         d.abonos.map(a => '<tr' + (anulado(a.pago) ? ' class="inactivo"' : '') + '><td class="mono">' + esc(a.pago.numero) + '</td><td>' + fechaCorta(a.pago.fecha) + '</td><td>' +
           esc(nombreMetodo(d.metodos, a.pago.metodo_pago)) + '</td><td class="num">' + bs(a.monto) + (anulado(a.pago) ? ' <span class="etiqueta roja">Anulado</span>' : '') + '</td></tr>').join('') +
         '</tbody></table></div>' : '') +
+      devHtml +
       '<label class="check chico" style="margin-top:12px"><input type="checkbox" id="vImg"' + (prefImagenes() ? ' checked' : '') + '><span>Incluir las imágenes de los productos en el PDF</span></label>';
 
     const botones = [{ t: 'Enviar PDF', clase: 'btn-principal', accion: m => { const img = $('#vImg', m).checked; guardarPrefImagenes(img); PDFDoc.documento(tipo, id, img); return false; } },
@@ -1444,6 +1452,8 @@
       const cajaDoc = doc.caja_id ? await Datos.obtener('CAJAS', doc.caja_id) : null;
       if (esAdmin() || (esCajero() && cajaDoc && cajaDoc.estado === 'ABIERTA')) botones.push({ t: 'Anular nota de venta', clase: 'btn-peligro', accion: () => anularVenta(doc) });
       if (porAprobar(doc) && puedeAprobar(doc)) botones.push({ t: 'Aprobar', clase: 'btn-principal', accion: async () => { await aprobarVentas([doc]); } });
+      // Fase 9: devolución de productos (solo administradores)
+      if (esAdmin() && window.F9 && doc.devolucion !== 'TOTAL') botones.push({ t: 'Devolver productos', clase: 'btn-borde', accion: () => { F9.formDevolucion({ ventaId: doc.id }); } });
     }
     botones.push({ t: 'Cerrar', clase: (esCot && estado === 'VIGENTE') || (porCobrar(doc) && cobraVentas()) || (porAprobar(doc) && puedeAprobar(doc)) ? 'btn-borde' : 'btn-principal' });
     modalAncho({ titulo: (esCot ? 'Cotización ' : 'Nota de venta ') + doc.numero, html: html, botones: botones });
@@ -1600,6 +1610,13 @@
     if (abonado > 0) {
       App.modal({ titulo: 'No se puede anular', html: '<p style="margin:0;line-height:1.5">La venta tiene abonos por <b>' + bs(abonado) + '</b>. Anule primero esos pagos en ' +
         '<a href="#/pagos">Pagos y deudas</a> (Mostrar: "Pagos registrados").</p>' });
+      return true;
+    }
+    // Fase 9: con devoluciones vigentes no se anula
+    const devsV = window.F9 ? (await F9.devolucionesDeVenta(v.id)).filter(x => !anulado(x)) : [];
+    if (devsV.length) {
+      App.modal({ titulo: 'No se puede anular', html: '<p style="margin:0;line-height:1.5">La nota tiene ' + devsV.length + ' devolución(es) (' + esc(devsV.map(x => x.numero).join(', ')) +
+        '). Anúlelas primero en <a href="#/devoluciones">Devoluciones</a>.</p>' });
       return true;
     }
     const pagos = await Datos.listar('VENTAS_PAGOS', p => mismo(p.venta_id, v.id));
@@ -2994,7 +3011,7 @@
                 '<button class="btn btn-chico btn-borde" data-acc="reciboTk" data-id="' + esc(p.id) + '">Ticket</button>' +
                 (p.comprobante_url ? '<button class="btn btn-chico btn-borde" data-acc="verComp" data-id="' + esc(p.id) + '">Ver comprobante</button>'
                   : !anulado(p) && puedeCobrar() ? '<button class="btn btn-chico btn-borde" data-acc="subirComp" data-id="' + esc(p.id) + '">Subir comprobante</button>' : '') +
-                (anulado(p) || !esAdmin() ? '' : '<button class="btn btn-chico btn-peligro" data-acc="anularPago" data-id="' + esc(p.id) + '">Anular</button>') + '</div></td></tr>').join('') +
+                (anulado(p) || !esAdmin() || p.metodo_pago === 'DEVOLUCION' ? '' : '<button class="btn btn-chico btn-peligro" data-acc="anularPago" data-id="' + esc(p.id) + '">Anular</button>') + '</div></td></tr>').join('') +
             '</tbody></table></div>' + (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más</button></div>' :
               '<p class="nota" style="margin-top:10px">' + vista.length + ' pago(s) · ' + bs(vista.filter(p => !anulado(p)).reduce((s, p) => s + n0(p.monto), 0)) + ' cobrado.</p>');
           return;
