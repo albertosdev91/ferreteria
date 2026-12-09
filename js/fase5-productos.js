@@ -1287,7 +1287,7 @@
   const fPS = { buscar: '', categoria: '', uso: '', vista: 'TODOS', pagina: 1 };
   let ultimaVistaPS = { sucId: '', items: [] };   // lo que se ve (para exportar)
   const VISTAS_PS = [['TODOS', 'Todos los asignados'], ['NUEVO', 'Nuevo stock'], ['BAJO', 'Stock bajo'], ['CERO', 'Sin stock'], ['ESPECIAL', 'Productos especiales'],
-    ['SIN_PRECIO', 'Sin precio'], ['SIN_UBICACION', 'Sin ubicación'], ['INACTIVO', 'Desasignados']];
+    ['SIN_PRECIO', 'Sin precio'], ['SIN_UBICACION', 'Sin ubicación'], ['SIN_MOV', 'Sin ventas en un periodo'], ['POCO_MOV', 'Pocas ventas en un periodo'], ['INACTIVO', 'Desasignados']];
 
   /** Productos de una sucursal con su stock y avisos. */
   async function itemsSucursal(sucursalId) {
@@ -1412,8 +1412,9 @@
           TODOS: i => i.activo, BAJO: i => i.activo && i.bajo, CERO: i => i.activo && i.cero, ESPECIAL: i => i.activo && i.especial,
           NUEVO: i => i.activo && i.nuevo, SIN_PRECIO: i => i.activo && i.sinPrecio, SIN_UBICACION: i => i.activo && i.sinUbicacion, INACTIVO: i => !i.activo
         }[fPS.vista] || (i => i.activo);
-        const vista = items.filter(i => ids.has(String(i.p.id)) && filtro(i))
+        let vista = items.filter(i => ids.has(String(i.p.id)) && filtro(i))
           .sort(fPS.vista === 'NUEVO' ? (x, y) => Date.parse(y.ingreso) - Date.parse(x.ingreso) : (x, y) => porNombre(x.p, y.p));
+        if (window.F106) vista = await F106.filtrarPS(vista, fPS.vista, suc, items);   // Fase 10.6
         ultimaVistaPS = { sucId: suc.id, items: vista };
         if (!vista.length) {
           cont.innerHTML = vacio('search', 'Ningún producto coincide.');
@@ -1433,7 +1434,7 @@
               (i.activo && i.cero ? ' <span class="etiqueta roja">Sin stock</span>' : i.activo && i.bajo ? ' <span class="etiqueta amarilla">Stock bajo</span>' : '') +
               (i.activo && i.nuevo ? ETQ_NUEVO : '') +
               (i.especial ? ' <span class="etiqueta naranja">Especial</span>' : '') +
-              (i.activo && i.sinPrecio ? ' <span class="etiqueta">Sin precio</span>' : '') + etiquetaEnvio(pend[ps.id]);
+              (i.activo && i.sinPrecio ? ' <span class="etiqueta">Sin precio</span>' : '') + etiquetaEnvio(pend[ps.id]) + (window.F106 ? F106.etiqueta(i) : '');
             return '<tr class="clic' + (i.activo ? '' : ' inactivo') + '" data-acc="editar" data-id="' + esc(ps.id) + '">' +
               '<td style="width:52px">' + miniatura(p, c) + '</td>' +
               '<td><b>' + esc(p.nombre) + '</b>' + etq + '<span class="sub">' + subConMarca(c, p, [p.codigo]) +
