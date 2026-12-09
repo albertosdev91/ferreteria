@@ -316,7 +316,8 @@
     App.aviso('Se archivó un año en el servidor: actualizando los datos de este equipo…', 'info', 8);
     await Sync.ejecutar({ completo: true });
   }
-  window.addEventListener('datos-actualizados', () => setTimeout(revisarArchivo, 800));
+  // 10.5: después de archivar, js/fase105-archivo.js borra lo archivado del equipo (ya no se descarga todo)
+  //window.addEventListener('datos-actualizados', () => setTimeout(revisarArchivo, 800));
 
   F10.resumen = { calcular: f10CalcResumen, revisarArchivo: revisarArchivo, formCorreos: formCorreos };
 })();
