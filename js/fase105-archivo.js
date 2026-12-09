@@ -309,13 +309,25 @@
   const TODAS = T_.TODAS;
   const esTiempo = T_.esTiempo;
 
+  // Parte 3: detalle traído de los archivos (js/fase105-consulta.js pone F10.archivo.cubre / puedeTraer)
+  const rangoDe = rep => (rep.filtros || []).indexOf('dia') >= 0 && (rep.filtros || []).indexOf('periodo') < 0 ? [F.dia || hoy(), F.dia || hoy()] : F10.rango();
+  const cubierto = (rep, r) => !!(F10.archivo && F10.archivo.cubre && F10.archivo.cubre(rep.id, r));
+  const botonDetalle = rep => F10.archivo && F10.archivo.puedeTraer && F10.archivo.puedeTraer(rep.id)
+    ? ' <button type="button" class="btn btn-chico btn-borde" data-f105-traer="' + esc(rep.id) + '">' + (rep.id === 'kardex' ? 'Ver meses archivados' : 'Traer detalle de los archivos') + '</button>' : '';
+
   async function avisoCorte(rep, doc) {
     const corte = await cfg('archivo_corte', '');
     if (!corte || !doc) return doc;
-    const inicio = (rep.filtros || []).indexOf('dia') >= 0 && (rep.filtros || []).indexOf('periodo') < 0 ? (F.dia || hoy()) : F10.rango()[0];
-    if (inicio >= corte) return doc;
+    const r = rangoDe(rep);
+    if (r[0] >= corte) return doc;
+    if (cubierto(rep, r)) {
+      doc.avisos = [{ clase: 'msg-info', html: 'Incluye el <b>detalle traído de los archivos</b> de Drive (meses ' + esc((F10.archivo.meses || []).join(', ')) + '). ' +
+        '<button type="button" class="btn btn-chico btn-borde" data-f105-quitar="1">Quitar detalle</button>' }].concat(doc.avisos || []);
+      return doc;
+    }
     doc.avisos = [{ clase: 'msg-info', html: 'Lo cerrado <b>antes del ' + esc(fechaCorta(corte)) + '</b> está archivado en Drive y no sale en este reporte ' +
-      '(las deudas y los documentos que siguen abiertos sí).' + (rep.id === 'kardex' ? ' El saldo de esa fecha está en el movimiento <b>SALDO INICIAL</b>.' : '') }].concat(doc.avisos || []);
+      '(las deudas y los documentos que siguen abiertos sí).' + (rep.id === 'kardex' ? ' El saldo de esa fecha está en el movimiento <b>SALDO INICIAL</b>.' : '') + botonDetalle(rep) }]
+      .concat(doc.avisos || []);
     return doc;
   }
 
@@ -355,7 +367,8 @@
     const corte = await cfg('archivo_corte', '');
     const r = F10.rango();
     if (!corte || r[0] >= corte) return orig(rep, al);
-    const usar = GER.indexOf(rol()) >= 0 && ((await Sesion.local.contar('RESUMEN_VENDEDOR')) > 0 || (await Sesion.local.contar('RESUMEN_DIARIO')) > 0);
+    if (cubierto(rep, r)) return avisoCorte(rep, await orig(rep, al));   // parte 3: con el detalle de los archivos, el reporte normal
+    const usar =GER.indexOf(rol()) >= 0 && ((await Sesion.local.contar('RESUMEN_VENDEDOR')) > 0 || (await Sesion.local.contar('RESUMEN_DIARIO')) > 0);
     if (!usar) {
       const d = await orig(rep, al);
       await avisoCorte(rep, d);
@@ -403,7 +416,7 @@
     const porProducto = ['DIA', 'SEMANA', 'MES', 'ANIO', 'SUCURSAL', 'EMPRESA', 'PRODUCTO', 'CATEGORIA', 'MARCA'];
     const txtCorte = esc(fechaCorta(corte));
     doc.avisos.unshift({ clase: 'msg-info', html: '<b>Incluye meses archivados.</b> Lo anterior al ' + txtCorte + ' sale del <b>resumen diario</b> guardado al archivar ' +
-      '(las notas de esos días ya no se listan una por una).' + (ganancias ? '' : ' En esos meses, "A crédito" es el total de las notas a crédito.') });
+      '(las notas de esos días ya no se listan una por una).' + (ganancias ? '' : ' En esos meses, "A crédito" es el total de las notas a crédito.') + botonDetalle(rep) });
     const sec0 = doc.secciones[0];
     const NOMBRE_VER = { CLIENTE: 'cliente', METODO: 'método de pago', MENOS: 'producto (menos vendidos)', PRODUCTO: 'producto', CATEGORIA: 'categoría',
       MARCA: 'marca', VENDEDOR: 'vendedor', SUCURSAL: 'sucursal', EMPRESA: 'empresa' };
@@ -566,6 +579,6 @@
   new MutationObserver(() => { clearTimeout(espera); espera = setTimeout(() => { decorarInicio(); decorarReportes(); }, 90); })
     .observe(document.documentElement, { childList: true, subtree: true });
 
-  F10.archivo = { estadoUso: estadoUso, htmlUso: htmlUso, revisarArchivo: revisarArchivo, planLimpieza: planLimpieza, borrarLocal: borrarLocal,
+  F10.archivo = { cfg: cfg, estadoUso: estadoUso, htmlUso: htmlUso, revisarArchivo: revisarArchivo, planLimpieza: planLimpieza, borrarLocal: borrarLocal,
     traerResumen: traerResumen, limpiar: limpiar, conResumen: conResumen, mezclarFilas: mezclarFilas, repintar: repintar };
 })();
