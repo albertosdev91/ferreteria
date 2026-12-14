@@ -17,9 +17,8 @@
  *     - Enter (o Esc) en la cantidad, el precio o el comentario de un producto vuelve al buscador.
  *     - En el celular no se abre el teclado solo: la ventana baja al producto y el buscador sigue arriba.
  *
- *  2) PDF de cotización y nota de venta: cuando se vende por CAJA (o paquete) el precio sale POR UNIDAD
- *     ("Bs 12,00 c/u") y debajo el precio de la caja ("Bs 120,00 por caja") y las unidades ("= 20 unidad").
- *     Debajo del precio dice qué precio se usó: "caja cerrada" o "por mayor".
+ *  2) PDF de cotización y nota de venta: el precio sale como antes (el de la caja, ej. "Bs 120,00") y, cuando se
+ *     vende por CAJA (o paquete), debajo en letra pequeña el precio de cada unidad: "Bs 12,00 c/u (caja cerrada)".
  *     (Reemplaza PDFDoc.documento de js/fase7-pdf.js; el resto de ese archivo no cambia.)
  * ============================================================
  */
@@ -27,7 +26,7 @@
   'use strict';
   if (!window.App) { console.warn('fase122-documentos.js necesita app.js antes.'); return; }
 
-  const VERSION = '12.2.0';
+  const VERSION = '12.2.1';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 
@@ -226,7 +225,6 @@
     const bsU = v => 'Bs ' + (Number(v) || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     const fechaCorta = iso => { if (!iso) return '—'; const d = new Date(String(iso).length === 10 ? iso + 'T12:00:00' : iso);
       return isNaN(d) ? String(iso) : d.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }); };
-    const TIPO = { MAYOR: 'precio por mayor', CAJA: 'precio caja cerrada' };
 
     async function documento(tipo, id, conImg) {
       return M.conCarga('Preparando el PDF…', async () => {
@@ -257,29 +255,21 @@
           }
         }
         const fac = x => (x.presentacion && x.presentacion !== 'UNIDAD' && n0(x.factor) > 1) ? n0(x.factor) : 1;
-        const nomPres = x => (u.NOMBRE_PRES[x.presentacion] || x.presentacion || '').toLowerCase();
         const presTxt = x => !x.presentacion || x.presentacion === 'UNIDAD' ? (x.unidad || 'UNIDAD')
           : (u.NOMBRE_PRES[x.presentacion] || x.presentacion) + (n0(x.factor) > 1 ? ' x' + fmt(x.factor) : '');
-        // Unidad: "Caja x10" y debajo "= 20 unidad"
-        const celUnidad = x => {
-          const f = fac(x);
-          const und = n0(x.cantidad_unidades) || n0(x.cantidad) * f;
-          return [{ t: presTxt(x) }].concat(f > 1 ? [{ t: '= ' + fmt(und) + ' ' + String(x.unidad || 'u').toLowerCase(), s: 7, c: H.gris }] : []);
-        };
-        // Precio: por unidad ("Bs 12,00 c/u"), debajo el de la caja y qué precio es
+        // Precio: el de la presentación, como antes ("Bs 120,00"); si es caja o paquete, debajo el precio de cada unidad
         const celPrecio = x => {
           const f = fac(x), pres = n0(x.precio_unitario);
-          const nota = TIPO[x.tipo_precio] ? [{ t: TIPO[x.tipo_precio], s: 6.5, c: H.gris, i: true }] : [];
-          if (f <= 1) return [{ t: bs(pres) }].concat(nota);
-          return [{ t: bsU(pres / f) + ' c/u', b: true }, { t: bs(pres) + ' por ' + nomPres(x), s: 7, c: H.gris }].concat(nota);
+          if (f <= 1) return bs(pres);
+          return [{ t: bs(pres) }, { t: bsU(pres / f) + ' c/u', s: 7, c: H.gris }].concat(x.presentacion === 'CAJA' ? [{ t: 'caja cerrada', s: 6.5, c: H.gris, i: true }] : []);
         };
         const cols = [{ t: '#', w: 18, a: 'r' }].concat(conImg ? [{ t: '', w: 40 }] : [],
-          [{ t: 'Código', w: 56 }, { t: 'Descripción', w: 0 }, { t: 'Cant.', w: 34, a: 'r' }, { t: 'Unidad', w: 60 }, { t: 'P. unit.', w: 86, a: 'r' }, { t: 'Subtotal', w: 66, a: 'r' }]);
+          [{ t: 'Código', w: 56 }, { t: 'Descripción', w: 0 }, { t: 'Cant.', w: 34, a: 'r' }, { t: 'Unidad', w: 56 }, { t: 'P. unit.', w: 90, a: 'r' }, { t: 'Subtotal', w: 66, a: 'r' }]);
         const filas = d.det.map((x, i) => [String(i + 1)].concat(conImg ? [{ img: imgs.get(String(x.id)) || null }] : [],
           [[{ t: x.codigo || '', s: 7.5 }],
             [{ t: x.descripcion, b: true }].concat(x.extra_descripcion ? [{ t: x.extra_descripcion, i: true, s: 7.5 }] : [],
               n0(x.precio_extra) > 0 ? [{ t: '+ ' + bs(x.precio_extra) + ' (precio extra, incluido)', s: 7.5, c: H.gris }] : []),
-            fmt(x.cantidad), celUnidad(x), celPrecio(x), [{ t: bs(x.subtotal), b: true }]]));
+            fmt(x.cantidad), presTxt(x), celPrecio(x), [{ t: bs(x.subtotal), b: true }]]));
         M.tabla(H, cols, filas, { altoImg: 34 });
 
         // Resumen: izquierda (son, pago, comentario) · derecha (totales)   [igual que fase7-pdf.js]
