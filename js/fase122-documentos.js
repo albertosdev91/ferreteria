@@ -26,7 +26,7 @@
   'use strict';
   if (!window.App) { console.warn('fase122-documentos.js necesita app.js antes.'); return; }
 
-  const VERSION = '12.2.2';
+  const VERSION = '12.2.3';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 
@@ -95,7 +95,7 @@
   /** Baja (o sube) la ventana hasta el producto, justo debajo del buscador. */
   function mostrarLinea(div, suave) {
     const modal = div.closest('.dv-modal') || div.closest('.modal');
-    const bus = modal ? $('.dv-buscar', modal) : null;
+    const bus = modal ? $('.dv-buscar, .f122-fijo-otro', modal) : null;
     const sc = scroller(div);
     const caja = sc === document.documentElement ? { top: 0, bottom: window.innerHeight } : sc.getBoundingClientRect();
     const arriba = bus ? Math.max(caja.top, bus.getBoundingClientRect().bottom) : caja.top;
@@ -344,6 +344,121 @@
       (x.presentacion === 'CAJA' ? ' (caja cerrada)' : '');
   }
   const cuHtml = x => { const t = cu(x); return t ? '<small style="display:block;font-size:.8em;color:#6b708a;font-weight:400">' + t + '</small>' : ''; };
+
+  // ============================================================
+  //  4) 12.2.3: BUSCADOR FIJO también en Nueva compra, Ajuste, Nuevo pedido, Traspaso directo,
+  //     Listas de productos, Devolución sin nota y Productos del proveedor
+  //     - El buscador queda arriba de la ventana; el producto agregado se muestra (justo debajo del buscador)
+  //       y se resalta; con clic en la tarjeta (PC) el cursor va a su cantidad.
+  //     - Enter o Esc en la cantidad vuelve al buscador (en Compra y Ajuste el Enter ya lo hacía).
+  // ============================================================
+  const OTROS = [
+    { bus: 'cBuscador', lin: 'cLineas', enter: true },     // Nueva compra (el producto nuevo va ARRIBA)
+    { bus: 'aBuscador', lin: 'aLineas', enter: true },     // Ajuste de inventario
+    { bus: 'peBuscador', lin: 'peLineas' },                // Nuevo pedido
+    { bus: 'tdBuscador', lin: 'tdLineas' },                // Traspaso directo
+    { bus: 'f9lBus', lin: 'f9lLineas' },                   // Listas de productos
+    { bus: 'f9Bus', lin: 'f9Lineas' },                     // Devolución sin nota de venta
+    { bus: 'ppBuscador', lin: 'ppLista' }                  // Productos de un proveedor
+  ];
+  const claveFila = tr => {
+    if (tr.dataset.l) return 'l' + tr.dataset.l;           // pedidos y traspasos: id propio de la línea
+    const b = $('b', tr), m = $('.mono', tr);
+    return (b ? b.textContent.trim() : '') + '|' + (m ? m.textContent.trim() : '');
+  };
+  function prepararOtro(modal, def) {
+    const bus = document.getElementById(def.bus);
+    if (!bus || bus.dataset.f122 || !modal.contains(bus)) return;
+    bus.dataset.f122 = '1';
+    const cuerpo = bus.closest('.cuerpo') || bus.parentElement;
+    const cs = getComputedStyle(cuerpo);
+    const izq = parseFloat(cs.paddingLeft) || 0, der = parseFloat(cs.paddingRight) || 0;
+    // Dentro de .form-2 (compra, ajuste) el buscador ocupa toda la fila; se estira hasta los bordes de la ventana
+    const enGrilla = bus.parentElement !== cuerpo;
+    const r1 = bus.getBoundingClientRect(), r2 = cuerpo.getBoundingClientRect();
+    const mI = enGrilla ? r1.left - r2.left : izq, mD = enGrilla ? r2.right - r1.right : der;
+    bus.style.marginLeft = -mI + 'px'; bus.style.marginRight = -mD + 'px';
+    bus.style.paddingLeft = mI + 'px'; bus.style.paddingRight = mD + 'px';
+    bus.classList.add('f122-fijo-otro');
+    const sc = scroller(bus);
+    const sombra = () => {
+      const t = sc === document.documentElement ? 0 : sc.getBoundingClientRect().top;
+      bus.classList.toggle('f122-pegado', bus.getBoundingClientRect().top <= t + 2 && sc.scrollTop > 4);
+    };
+    (sc === document.documentElement ? window : sc).addEventListener('scroll', sombra, { passive: true });
+    // Lo que se vea "debajo del buscador" (también cuando el navegador mueve la ventana al poner el cursor en una cantidad)
+    const ajustar = () => { if (sc !== document.documentElement) sc.style.scrollPaddingTop = (bus.offsetHeight + 8) + 'px'; };
+    ajustar();
+    try { new ResizeObserver(ajustar).observe(bus); } catch (e) { /* navegador viejo */ }
+    // Líneas: detectar el producto agregado
+    const lin = document.getElementById(def.lin);
+    if (!lin) return;
+    let antes = new Set($$('tbody tr', lin).map(claveFila));
+    new MutationObserver(() => {
+      const filas = $$('tbody tr', lin);
+      const ahora = filas.map(claveFila);
+      const nueva = filas.find((tr, i) => ahora[i] && !antes.has(ahora[i]));
+      antes = new Set(ahora);
+      if (!nueva) return;
+      const deClic = origenOtro === 'clic' && Date.now() - origenOtroEn < 60000;
+      origenOtro = '';
+      $$('tr.f122-foco', lin).forEach(x => x.classList.remove('f122-foco'));
+      nueva.classList.add('f122-foco');
+      setTimeout(() => nueva.classList.remove('f122-foco'), 2200);
+      setTimeout(() => {
+        if (!nueva.isConnected) return;
+        const activo = document.activeElement;
+        // Compra y Ajuste ya ponen el cursor en la cantidad: no se cambia
+        if (activo && nueva.contains(activo)) return;
+        mostrarLinea(nueva, true);
+        if (deClic && esPC()) {
+          const i = $('input[data-cant], input[data-campo="cantidad"], input.num-in, input.entrada', nueva);
+          if (i) { try { i.focus({ preventScroll: true }); i.select(); } catch (e) { i.focus(); } }
+        }
+      }, 0);
+    }).observe(lin, { childList: true, subtree: true });
+  }
+  let origenOtro = '', origenOtroEn = 0;
+  document.addEventListener('pointerdown', ev => {
+    const t = ev.target && ev.target.closest ? ev.target.closest('[data-agregar], [data-f8p], [data-f9l], [data-f9p], [data-f9-add], [data-f9-addmarc]') : null;
+    if (t && !t.closest('.dv-modal')) { origenOtro = 'clic'; origenOtroEn = Date.now(); }
+  }, true);
+  // Enter / Esc en una cantidad (pedido, traspaso, lista, devolución): volver al buscador
+  document.addEventListener('keydown', ev => {
+    const t = ev.target;
+    if ((ev.key !== 'Enter' && ev.key !== 'Escape') || !t || !t.matches || !t.matches('input') || t.closest('.dv-modal')) return;
+    const def = OTROS.find(d => { const l = document.getElementById(d.lin); return l && l.contains(t); });
+    if (!def) return;
+    if (ev.key === 'Enter' && def.enter) return;            // compra y ajuste: ya lo hace su propio código
+    const bus = document.getElementById(def.bus);
+    const i = bus && $('input.entrada', bus);
+    if (!i) return;
+    ev.preventDefault();
+    if (ev.key === 'Escape') ev.stopPropagation();          // Esc no cierra la ventana: solo vuelve al buscador
+    // (al salir de la cantidad el navegador ya avisa el cambio: no se repite)
+    try { i.focus({ preventScroll: true }); } catch (e) { i.focus(); }
+  }, true);
+  function revisarOtros() {
+    OTROS.forEach(def => {
+      const bus = document.getElementById(def.bus);
+      if (!bus || bus.dataset.f122) return;
+      const modal = bus.closest('.modal');
+      if (modal && !modal.classList.contains('dv-modal')) prepararOtro(modal, def);
+    });
+  }
+  (function () {
+    const s = document.getElementById('f122-css');
+    if (s) s.textContent +=
+      '.modal .f122-fijo-otro{position:sticky;top:0;z-index:8;background:#fff;padding-top:6px;padding-bottom:4px}' +
+      '.modal .f122-fijo-otro.f122-pegado{box-shadow:0 8px 14px -10px rgba(15,19,46,.45);border-bottom:1px solid var(--borde,#e2e4ec)}' +
+      '.modal .f122-fijo-otro .bp-tarjetas{max-height:min(300px,38vh)}' +
+      '.modal .f122-fijo-otro .campo{margin-bottom:6px}' +
+      'tr.f122-foco td{background:#fff3dc!important;transition:background .3s}' +
+      '@media (max-width:700px){.modal .f122-fijo-otro label small{display:none}.modal .f122-fijo-otro .bp-tarjetas{max-height:30vh}}';
+    let p = false;
+    new MutationObserver(() => { if (p) return; p = true; requestAnimationFrame(() => { p = false; revisarOtros(); }); })
+      .observe(document.documentElement, { childList: true, subtree: true });
+  })();
 
   window.F122 = { VERSION: VERSION, mostrarLinea: mostrarLinea, cu: cu, cuHtml: cuHtml };
 })();
