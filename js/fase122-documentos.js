@@ -26,7 +26,7 @@
   'use strict';
   if (!window.App) { console.warn('fase122-documentos.js necesita app.js antes.'); return; }
 
-  const VERSION = '12.2.1';
+  const VERSION = '12.2.2';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 
@@ -331,5 +331,19 @@
   }
   if (!instalarPdf()) window.addEventListener('load', instalarPdf);
 
-  window.F122 = { VERSION: VERSION, mostrarLinea: mostrarLinea };
+  // ============================================================
+  //  3) Precio c/u de la caja para la hoja "Imprimir", el ticket y la ventana de la nota
+  //     (fase7-ventas.js llama F122.cu(x) / F122.cuHtml(x) en esos 3 lugares; ver cambios-12.2.md)
+  // ============================================================
+  /** "Bs 940,00 c/u (caja cerrada)" si la línea se vendió por caja o paquete; si no, ''. */
+  function cu(x) {
+    const n = v => { const k = Number(String(v == null ? '' : v).replace(',', '.')); return isFinite(k) ? k : 0; };
+    const f = x && x.presentacion && x.presentacion !== 'UNIDAD' ? n(x.factor) : 0;
+    if (!(f > 1) || !(n(x.precio_unitario) > 0)) return '';
+    return 'Bs ' + (n(x.precio_unitario) / f).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' c/u' +
+      (x.presentacion === 'CAJA' ? ' (caja cerrada)' : '');
+  }
+  const cuHtml = x => { const t = cu(x); return t ? '<small style="display:block;font-size:.8em;color:#6b708a;font-weight:400">' + t + '</small>' : ''; };
+
+  window.F122 = { VERSION: VERSION, mostrarLinea: mostrarLinea, cu: cu, cuHtml: cuHtml };
 })();

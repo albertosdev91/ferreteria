@@ -1407,7 +1407,7 @@
         (x.extra_descripcion ? '<span class="sub">Comentario: ' + esc(x.extra_descripcion) + '</span>' : '') + '</td>' +
         '<td class="num">' + fmt(x.cantidad) + ' ' + esc(x.presentacion === 'UNIDAD' || !x.presentacion ? (x.unidad || '') : NOMBRE_PRES[x.presentacion].toLowerCase() + '(s)') +
         (n0(x.factor) > 1 ? '<span class="sub">= ' + fmt(x.cantidad_unidades) + ' ' + esc(x.unidad || '') + '</span>' : '') + '</td>' +
-        '<td class="num">' + bs(x.precio_unitario) + '</td><td class="num">' + (n0(x.precio_extra) ? bs(x.precio_extra) : '—') + '</td><td class="num"><b>' + bs(x.subtotal) + '</b></td></tr>').join('') +
+        '<td class="num">' + bs(x.precio_unitario) + (window.F122 ? F122.cuHtml(x) : '') + '</td><td class="num">' + (n0(x.precio_extra) ? bs(x.precio_extra) : '—') + '</td><td class="num"><b>' + bs(x.subtotal) + '</b></td></tr>').join('') +
       '</tbody></table></div>' +
       (doc.comentario ? '<p class="nota" style="margin-top:10px"><b>Comentario (sale en el PDF):</b> ' + esc(doc.comentario) + '</p>' : '') +
       (doc.observacion ? '<p class="nota"><b>Observación interna:</b> ' + esc(doc.observacion) + '</p>' : '') +
@@ -1804,7 +1804,7 @@
       const d = await datosDocumento(tipo, id);
       const esCot = tipo === 'COT', doc = d.doc;
       const items = d.det.map(x => '<div class="it"><div>' + esc(x.descripcion) + '</div>' +
-        tkFila(fmt(x.cantidad) + ' ' + esc(x.presentacion && x.presentacion !== 'UNIDAD' ? NOMBRE_PRES[x.presentacion].toLowerCase() : (x.unidad || 'u').toLowerCase()) + ' x ' + U.bs(x.precio_unitario), U.bs(x.subtotal), 'chico') +
+        tkFila(fmt(x.cantidad) + ' ' + esc(x.presentacion && x.presentacion !== 'UNIDAD' ? NOMBRE_PRES[x.presentacion].toLowerCase() : (x.unidad || 'u').toLowerCase()) + ' x ' + U.bs(x.precio_unitario) + (window.F122 && F122.cu(x) ? ' (' + F122.cu(x) + ')' : ''), U.bs(x.subtotal), 'chico') +
         (x.extra_descripcion ? '<div class="chico">  ' + esc(x.extra_descripcion) + '</div>' : '') + '</div>').join('');
       const pago = esCot ? '' : porCobrar(doc) ? '<div>Forma de pago: por cobrar en caja</div>'
         : doc.tipo_venta === 'CREDITO' ? '<div>Crédito · vence ' + esc(fechaCorta(doc.fecha_vencimiento)) + '</div>' + (n0(doc.pagado_inicial) ? tkFila('A cuenta', U.bs(doc.pagado_inicial)) : '') + tkFila('Saldo', U.bs(d.saldo), 'b')
@@ -1995,7 +1995,7 @@
         '<td><b>' + esc(x.descripcion) + '</b>' + (x.extra_descripcion ? '<small class="coment-item">' + esc(x.extra_descripcion) + '</small>' : '') +
           (n0(x.precio_extra) > 0 ? '<small class="extra">+ ' + U.bs(x.precio_extra) + ' (precio extra, incluido en el subtotal)</small>' : '') + '</td>' +
         '<td class="num">' + fmt(x.cantidad) + '</td><td>' + presTxt(x) + '</td>' +
-        '<td class="num">' + U.bs(x.precio_unitario) + '</td><td class="num"><b>' + U.bs(x.subtotal) + '</b></td></tr>';
+        '<td class="num">' + U.bs(x.precio_unitario) + (window.F122 ? F122.cuHtml(x) : '') + '</td><td class="num"><b>' + U.bs(x.subtotal) + '</b></td></tr>';
     }).join('');
     const pagosTxt = !esCot && porCobrar(doc) ? '<div class="pago"><b>Forma de pago:</b> por cobrar en caja</div>' : !esCot ? (doc.tipo_venta === 'CREDITO'
       ? '<div class="pago"><b>Forma de pago:</b> Crédito · vence el ' + fechaCorta(doc.fecha_vencimiento) +
