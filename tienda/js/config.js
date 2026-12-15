@@ -4,5 +4,5 @@
  * NO es la dirección del sistema: es la del Apps Script de la hoja de la tienda.
  */
 window.TIENDA = {
-  API_URL: 'PEGUE_AQUI_LA_URL_DE_TIENDA_GS'
+  API_URL: 'https://script.google.com/macros/s/AKfycbyLewjDxEoYkzI26nK5FAaNfiNsJGbh2cyg64jb3qwkcx9EeMAAQaK5q4R6xExu1rri/exec'
 };
