@@ -48,6 +48,7 @@ const ARCHIVOS = [
   './js/fase12.js',
   './js/fase12-menu.js',
   './js/fase122-documentos.js',
+  './js/fase11-tienda.js',
   './js/lib/pdf-lib.min.js',
   './img/sin-imagen.svg',
   './icons/icon-192.png',
