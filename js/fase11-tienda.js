@@ -12,6 +12,10 @@
  *     de la central o de otra sucursal de esa empresa (11.1.1). En cada producto, "Precios de:" deja elegir otra
  *     sucursal (o lo que tiene hoy en la tienda). Los precios se editan y el stock se escribe a mano. Nada cambia el sistema.
  *   - Pestaña "En la tienda": lo que ya está en la hoja, con Ocultar / Mostrar y "Editar y reenviar".
+ *   - 11.1.2: botón "Precio sugerido" (costo × (1 + %), redondeado hacia arriba; reglas solo las cambia el AG).
+ *   - 11.1.2: pestaña "Stock": subida MASIVA del stock de una empresa (suma de sus sucursales) o de una sucursal a la tienda,
+ *     con vista previa (sube / baja / igual). Esos productos quedan en "stock automático"; si el AG activó el automático
+ *     en Apps Script, el servidor del sistema lo repite cada 12 h. SIEMPRE del sistema hacia la tienda.
  *  ADMIN_GENERAL: botón "Permisos tienda" (un Administrador por empresa) y enlace "Abrir la hoja".
  *  Todo necesita internet.
  * ============================================================
@@ -20,7 +24,7 @@
   'use strict';
   if (!window.Catalogo || !window.F6 || !F6.util) { console.warn('fase11-tienda.js necesita fase5-productos.js y fase6 antes.'); return; }
 
-  const VERSION = '11.1.1';
+  const VERSION = '11.1.2';
   const R = App.ROLES;
   const AG = R.AG, ADM = R.ADM;
   const X = F6.util;
@@ -75,6 +79,8 @@
       '.f11-chip.vis{background:#d9f2e3;color:#17663a}.f11-chip.ocu{background:#fdeaea;color:#a12222}.f11-chip.nue{background:#e3ecff;color:#2346a0}' +
       '.f11-pie{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin-top:12px;padding-top:10px;border-top:1px solid var(--borde,#e3e5ec)}' +
       '.f11-origen{display:flex;gap:6px;align-items:center;margin-top:4px}.f11-origen select{max-width:340px;font-size:12px;padding:2px 4px;height:auto}' +
+      '.f11-sug{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}.f11-sube{color:#17663a;font-weight:700}.f11-baja{color:#a12222;font-weight:700}' +
+      '.f11-auto{padding:8px 12px;border-radius:10px;background:var(--fondo2,#f4f5f9);border:1px solid var(--borde,#e3e5ec);margin:0 0 10px;font-size:13px}' +
       '.f11-scroll{overflow-x:auto}.f11-perm .dest-empresa{margin-top:10px}.f11-perm .checks{display:flex;flex-direction:column;gap:4px}';
     document.head.appendChild(s);
   })();
@@ -129,7 +135,8 @@
   // ============================================================
   //  VENTANA "TIENDA VIRTUAL"
   // ============================================================
-  const est = { sucursalId: '', lineas: [], tienda: null, pestana: 'enviar', buscar: '', fEstado: 'TODOS', fBuscar: '' };
+  const est = { sucursalId: '', lineas: [], tienda: null, pestana: 'enviar', buscar: '', fEstado: 'TODOS', fBuscar: '',
+    sEmp: '', sSuc: '', sSolo: true, sBuscar: '', sQuitar: new Set() };
 
   async function traerTienda(forzar) {
     if (!forzar && est.tienda && Date.now() - est.tienda.en < 2 * 60000) return est.tienda.r;
@@ -147,19 +154,22 @@
   // ============================================================
   const PRECIOS = ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'];
   const num = v => { const x = Number(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) && x > 0 ? red(x, 3) : 0; };
-  let precios = null;      // { en, empresas, sucs, porProd }
+  let precios = null;      // { en, empresas, sucs, porProd, reglas, conStock }
+  let cats = null;         // categorías (para el % de ganancia por categoría)
   window.addEventListener('datos-actualizados', () => { if (precios && precios.local) precios = null; });
 
   async function traerPrecios(forzar) {
     if (!forzar && precios && Date.now() - precios.en < 5 * 60000) return precios;
-    let empresas, sucs, filas;
+    let empresas, sucs, filas, reglas = null;
     let local = false;
     try {
       const r = await llamar({ tipo: 'precios' }, 120);
       if (!r || !Array.isArray(r.filas)) throw new Error('sin precios');
       empresas = r.empresas || [];
       sucs = r.sucursales || [];
-      filas = r.filas.map(f => ({ s: sucs[f[0]], pid: String(f[1]), precio_unidad: f[2], precio_mayor: f[3], cantidad_min_mayor: f[4], precio_caja: f[5] })).filter(x => x.s);
+      filas = r.filas.map(f => ({ s: sucs[f[0]], pid: String(f[1]), precio_unidad: f[2], precio_mayor: f[3], cantidad_min_mayor: f[4], precio_caja: f[5],
+        costo: num(f[6]), stock: Number(f[7]) || 0, conStock: f.length > 7 })).filter(x => x.s);
+      reglas = r.reglas || null;
     } catch (e) {
       if (e && e.codigo && e.codigo !== 'ACCION' && !/desconocid/i.test(e.message || '')) throw e;
       local = true;                                   // servidor sin la 11.1.1: datos del equipo
@@ -168,7 +178,8 @@
       sucs = (await Datos.listar('SUCURSALES', s => activo(s) && ids.has(String(s.empresa_id)))).map(s => ({ id: String(s.id), empresa_id: String(s.empresa_id), nombre: s.nombre, es_central: s.es_central === 'SI' ? 'SI' : 'NO' }));
       const porId = new Map(sucs.map(s => [s.id, s]));
       filas = (await Datos.listar('PRODUCTOS_SUCURSAL', x => activo(x) && porId.has(String(x.sucursal_id))))
-        .map(x => Object.assign({ s: porId.get(String(x.sucursal_id)), pid: String(x.producto_id) }, PRECIOS.reduce((o, c) => { o[c] = num(x[c]); return o; }, {})));
+        .map(x => Object.assign({ s: porId.get(String(x.sucursal_id)), pid: String(x.producto_id), costo: num(x.costo_promedio), stock: 0, conStock: false },
+          PRECIOS.reduce((o, c) => { o[c] = num(x[c]); return o; }, {})));
     }
     const nomEmp = new Map(empresas.map(e => [String(e.id), e.nombre]));
     sucs = sucs.map(s => Object.assign({}, s, { empresa: nomEmp.get(String(s.empresa_id)) || '', central: s.es_central === 'SI' }))
@@ -181,7 +192,9 @@
       porProd.get(x.pid).push(x);
     });
     porProd.forEach(l => l.sort((a, b) => orden.get(a.s.id) - orden.get(b.s.id)));
-    precios = { en: Date.now(), local: local, empresas: empresas, sucs: sucs, porProd: porProd };
+    if (!cats) { cats = new Map(); (await Datos.listar('CATEGORIAS')).forEach(x => cats.set(String(x.id), x)); }
+    precios = { en: Date.now(), local: local, empresas: empresas, sucs: sucs, porProd: porProd,
+      reglas: reglas || { margen_pct: 50, redondeo: 10, por_categoria: {} }, conStock: filas.some(x => x.conStock) };
     return precios;
   }
   const tienePrecio = x => x && (x.precio_unidad > 0 || x.precio_mayor > 0 || x.precio_caja > 0);
@@ -213,13 +226,37 @@
     l.ed = {};
   }
 
+  // ---------- 11.1.2: precio sugerido ----------
+  function pctDe(catId) {
+    const r = precios.reglas, pc = r.por_categoria || {};
+    let id = String(catId || ''), vueltas = 0;
+    while (id && vueltas++ < 10) {
+      if (pc[id] !== undefined && pc[id] !== '' && isFinite(Number(pc[id]))) return Number(pc[id]);
+      const c = cats && cats.get(id);
+      id = c ? String(c.categoria_padre_id || '') : '';
+    }
+    return Number(r.margen_pct) || 0;
+  }
+  /** { v, costo, pct, s } o null. Costo de la sucursal de donde salen los precios (o la elegida, o cualquiera con costo). */
+  function sugerido(l) {
+    const ops = opcionesDe(l.p.id);
+    const x = ops.find(o => o.s.id === l.origen && o.costo > 0) || ops.find(o => o.s.id === est.sucursalId && o.costo > 0) ||
+      ops.find(o => o.s.empresa_id === est.empresaId && o.costo > 0) || ops.find(o => o.costo > 0);
+    if (!x) return null;
+    const pct = pctDe(l.p.categoria_id);
+    const r = Number(precios.reglas.redondeo) || 1;
+    const bruto = red(x.costo * (1 + pct / 100), 4);
+    return { v: red(Math.ceil(red(bruto / r, 6)) * r, 2), costo: x.costo, pct: pct, s: x.s };
+  }
+
   /** Línea nueva: precios de la sucursal (o de otra de la empresa); stock = el que ya tiene en la tienda (si está). */
   async function lineaDe(p, desdeTienda) {
     const t = enTienda(p.id);
     const l = { p: p, ed: {} };
     if (desdeTienda && t) { ponerPrecios(l, t); l.origen = 'TIENDA'; }
     else { const x = elegirOrigen(p.id); ponerPrecios(l, x); l.origen = x ? x.s.id : ''; }
-    l.stock = t && t.stock !== '' && t.stock != null ? num(t.stock) || 0 : '';
+    // Stock: si en la tienda está "a mano", se muestra para cambiarlo; si es automático o no tiene, queda vacío (= no se toca)
+    l.stock = t && t.stock_modo === 'MANUAL' && t.stock !== '' && t.stock != null ? num(t.stock) || 0 : '';
     return l;
   }
 
@@ -265,6 +302,7 @@
     const pintarCab = () => {
       const r = est.tienda.r;
       const emps = precios.empresas.filter(e => sucs.some(s => s.empresa_id === e.id));
+      if (est.pestana === 'stock') { $('#f11Cab', f).innerHTML = r.url ? '<a class="btn btn-borde" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + ico('file') + 'Abrir la hoja de la tienda</a>' : ''; return; }
       $('#f11Cab', f).innerHTML =
         (emps.length > 1 ? '<div class="campo"><label for="f11Emp">Precios de la empresa</label>' + lista('f11Emp', emps.map(e => [e.id, e.nombre]), est.empresaId) + '</div>' : '') +
         '<div class="campo"><label for="f11Suc">Precios de la sucursal</label>' +
@@ -277,7 +315,8 @@
       const n = (est.tienda.r.productos || []).length;
       $('#f11Tabs', f).innerHTML =
         '<button type="button" data-f11-tab="enviar" class="' + (est.pestana === 'enviar' ? 'activa' : '') + '">Enviar productos' + (est.lineas.length ? ' (' + est.lineas.length + ')' : '') + '</button>' +
-        '<button type="button" data-f11-tab="tienda" class="' + (est.pestana === 'tienda' ? 'activa' : '') + '">En la tienda (' + n + ')</button>';
+        '<button type="button" data-f11-tab="tienda" class="' + (est.pestana === 'tienda' ? 'activa' : '') + '">En la tienda (' + n + ')</button>' +
+        '<button type="button" data-f11-tab="stock" class="' + (est.pestana === 'stock' ? 'activa' : '') + '">Stock</button>';
     };
 
     // ---------- Pestaña ENVIAR ----------
@@ -336,6 +375,13 @@
         opts.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === (l.origen || '') ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></label>' + aviso +
         (Object.keys(l.ed).length ? '<small class="suave">Con cambios a mano.</small>' : '');
     };
+    const lineaSugerido = (l, i) => {
+      const sg = sugerido(l);
+      if (!sg) return '<small class="suave">Precio sugerido: sin costo registrado.</small>';
+      const igual = num(l.precio_unidad) === sg.v;
+      return '<small class="f11-sug">Sugerido: <b>' + bs(sg.v) + '</b> <span class="suave">(costo ' + bs(sg.costo) + ' + ' + fmt(sg.pct) + ' %)</span> ' +
+        (igual ? '<span class="f11-chip vis">en uso</span>' : '<button type="button" class="btn btn-borde btn-chico" data-f11-sug="' + i + '">Usar</button>') + '</small>';
+    };
     const pintarLineas = () => {
       const cont = $('#f11Lin', f);
       if (!cont) return;
@@ -354,16 +400,34 @@
           return '<tr><td><div class="f11-prod">' + mini(p) + '<span style="min-width:0"><b>' + esc(p.nombre) + '</b>' +
             '<small><span class="mono">' + esc(p.codigo) + '</span>' + marca(p) + (upc > 1 ? ' · caja de ' + fmt(upc) : '') + '</small>' +
             '<small>' + (t ? '<span class="f11-chip ' + (t.estado === 'OCULTO' ? 'ocu">Oculto (al enviar se muestra)' : 'vis">Ya está: se actualiza') + '</span>' : '<span class="f11-chip nue">Nuevo en la tienda</span>') +
-            '</small>' + selOrigen(l, i, suc) + '</span></div></td>' +
+            '</small>' + selOrigen(l, i, suc) + lineaSugerido(l, i) + '</span></div></td>' +
             CAMPOS.map(c => celda(l, c, i)).join('') +
             '<td><button type="button" class="btn btn-icono btn-chico" data-f11-quitar="' + i + '" title="Quitar de la lista">✕</button></td></tr>';
         }).join('') + '</tbody></table></div>' +
         '<p class="nota"><b>Precios de:</b> en cada producto elija de qué sucursal (o empresa) se copian los precios; después los puede cambiar. ' +
         'Amarillo = cambiado a mano (no se pierde al elegir otra empresa o sucursal arriba). ' +
-        '<b>P. caja</b> es el total de la caja cerrada. <b>Stock tienda</b> vacío = la tienda mostrará "consultar".</p>' +
+        '<b>P. caja</b> es el total de la caja cerrada. <b>Stock tienda</b>: si lo escribe, queda "a mano"; si lo deja vacío, no se toca ' +
+        '(un producto nuevo sin stock muestra "consultar"; use la pestaña <b>Stock</b> para subirlo desde el sistema).</p>' +
+        '<p class="nota">Precio sugerido: costo + <b>' + fmt(precios.reglas.margen_pct) + ' %</b>, redondeado hacia arriba a <b>' + fmt(precios.reglas.redondeo) + '</b> Bs' +
+        (Object.keys(precios.reglas.por_categoria || {}).length ? ' (con % propio en ' + Object.keys(precios.reglas.por_categoria).length + ' categoría/s)' : '') + '. ' +
+        (esAG() ? '<button type="button" class="btn btn-borde btn-chico" data-f11-reglas>Cambiar la regla</button> ' : '') +
+        '<button type="button" class="btn btn-borde btn-chico" data-f11-sug-todos>Usar el sugerido en todos (P. unidad)</button></p>' +
         '<div class="f11-pie"><button type="button" class="btn btn-borde" data-f11-vaciar>Vaciar la lista</button>' +
         '<button type="button" class="btn btn-principal" data-f11-enviar>' + ico('store') + 'Enviar ' + est.lineas.length + ' producto(s) a la tienda</button></div>';
     };
+
+    // ---------- Stock: modo y "nuevo stock" ----------
+    const nombreOrigen = o => {
+      if (!o) return '';
+      if (o.indexOf('E:') === 0) { const e = precios.empresas.find(x => x.id === o.slice(2)); return 'toda ' + (e ? e.nombre : 'la empresa'); }
+      const su = precios.sucs.find(x => x.id === o); return su ? nombreSuc(su) : 'otra sucursal';
+    };
+    const DIAS_NUEVO = 7;
+    const esNuevo = t => t.stock_subio_en && (Date.now() - Date.parse(t.stock_subio_en)) < DIAS_NUEVO * 86400000;
+    const celdaStock = t => (t.stock === '' || t.stock == null ? '<span class="suave">—</span>' : '<b>' + fmt(t.stock) + '</b>') +
+      (t.stock_modo === 'AUTO' ? '<small class="suave" style="display:block">Automático · ' + esc(nombreOrigen(t.stock_origen)) + '</small>' :
+        t.stock_modo === 'MANUAL' ? '<small class="suave" style="display:block">A mano</small>' : '') +
+      (esNuevo(t) ? '<span class="f11-chip vis">Nuevo stock</span>' : '');
 
     // ---------- Pestaña EN LA TIENDA ----------
     const pintarTienda = () => {
@@ -388,7 +452,7 @@
             return '<tr><td><div class="f11-prod">' + (p ? mini(p) : '') + '<span><b>' + esc(t.nombre) + '</b><small class="mono">' + esc(t.codigo) + '</small>' +
               (t.actualizado_en ? '<small>Enviado: ' + esc(U.fechaCorta(t.actualizado_en)) + '</small>' : '') + '</span></div></td>' +
               '<td>' + (n0(t.precio_unidad) > 0 ? bs(t.precio_unidad) : '—') + '</td><td>' + may + '</td><td>' + (n0(t.precio_caja) > 0 ? bs(t.precio_caja) : '—') + '</td>' +
-              '<td>' + (t.stock === '' || t.stock == null ? '<span class="suave">—</span>' : fmt(t.stock)) + '</td>' +
+              '<td>' + celdaStock(t) + '</td>' +
               '<td><span class="f11-chip ' + (t.estado === 'OCULTO' ? 'ocu">Oculto' : 'vis">Visible') + '</span></td>' +
               '<td style="white-space:nowrap">' + (p ? '<button type="button" class="btn btn-borde btn-chico" data-f11-reenviar="' + esc(t.id) + '">Editar y reenviar</button> ' : '') +
               '<button type="button" class="btn btn-chico ' + (t.estado === 'OCULTO' ? 'btn-azul" data-f11-est="VISIBLE"' : 'btn-borde" data-f11-est="OCULTO"') + ' data-f11-id="' + esc(t.id) + '">' +
@@ -396,7 +460,105 @@
           }).join('') + '</tbody></table></div>' + (vista.length > 300 ? '<p class="nota">Se muestran 300 de ' + vista.length + '. Use el buscador.</p>' : ''));
     };
 
-    const pintar = () => { pintarCab(); pintarTabs(); if (est.pestana === 'tienda') pintarTienda(); else pintarEnviar(); };
+    // ---------- Pestaña STOCK (11.1.2): subida masiva del sistema hacia la tienda ----------
+    /** Stock en el sistema: suma de las sucursales de la empresa (o una sucursal). Nunca negativo. */
+    const stockSistema = (pid, emp, suc) => {
+      const ops = opcionesDe(pid).filter(o => o.s.empresa_id === emp && (!suc || o.s.id === suc));
+      return Math.max(0, red(ops.reduce((a, o) => a + (o.stock > 0 || o.stock < 0 ? o.stock : 0), 0), 3));
+    };
+    const origenStock = () => est.sSuc || ('E:' + est.sEmp);
+    const filasStock = () => {
+      const origen = origenStock();
+      const q = txt(est.sBuscar).toLowerCase();
+      return (est.tienda.r.productos || []).map(t => {
+        const nuevo = stockSistema(t.id, est.sEmp, est.sSuc);
+        const antes = t.stock === '' || t.stock == null ? null : Number(t.stock);
+        return { t: t, nuevo: nuevo, antes: antes, cambia: antes !== nuevo || t.stock_modo !== 'AUTO' || t.stock_origen !== origen };
+      }).filter(x => (!est.sSolo || x.cambia) && (!q || (x.t.nombre + ' ' + x.t.codigo).toLowerCase().indexOf(q) >= 0))
+        .sort((a, b) => (b.nuevo > (b.antes || 0)) - (a.nuevo > (a.antes || 0)) || txt(a.t.nombre).localeCompare(txt(b.t.nombre), 'es'));
+    };
+    const pintarStock = () => {
+      const r = est.tienda.r;
+      const cuerpo = $('#f11Cuerpo', f);
+      if (!precios.conStock) {
+        cuerpo.innerHTML = '<div class="msg msg-aviso">Para subir el stock hace falta el servidor <b>11.1.2</b> (pegue el Fase11.gs nuevo y haga una nueva versión).</div>';
+        return;
+      }
+      const emps = precios.empresas.filter(e => precios.sucs.some(s => s.empresa_id === e.id));
+      if (!emps.some(e => e.id === est.sEmp)) { est.sEmp = est.empresaId || (emps[0] || {}).id || ''; est.sSuc = ''; }
+      const sucsE = precios.sucs.filter(s => s.empresa_id === est.sEmp);
+      if (est.sSuc && !sucsE.some(s => s.id === est.sSuc)) est.sSuc = '';
+      const a = r.auto || {};
+      const filas = filasStock();
+      const marcados = filas.filter(x => !est.sQuitar.has(String(x.t.id)));
+      const sube = marcados.filter(x => x.antes !== null && x.nuevo > x.antes).length;
+      cuerpo.innerHTML =
+        '<div class="f11-auto">' + (a.activo
+          ? '<b>Stock automático: ACTIVO</b> (cada 12 horas). Última vez: ' + (a.ultimo ? esc(U.fechaCorta(a.ultimo)) + ' · ' + fmt(a.cambiados || 0) + ' cambio(s)' : 'todavía no') + '.'
+          : '<b>Stock automático: apagado.</b> Solo se sube cuando usted toca el botón de abajo.' + (esAG() ? ' Para activarlo: Apps Script → <span class="mono">f11ActivarStockAutomatico</span> → Ejecutar.' : '')) +
+        '<br><small>Los productos que suba aquí quedan en <b>automático</b> con este origen. El stock siempre va <b>del sistema a la tienda</b>: la tienda no puede leer ni cambiar nada del sistema. ' +
+        'Las ventas se hacen en el sistema; la próxima subida lleva el stock nuevo a la tienda.</small></div>' +
+        '<div class="filtros" style="margin-bottom:8px">' +
+        (emps.length > 1 ? '<div class="campo corto"><label for="f11sEmp">Stock de la empresa</label>' + lista('f11sEmp', emps.map(e => [e.id, e.nombre]), est.sEmp) + '</div>' : '') +
+        '<div class="campo corto"><label for="f11sSuc">Desde</label>' + lista('f11sSuc', [['', 'Toda la empresa (suma de ' + sucsE.length + ' sucursales)']].concat(sucsE.map(s => [s.id, s.nombre + (s.central ? ' (central)' : '')])), est.sSuc) + '</div>' +
+        '<div class="campo"><label for="f11sBus">Buscar</label><input class="entrada" id="f11sBus" autocomplete="off" value="' + esc(est.sBuscar) + '"></div>' +
+        '<label class="check chico" style="align-self:center"><input type="checkbox" id="f11sSolo"' + (est.sSolo ? ' checked' : '') + '><span>Solo los que cambian</span></label>' +
+        '<button type="button" class="btn btn-borde" data-f11-sleer style="align-self:flex-end">Volver a leer el stock del sistema</button></div>' +
+        (!(r.productos || []).length ? '<div class="tarjeta vacio">' + ico('store') + '<p>Todavía no hay productos en la tienda.</p></div>' :
+          !filas.length ? '<p class="nota">' + (est.sSolo ? 'Todo está al día: ningún producto cambia con este origen.' : 'Ningún producto coincide.') + '</p>' :
+          '<div class="f11-scroll"><table class="f11-tabla"><thead><tr><th><input type="checkbox" data-f11-sall' + (marcados.length === filas.length ? ' checked' : '') + ' title="Marcar todos"></th>' +
+          '<th>Producto</th><th>En la tienda</th><th>En el sistema</th><th>Cambio</th></tr></thead><tbody>' +
+          filas.slice(0, 500).map(x => {
+            const d = x.antes === null ? null : red(x.nuevo - x.antes, 3);
+            return '<tr><td><input type="checkbox" data-f11-schk="' + esc(x.t.id) + '"' + (est.sQuitar.has(String(x.t.id)) ? '' : ' checked') + '></td>' +
+              '<td><b>' + esc(x.t.nombre) + '</b><small class="mono" style="display:block">' + esc(x.t.codigo) + '</small></td>' +
+              '<td>' + celdaStock(x.t) + '</td><td><b>' + fmt(x.nuevo) + '</b></td>' +
+              '<td>' + (d === null ? '<span class="f11-chip nue">Primera vez</span>' : d > 0 ? '<span class="f11-sube">▲ +' + fmt(d) + '</span> <span class="f11-chip vis">Nuevo stock</span>' :
+                d < 0 ? '<span class="f11-baja">▼ ' + fmt(d) + '</span>' : '<span class="suave">igual (pasa a automático)</span>') + '</td></tr>';
+          }).join('') + '</tbody></table></div>' + (filas.length > 500 ? '<p class="nota">Se muestran 500 de ' + filas.length + ' (se suben todos los marcados).</p>' : '') +
+          '<div class="f11-pie"><span class="nota" style="margin:0">' + marcados.length + ' marcado(s)' + (sube ? ' · ' + sube + ' con más stock (la tienda los mostrará como "Nuevo stock")' : '') + '</span>' +
+          '<button type="button" class="btn btn-principal" data-f11-subir' + (marcados.length ? '' : ' disabled') + '>' + ico('store') + 'Subir el stock de ' + marcados.length + ' producto(s)</button></div>');
+    };
+    const cambioStock = el => {
+      if (el.id === 'f11sEmp') { est.sEmp = el.value; est.sSuc = ''; est.sQuitar.clear(); pintarStock(); return true; }
+      if (el.id === 'f11sSuc') { est.sSuc = el.value; est.sQuitar.clear(); pintarStock(); return true; }
+      if (el.id === 'f11sSolo') { est.sSolo = el.checked; pintarStock(); return true; }
+      if (el.dataset && el.dataset.f11Schk != null) { if (el.checked) est.sQuitar.delete(el.dataset.f11Schk); else est.sQuitar.add(el.dataset.f11Schk); pintarStock(); return true; }
+      if (el.dataset && el.dataset.f11Sall != null) { filasStock().forEach(x => { if (el.checked) est.sQuitar.delete(String(x.t.id)); else est.sQuitar.add(String(x.t.id)); }); pintarStock(); return true; }
+      return false;
+    };
+    const clicStock = async t => {
+      if (t.closest('[data-f11-sleer]')) {
+        App.cargando('Leyendo el stock del sistema…');
+        try { await Promise.all([traerTienda(true), traerPrecios(true)]); } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
+        App.cargando(null); pintarStock(); return true;
+      }
+      if (!t.closest('[data-f11-subir]')) return false;
+      if (sinRed()) { App.aviso('Necesita internet.', 'error'); return true; }
+      const ids = filasStock().filter(x => !est.sQuitar.has(String(x.t.id))).map(x => String(x.t.id));
+      if (!ids.length) return true;
+      const desde = est.sSuc ? (precios.sucs.find(s => s.id === est.sSuc) || {}).nombre : 'toda la empresa ' + ((precios.empresas.find(e => e.id === est.sEmp) || {}).nombre || '');
+      const ok = await App.confirmar('Subir stock a la tienda', 'Se sube el stock de ' + ids.length + ' producto(s) desde ' + desde + '. ' +
+        'El servidor vuelve a calcular el stock en este momento (puede ser un poco distinto a lo que ve si hubo ventas). ' +
+        'Esos productos quedan en "stock automático". No cambia nada del inventario.', 'Subir', 'btn-principal');
+      if (!ok) return true;
+      let cambiados = 0, subieron = 0;
+      try {
+        for (let i = 0; i < ids.length; i += 2000) {
+          App.cargando('Subiendo stock… ' + Math.min(i + 2000, ids.length) + ' de ' + ids.length);
+          const r = await llamar({ tipo: 'stock', empresa_id: est.sEmp, sucursal_id: est.sSuc, ids: ids.slice(i, i + 2000) }, 300);
+          cambiados += r.cambiados || 0; subieron += r.subieron || 0;
+        }
+        await traerTienda(true).catch(() => null);
+        App.aviso('Listo: ' + cambiados + ' producto(s) con stock actualizado' + (subieron ? ', ' + subieron + ' con más stock' : '') + '.', 'ok', 6);
+      } catch (e) { App.aviso(await errorApi(e), 'error', 9); }
+      App.cargando(null);
+      est.sQuitar.clear();
+      pintarStock();
+      return true;
+    };
+
+    const pintar = () => { pintarCab(); pintarTabs(); if (est.pestana === 'tienda') pintarTienda(); else if (est.pestana === 'stock') pintarStock(); else pintarEnviar(); };
     pintar();
 
     // ---------- Eventos ----------
@@ -404,6 +566,7 @@
     f.addEventListener('input', ev => {
       const el = ev.target;
       if (el.id === 'f11Bus') { est.buscar = el.value; clearTimeout(espera); espera = setTimeout(buscar, 80); return; }
+      if (el.id === 'f11sBus') { est.sBuscar = el.value; clearTimeout(espera); espera = setTimeout(() => { pintarStock(); const i = $('#f11sBus', f); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 150); return; }
       if (el.id === 'f11tBus') { est.fBuscar = el.value; clearTimeout(espera); espera = setTimeout(() => { pintarTienda(); const i = $('#f11tBus', f); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 150); return; }
       if (el.dataset && el.dataset.f11C) {
         const l = est.lineas[Number(el.dataset.f11I)];
@@ -456,6 +619,7 @@
         return;
       }
       if (id === 'f11tEst') { est.fEstado = ev.target.value; pintarTienda(); }
+      if (cambioStock(ev.target)) return;
     });
     f.addEventListener('click', async ev => {
       const t = ev.target.closest ? ev.target : null;
@@ -483,6 +647,16 @@
         return;
       }
       if (t.closest('[data-f11-enviar]')) return enviar();
+      const bs1 = t.closest('[data-f11-sug]');
+      if (bs1) { const l = est.lineas[Number(bs1.dataset.f11Sug)]; const sg = l && sugerido(l); if (sg) { l.precio_unidad = sg.v; l.ed.precio_unidad = true; pintarLineas(); } return; }
+      if (t.closest('[data-f11-sug-todos]')) {
+        let n = 0;
+        est.lineas.forEach(l => { const sg = sugerido(l); if (sg && num(l.precio_unidad) !== sg.v) { l.precio_unidad = sg.v; l.ed.precio_unidad = true; n++; } });
+        App.aviso(n ? 'Precio sugerido puesto en ' + n + ' producto(s)' : 'No hay cambios (o los productos no tienen costo).', n ? 'ok' : 'info', 4);
+        pintarLineas(); return;
+      }
+      if (t.closest('[data-f11-reglas]')) { editarReglas(() => pintarLineas()); return; }
+      if (await clicStock(t)) return;
       if (t.closest('[data-f11-recargar]')) {
         App.cargando('Leyendo la hoja de la tienda…');
         try { await Promise.all([traerTienda(true), traerPrecios(true)]); } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
@@ -547,6 +721,53 @@
         if (hechos) { est.lineas = est.lineas.slice(hechos); pintarLineas(); }
         App.aviso((hechos ? 'Se enviaron ' + hechos + '; faltan ' + est.lineas.length + '. ' : '') + await errorApi(e), 'error', 10);
       }
+    }
+  }
+
+  // ============================================================
+  //  11.1.2 — REGLA DEL PRECIO SUGERIDO (solo ADMIN_GENERAL)
+  // ============================================================
+  const REDONDEOS = [[0.1, 'a 0,10 Bs'], [0.5, 'a 0,50 Bs'], [1, 'a 1 Bs'], [5, 'a 5 Bs'], [10, 'a la decena (10 Bs)'], [50, 'a 50 Bs'], [100, 'a 100 Bs']];
+  async function editarReglas(alGuardar) {
+    if (!esAG() || !precios) return;
+    const r = precios.reglas;
+    const categorias = Array.from((cats || new Map()).values()).filter(activo)
+      .sort((a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es'));
+    const padres = categorias.filter(x => !x.categoria_padre_id);
+    const hijos = id => categorias.filter(x => mismo(x.categoria_padre_id, id));
+    const fila = (x, sub) => '<tr><td' + (sub ? ' style="padding-left:22px"' : '') + '>' + (sub ? '↳ ' : '<b>') + esc(x.nombre) + (sub ? '' : '</b>') + '</td>' +
+      '<td class="n"><input class="entrada chico" data-f11-rc="' + esc(x.id) + '" inputmode="decimal" placeholder="—" value="' + esc(vNum((r.por_categoria || {})[x.id])) + '"></td></tr>';
+    const f = X.modalAncho({ titulo: 'Precio sugerido', html:
+      '<p class="nota" style="margin-top:0">Precio sugerido = <b>costo × (1 + % de ganancia)</b>, redondeado <b>hacia arriba</b>. ' +
+      'Ejemplo con 50 % y redondeo a la decena: costo 245 → 367,50 → <b>370</b>. Solo sugiere: el precio lo decide quien envía. ' +
+      'El costo nunca va a la tienda.</p>' +
+      '<div class="f11-cab"><div class="campo"><label for="f11rPct">% de ganancia (general)</label><input class="entrada" id="f11rPct" inputmode="decimal" value="' + esc(vNum(r.margen_pct)) + '"></div>' +
+      '<div class="campo"><label for="f11rRed">Redondear hacia arriba</label>' + lista('f11rRed', REDONDEOS.map(x => [String(x[0]), x[1]]), String(r.redondeo)) + '</div></div>' +
+      '<p class="nota">% propio por categoría (vacío = usa el de su categoría de arriba o el general):</p>' +
+      (categorias.length ? '<div class="f11-scroll" style="max-height:340px;overflow:auto"><table class="f11-tabla"><thead><tr><th>Categoría</th><th>% ganancia</th></tr></thead><tbody>' +
+        padres.map(x => fila(x, false) + hijos(x.id).map(h => fila(h, true)).join('')).join('') + '</tbody></table></div>' : '<p class="vacio">No hay categorías.</p>') +
+      '<div class="f11-pie"><span></span><button type="button" class="btn btn-principal" data-f11-rguardar>Guardar</button></div>',
+      botones: [{ t: 'Cerrar', clase: 'btn-borde' }] });
+    {
+      f.addEventListener('click', async ev => {
+        if (!ev.target.closest('[data-f11-rguardar]')) return;
+        const g = { margen_pct: $('#f11rPct', f).value, redondeo: Number($('#f11rRed', f).value), por_categoria: {} };
+        if (leerNum(g.margen_pct) === null || g.margen_pct === '') return App.aviso('Escriba un % de ganancia válido.', 'error');
+        let mal = false;
+        $$('[data-f11-rc]', f).forEach(i => { const v = leerNum(i.value); if (v === null) mal = true; else if (v !== '') g.por_categoria[i.dataset.f11Rc] = v; });
+        if (mal) return App.aviso('Hay un % mal escrito.', 'error');
+        g.margen_pct = leerNum(g.margen_pct);
+        App.cargando('Guardando…');
+        try {
+          const res = await llamar({ tipo: 'reglas', guardar: g }, 60);
+          precios.reglas = res.reglas || g;
+          App.aviso('Regla guardada', 'ok', 3);
+          const b = $$('button', f).find(x => txt(x.textContent) === 'Cerrar');
+          if (b) b.click(); else f.remove();
+          if (alGuardar) alGuardar();
+        } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
+        App.cargando(null);
+      });
     }
   }
 
