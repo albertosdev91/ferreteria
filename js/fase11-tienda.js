@@ -16,6 +16,9 @@
  *   - 11.1.2: pestaña "Stock": subida MASIVA del stock de una empresa (suma de sus sucursales) o de una sucursal a la tienda,
  *     con vista previa (sube / baja / igual). Esos productos quedan en "stock automático"; si el AG activó el automático
  *     en Apps Script, el servidor del sistema lo repite cada 12 h. SIEMPRE del sistema hacia la tienda.
+ *   - 11.1.3: cada producto de la tienda tiene un MODO DE PRECIO: "sigue a la sucursal", "sigue al sugerido" (costo + %) o "a mano".
+ *     Pestaña "Precios": actualizar desde el sistema (con vista previa, cambiar el modo) o ajuste en % de los precios de la tienda.
+ *     El automático de 12 h también actualiza los precios que siguen a la sucursal o al sugerido. Los "a mano" nunca cambian solos.
  *  ADMIN_GENERAL: botón "Permisos tienda" (un Administrador por empresa) y enlace "Abrir la hoja".
  *  Todo necesita internet.
  * ============================================================
@@ -24,7 +27,7 @@
   'use strict';
   if (!window.Catalogo || !window.F6 || !F6.util) { console.warn('fase11-tienda.js necesita fase5-productos.js y fase6 antes.'); return; }
 
-  const VERSION = '11.1.2';
+  const VERSION = '11.1.3';
   const R = App.ROLES;
   const AG = R.AG, ADM = R.ADM;
   const X = F6.util;
@@ -136,7 +139,9 @@
   //  VENTANA "TIENDA VIRTUAL"
   // ============================================================
   const est = { sucursalId: '', lineas: [], tienda: null, pestana: 'enviar', buscar: '', fEstado: 'TODOS', fBuscar: '',
-    sEmp: '', sSuc: '', sSolo: true, sBuscar: '', sQuitar: new Set() };
+    sEmp: '', sSuc: '', sSolo: true, sBuscar: '', sQuitar: new Set(),
+    pVista: 'SISTEMA', pSuc: '', pFiltro: 'TODOS', pSolo: true, pBuscar: '', pQuitar: new Set(), pModo: new Map(),
+    aPct: '', aRed: 1, aCampos: ['precio_unidad', 'precio_mayor', 'precio_caja'] };
 
   async function traerTienda(forzar) {
     if (!forzar && est.tienda && Date.now() - est.tienda.en < 2 * 60000) return est.tienda.r;
@@ -224,8 +229,15 @@
   function ponerPrecios(l, x) {
     PRECIOS.forEach(c => { l[c] = x && num(x[c]) > 0 ? num(x[c]) : ''; });
     l.ed = {};
+    l.sugUsado = false;
   }
 
+  /** Redondea HACIA ARRIBA a múltiplos de r (igual que el servidor). */
+  function arriba(v, r) {
+    r = Number(r) || 1;
+    const b = Math.round(v * 10000) / 10000;
+    return Math.round(Math.ceil(Math.round(b / r * 1000000) / 1000000) * r * 100) / 100;
+  }
   // ---------- 11.1.2: precio sugerido ----------
   function pctDe(catId) {
     const r = precios.reglas, pc = r.por_categoria || {};
@@ -244,9 +256,24 @@
       ops.find(o => o.s.empresa_id === est.empresaId && o.costo > 0) || ops.find(o => o.costo > 0);
     if (!x) return null;
     const pct = pctDe(l.p.categoria_id);
-    const r = Number(precios.reglas.redondeo) || 1;
-    const bruto = red(x.costo * (1 + pct / 100), 4);
-    return { v: red(Math.ceil(red(bruto / r, 6)) * r, 2), costo: x.costo, pct: pct, s: x.s };
+    return { v: arriba(x.costo * (1 + pct / 100), precios.reglas.redondeo), costo: x.costo, pct: pct, s: x.s };
+  }
+
+  /**
+   * 11.1.3: cómo seguirá el precio en la tienda.
+   * Sin cambios a mano → sigue a su sucursal. Solo "Usar sugerido" en P. unidad → sigue al sugerido. Otro cambio a mano → a mano.
+   * Traído de la tienda sin cambios → '' (se deja el modo que tenía).
+   */
+  function modoLinea(l) {
+    const ed = Object.keys(l.ed);
+    if (l.origen === 'TIENDA') return ed.length ? { modo: 'MANUAL', origen: '' } : { modo: '', origen: '' };
+    if (!l.origen) return { modo: 'MANUAL', origen: '' };
+    if (!ed.length) return { modo: 'SUCURSAL', origen: l.origen };
+    if (ed.length === 1 && ed[0] === 'precio_unidad' && l.sugUsado) {
+      const sg = sugerido(l);
+      if (sg && num(l.precio_unidad) === sg.v) return { modo: 'SUGERIDO', origen: sg.s.id };
+    }
+    return { modo: 'MANUAL', origen: '' };
   }
 
   /** Línea nueva: precios de la sucursal (o de otra de la empresa); stock = el que ya tiene en la tienda (si está). */
@@ -302,7 +329,7 @@
     const pintarCab = () => {
       const r = est.tienda.r;
       const emps = precios.empresas.filter(e => sucs.some(s => s.empresa_id === e.id));
-      if (est.pestana === 'stock') { $('#f11Cab', f).innerHTML = r.url ? '<a class="btn btn-borde" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + ico('file') + 'Abrir la hoja de la tienda</a>' : ''; return; }
+      if (est.pestana === 'stock' || est.pestana === 'precios') { $('#f11Cab', f).innerHTML = r.url ? '<a class="btn btn-borde" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + ico('file') + 'Abrir la hoja de la tienda</a>' : ''; return; }
       $('#f11Cab', f).innerHTML =
         (emps.length > 1 ? '<div class="campo"><label for="f11Emp">Precios de la empresa</label>' + lista('f11Emp', emps.map(e => [e.id, e.nombre]), est.empresaId) + '</div>' : '') +
         '<div class="campo"><label for="f11Suc">Precios de la sucursal</label>' +
@@ -316,7 +343,8 @@
       $('#f11Tabs', f).innerHTML =
         '<button type="button" data-f11-tab="enviar" class="' + (est.pestana === 'enviar' ? 'activa' : '') + '">Enviar productos' + (est.lineas.length ? ' (' + est.lineas.length + ')' : '') + '</button>' +
         '<button type="button" data-f11-tab="tienda" class="' + (est.pestana === 'tienda' ? 'activa' : '') + '">En la tienda (' + n + ')</button>' +
-        '<button type="button" data-f11-tab="stock" class="' + (est.pestana === 'stock' ? 'activa' : '') + '">Stock</button>';
+        '<button type="button" data-f11-tab="stock" class="' + (est.pestana === 'stock' ? 'activa' : '') + '">Stock</button>' +
+        '<button type="button" data-f11-tab="precios" class="' + (est.pestana === 'precios' ? 'activa' : '') + '">Precios</button>';
     };
 
     // ---------- Pestaña ENVIAR ----------
@@ -375,6 +403,13 @@
         opts.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === (l.origen || '') ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></label>' + aviso +
         (Object.keys(l.ed).length ? '<small class="suave">Con cambios a mano.</small>' : '');
     };
+    const chipModo = (l, i) => {
+      const m = modoLinea(l);
+      const t = enTienda(l.p.id);
+      const txtM = m.modo === 'SUCURSAL' ? 'sigue a ' + nombreOrigen(m.origen) + ' (se actualiza solo)' : m.modo === 'SUGERIDO' ? 'sigue al sugerido (' + nombreOrigen(m.origen) + ')'
+        : m.modo === 'MANUAL' ? 'a mano (no cambia solo)' : 'se deja como está' + (t && t.precio_modo ? ': ' + modoTxt(t.precio_modo, t.precio_origen).toLowerCase() : '');
+      return '<small class="suave" style="display:block" data-f11-modo="' + i + '">Precio en la tienda: <b>' + esc(txtM) + '</b></small>';
+    };
     const lineaSugerido = (l, i) => {
       const sg = sugerido(l);
       if (!sg) return '<small class="suave">Precio sugerido: sin costo registrado.</small>';
@@ -400,7 +435,7 @@
           return '<tr><td><div class="f11-prod">' + mini(p) + '<span style="min-width:0"><b>' + esc(p.nombre) + '</b>' +
             '<small><span class="mono">' + esc(p.codigo) + '</span>' + marca(p) + (upc > 1 ? ' · caja de ' + fmt(upc) : '') + '</small>' +
             '<small>' + (t ? '<span class="f11-chip ' + (t.estado === 'OCULTO' ? 'ocu">Oculto (al enviar se muestra)' : 'vis">Ya está: se actualiza') + '</span>' : '<span class="f11-chip nue">Nuevo en la tienda</span>') +
-            '</small>' + selOrigen(l, i, suc) + lineaSugerido(l, i) + '</span></div></td>' +
+            '</small>' + selOrigen(l, i, suc) + lineaSugerido(l, i) + chipModo(l, i) + '</span></div></td>' +
             CAMPOS.map(c => celda(l, c, i)).join('') +
             '<td><button type="button" class="btn btn-icono btn-chico" data-f11-quitar="' + i + '" title="Quitar de la lista">✕</button></td></tr>';
         }).join('') + '</tbody></table></div>' +
@@ -450,6 +485,7 @@
             const p = porId.get(String(t.id));
             const may = n0(t.precio_mayor) > 0 ? bs(t.precio_mayor) + (n0(t.cantidad_min_mayor) > 0 ? '<small class="suave"> desde ' + fmt(t.cantidad_min_mayor) + '</small>' : '') : '—';
             return '<tr><td><div class="f11-prod">' + (p ? mini(p) : '') + '<span><b>' + esc(t.nombre) + '</b><small class="mono">' + esc(t.codigo) + '</small>' +
+              '<small>Precio: ' + esc(modoTxt(t.precio_modo || 'MANUAL', t.precio_origen)) + '</small>' +
               (t.actualizado_en ? '<small>Enviado: ' + esc(U.fechaCorta(t.actualizado_en)) + '</small>' : '') + '</span></div></td>' +
               '<td>' + (n0(t.precio_unidad) > 0 ? bs(t.precio_unidad) : '—') + '</td><td>' + may + '</td><td>' + (n0(t.precio_caja) > 0 ? bs(t.precio_caja) : '—') + '</td>' +
               '<td>' + celdaStock(t) + '</td>' +
@@ -494,8 +530,8 @@
       const sube = marcados.filter(x => x.antes !== null && x.nuevo > x.antes).length;
       cuerpo.innerHTML =
         '<div class="f11-auto">' + (a.activo
-          ? '<b>Stock automático: ACTIVO</b> (cada 12 horas). Última vez: ' + (a.ultimo ? esc(U.fechaCorta(a.ultimo)) + ' · ' + fmt(a.cambiados || 0) + ' cambio(s)' : 'todavía no') + '.'
-          : '<b>Stock automático: apagado.</b> Solo se sube cuando usted toca el botón de abajo.' + (esAG() ? ' Para activarlo: Apps Script → <span class="mono">f11ActivarStockAutomatico</span> → Ejecutar.' : '')) +
+          ? '<b>Actualización automática: ACTIVA</b> (stock y precios, cada 12 horas). Última vez: ' + (a.ultimo ? esc(U.fechaCorta(a.ultimo)) + ' · ' + fmt(a.cambiados || 0) + ' cambio(s)' : 'todavía no') + '.'
+          : '<b>Actualización automática: apagada.</b> El stock solo se sube cuando usted toca el botón de abajo.' + (esAG() ? ' Para activarlo: Apps Script → <span class="mono">f11ActivarStockAutomatico</span> → Ejecutar.' : '')) +
         '<br><small>Los productos que suba aquí quedan en <b>automático</b> con este origen. El stock siempre va <b>del sistema a la tienda</b>: la tienda no puede leer ni cambiar nada del sistema. ' +
         'Las ventas se hacen en el sistema; la próxima subida lleva el stock nuevo a la tienda.</small></div>' +
         '<div class="filtros" style="margin-bottom:8px">' +
@@ -531,7 +567,7 @@
       if (t.closest('[data-f11-sleer]')) {
         App.cargando('Leyendo el stock del sistema…');
         try { await Promise.all([traerTienda(true), traerPrecios(true)]); } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
-        App.cargando(null); pintarStock(); return true;
+        App.cargando(null); pintar(); return true;
       }
       if (!t.closest('[data-f11-subir]')) return false;
       if (sinRed()) { App.aviso('Necesita internet.', 'error'); return true; }
@@ -558,7 +594,151 @@
       return true;
     };
 
-    const pintar = () => { pintarCab(); pintarTabs(); if (est.pestana === 'tienda') pintarTienda(); else if (est.pestana === 'stock') pintarStock(); else pintarEnviar(); };
+    // ---------- Pestaña PRECIOS (11.1.3): desde el sistema o ajuste en % ----------
+    const catDe = new Map(c.productos.map(p => [String(p.id), p.categoria_id]));
+    const MODOS = [['SUCURSAL', 'Sigue a la sucursal'], ['SUGERIDO', 'Sigue al sugerido'], ['MANUAL', 'A mano']];
+    const CAMPOS_AJ = [['precio_unidad', 'P. unidad'], ['precio_mayor', 'P. mayor'], ['precio_caja', 'P. caja']];
+    const modoTxt = (m, o) => m === 'SUCURSAL' ? 'Sigue a ' + nombreOrigen(o) : m === 'SUGERIDO' ? 'Sugerido (' + nombreOrigen(o) + ')' : 'A mano';
+    const preciosTxt = x => [num(x.precio_unidad) > 0 ? 'U ' + bs(x.precio_unidad) : '', num(x.precio_mayor) > 0 ? 'M ' + bs(x.precio_mayor) + (num(x.cantidad_min_mayor) > 0 ? '/' + fmt(x.cantidad_min_mayor) : '') : '',
+      num(x.precio_caja) > 0 ? 'C ' + bs(x.precio_caja) : ''].filter(String).join(' · ') || '—';
+    /** Precios nuevos de un producto de la tienda según su modo (o el modo elegido en la tabla). null = sin datos en su sucursal. */
+    const calcular = t => {
+      const modo = est.pModo.get(String(t.id)) || t.precio_modo || 'MANUAL';
+      if (modo === 'MANUAL') return { modo: modo, origen: '', p: t };
+      const origen = (modo === t.precio_modo && t.precio_origen) || t.precio_origen || est.pSuc;
+      const x = opcionesDe(t.id).find(o => o.s.id === origen);
+      if (!x) return { modo: modo, origen: origen, p: null };
+      const p = {};
+      PRECIOS.forEach(k => { p[k] = num(x[k]) > 0 ? num(x[k]) : ''; });
+      if (modo === 'SUGERIDO') {
+        if (!(x.costo > 0)) return { modo: modo, origen: origen, p: null };
+        p.precio_unidad = arriba(x.costo * (1 + pctDe(catDe.get(String(t.id))) / 100), precios.reglas.redondeo);
+      }
+      if (!(p.precio_unidad > 0 || p.precio_mayor > 0 || p.precio_caja > 0)) return { modo: modo, origen: origen, p: null };
+      return { modo: modo, origen: origen, p: p };
+    };
+    const ajustado = t => {
+      const p = Object.assign({}, t);
+      const v = Number(String(est.aPct).replace(',', '.'));
+      if (String(est.aPct).trim() === '' || !isFinite(v) || v === 0 || v < -90 || v > 500) return null;
+      let algo = false;
+      est.aCampos.forEach(k => { const z = num(t[k]); if (z > 0) { p[k] = arriba(z * (1 + v / 100), est.aRed); algo = true; } });
+      return algo ? p : null;
+    };
+    const igualPrecios = (a, b) => PRECIOS.every(k => String(num(a[k]) || '') === String(num(b[k]) || ''));
+    const filasPrecios = (ignorarSolo) => {
+      const q = txt(est.pBuscar).toLowerCase();
+      return (est.tienda.r.productos || []).map(t => {
+        if (est.pVista === 'AJUSTE') { const p = ajustado(t); return { t: t, p: p, cambia: !!p && !igualPrecios(p, t) }; }
+        const r = calcular(t);
+        const cambia = r.p ? (!igualPrecios(r.p, t) || r.modo !== (t.precio_modo || 'MANUAL') || (r.modo !== 'MANUAL' && r.origen !== t.precio_origen)) : false;
+        return { t: t, r: r, p: r.p, cambia: cambia || (r.modo === 'MANUAL' && (t.precio_modo || 'MANUAL') !== 'MANUAL') };
+      }).filter(x => (est.pFiltro === 'TODOS' || (x.t.precio_modo || 'MANUAL') === est.pFiltro) && (ignorarSolo || !est.pSolo || x.cambia) &&
+        (!q || (x.t.nombre + ' ' + x.t.codigo).toLowerCase().indexOf(q) >= 0))
+        .sort((a, b) => txt(a.t.nombre).localeCompare(txt(b.t.nombre), 'es'));
+    };
+    const pintarPrecios = () => {
+      const cuerpo = $('#f11Cuerpo', f);
+      if (!precios.conStock) { cuerpo.innerHTML = '<div class="msg msg-aviso">Para actualizar precios hace falta el servidor <b>11.1.3</b> (pegue el Fase11.gs nuevo y haga una nueva versión).</div>'; return; }
+      if (!precios.sucs.some(s => s.id === est.pSuc)) est.pSuc = est.sucursalId;
+      const aj = est.pVista === 'AJUSTE';
+      const filas = filasPrecios();
+      const marcados = filas.filter(x => x.cambia && !est.pQuitar.has(String(x.t.id)));
+      const prods = est.tienda.r.productos || [];
+      const cuenta = m => prods.filter(t => (t.precio_modo || 'MANUAL') === m).length;
+      cuerpo.innerHTML =
+        '<div class="f11-auto"><label class="check chico" style="display:inline-flex;margin-right:16px"><input type="radio" name="f11pv" value="SISTEMA"' + (aj ? '' : ' checked') + '><span><b>Actualizar desde el sistema</b></span></label>' +
+        '<label class="check chico" style="display:inline-flex"><input type="radio" name="f11pv" value="AJUSTE"' + (aj ? ' checked' : '') + '><span><b>Ajuste en %</b> (precios propios de la tienda)</span></label><br><small>' +
+        (aj ? 'Sube o baja en % los precios de la tienda <b>sin tocar el sistema</b>. Los productos ajustados quedan <b>"a mano"</b> (dejan de seguir a la sucursal).'
+          : 'Cuando cambia el dólar, cambie los precios <b>una sola vez en el sistema</b> (Importaciones masivas → Precios) y tráigalos aquí. ' +
+            '<b>Sigue a la sucursal</b> copia sus precios; <b>Sigue al sugerido</b> calcula el P. unidad con el costo (+' + fmt(precios.reglas.margen_pct) + ' %); <b>A mano</b> no cambia solo. ' +
+            ((est.tienda.r.auto || {}).activo ? 'El automático de cada 12 h también los actualiza.' : 'Si activa el automático (pestaña Stock), se actualizan solos cada 12 h.')) + '</small></div>' +
+        '<div class="filtros" style="margin-bottom:8px">' +
+        (aj ? '<div class="campo corto"><label for="f11aPct">Ajuste % (ej. 5 o -3)</label><input class="entrada" id="f11aPct" inputmode="decimal" value="' + esc(est.aPct) + '" style="max-width:120px"></div>' +
+            '<div class="campo corto"><label for="f11aRed">Redondear hacia arriba</label>' + lista('f11aRed', REDONDEOS.map(x => [String(x[0]), x[1]]), String(est.aRed)) + '</div>' +
+            '<div class="campo"><label>Qué precios</label><span>' + CAMPOS_AJ.map(x => '<label class="check chico" style="display:inline-flex;margin-right:10px"><input type="checkbox" data-f11-acampo="' + x[0] + '"' + (est.aCampos.indexOf(x[0]) >= 0 ? ' checked' : '') + '><span>' + x[1] + '</span></label>').join('') + '</span></div>'
+          : '<div class="campo"><label for="f11pSuc">Sucursal para los que pasen a seguir una sucursal</label>' + lista('f11pSuc', precios.sucs.map(s => [s.id, nombreSuc(s) + (s.central ? ' (central)' : '')]), est.pSuc) + '</div>' +
+            '<div class="campo corto"><label for="f11pTodos">Cambiar todos los mostrados a</label>' + lista('f11pTodos', [['', '— elegir —']].concat(MODOS), '') + '</div>') +
+        '<div class="campo corto"><label for="f11pFil">Mostrar</label>' + lista('f11pFil', [['TODOS', 'Todos (' + prods.length + ')'], ['SUCURSAL', 'Siguen a la sucursal (' + cuenta('SUCURSAL') + ')'],
+          ['SUGERIDO', 'Siguen al sugerido (' + cuenta('SUGERIDO') + ')'], ['MANUAL', 'A mano (' + cuenta('MANUAL') + ')']], est.pFiltro) + '</div>' +
+        '<div class="campo"><label for="f11pBus">Buscar</label><input class="entrada" id="f11pBus" autocomplete="off" value="' + esc(est.pBuscar) + '"></div>' +
+        '<label class="check chico" style="align-self:center"><input type="checkbox" id="f11pSolo"' + (est.pSolo ? ' checked' : '') + '><span>Solo los que cambian</span></label>' +
+        (aj ? '' : '<button type="button" class="btn btn-borde" data-f11-sleer style="align-self:flex-end">Volver a leer el sistema</button>') + '</div>' +
+        (!prods.length ? '<div class="tarjeta vacio">' + ico('store') + '<p>Todavía no hay productos en la tienda.</p></div>' :
+          !filas.length ? '<p class="nota">' + (est.pSolo ? (aj ? 'Escriba el % y elija qué precios ajustar.' : 'Todo está al día con el sistema.') : 'Ningún producto coincide.') + '</p>' :
+          '<div class="f11-scroll"><table class="f11-tabla"><thead><tr><th><input type="checkbox" data-f11-pall' + (marcados.length && marcados.length === filas.filter(x => x.cambia).length ? ' checked' : '') + '></th>' +
+          '<th>Producto</th>' + (aj ? '<th>Cómo sigue hoy</th>' : '<th>Cómo sigue</th>') + '<th>En la tienda</th><th>Nuevo</th></tr></thead><tbody>' +
+          filas.slice(0, 500).map(x => {
+            const t = x.t, id = String(t.id);
+            const sube = x.p && num(x.p.precio_unidad) > num(t.precio_unidad), baja = x.p && num(x.p.precio_unidad) < num(t.precio_unidad);
+            return '<tr><td>' + (x.cambia ? '<input type="checkbox" data-f11-pchk="' + esc(id) + '"' + (est.pQuitar.has(id) ? '' : ' checked') + '>' : '') + '</td>' +
+              '<td><b>' + esc(t.nombre) + '</b><small class="mono" style="display:block">' + esc(t.codigo) + '</small></td>' +
+              '<td>' + (aj ? esc(modoTxt(t.precio_modo || 'MANUAL', t.precio_origen)) + ((t.precio_modo || 'MANUAL') !== 'MANUAL' && x.cambia ? '<small class="f11-chip nue" style="display:block">pasará a "a mano"</small>' : '')
+                : '<select class="entrada chico" data-f11-pmodo="' + esc(id) + '">' + MODOS.map(m => '<option value="' + m[0] + '"' + (m[0] === x.r.modo ? ' selected' : '') + '>' + m[1] + '</option>').join('') + '</select>' +
+                  (x.r.modo !== 'MANUAL' ? '<small class="suave" style="display:block">' + esc(nombreOrigen(x.r.origen)) + '</small>' : '')) + '</td>' +
+              '<td><small>' + preciosTxt(t) + '</small></td>' +
+              '<td>' + (!x.p ? '<small class="f11-baja">' + (aj ? 'sin precio para ajustar' : 'sin precio' + (x.r && x.r.modo === 'SUGERIDO' ? ' / costo' : '') + ' en esa sucursal: no se toca') + '</small>'
+                : '<small><b>' + preciosTxt(x.p) + '</b></small>' + (sube ? ' <span class="f11-sube">▲</span>' : baja ? ' <span class="f11-baja">▼</span>' : '')) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' + (filas.length > 500 ? '<p class="nota">Se muestran 500 de ' + filas.length + ' (se actualizan todos los marcados).</p>' : '') +
+          '<div class="f11-pie"><span class="nota" style="margin:0">' + marcados.length + ' marcado(s)</span>' +
+          '<button type="button" class="btn btn-principal" data-f11-paplicar' + (marcados.length ? '' : ' disabled') + '>' +
+          (aj ? 'Aplicar ' + (Number(String(est.aPct).replace(',', '.')) > 0 ? '+' : '') + esc(est.aPct) + ' % a ' : 'Actualizar precios de ') + marcados.length + ' producto(s)</button></div>');
+    };
+    const cambioPrecios = el => {
+      if (el.name === 'f11pv') { est.pVista = el.value; est.pQuitar.clear(); pintarPrecios(); return true; }
+      if (el.id === 'f11pSuc') { est.pSuc = el.value; pintarPrecios(); return true; }
+      if (el.id === 'f11pTodos') {
+        if (!el.value) return true;
+        const filas = filasPrecios(true);
+        filas.forEach(x => est.pModo.set(String(x.t.id), el.value));
+        est.pQuitar.clear();
+        App.aviso(filas.length + ' producto(s) pasan a «' + (MODOS.find(m => m[0] === el.value) || [])[1] + '». Revise la vista previa y toque Actualizar.', 'info', 6);
+        pintarPrecios(); return true;
+      }
+      if (el.id === 'f11pFil') { est.pFiltro = el.value; pintarPrecios(); return true; }
+      if (el.id === 'f11pSolo') { est.pSolo = el.checked; pintarPrecios(); return true; }
+      if (el.id === 'f11aRed') { est.aRed = Number(el.value) || 1; pintarPrecios(); return true; }
+      if (el.dataset && el.dataset.f11Acampo) { const k = el.dataset.f11Acampo; est.aCampos = est.aCampos.filter(x => x !== k); if (el.checked) est.aCampos.push(k); pintarPrecios(); return true; }
+      if (el.dataset && el.dataset.f11Pmodo) { est.pModo.set(el.dataset.f11Pmodo, el.value); pintarPrecios(); return true; }
+      if (el.dataset && el.dataset.f11Pchk) { if (el.checked) est.pQuitar.delete(el.dataset.f11Pchk); else est.pQuitar.add(el.dataset.f11Pchk); pintarPrecios(); return true; }
+      if (el.dataset && el.dataset.f11Pall != null) { filasPrecios().forEach(x => { if (el.checked) est.pQuitar.delete(String(x.t.id)); else est.pQuitar.add(String(x.t.id)); }); pintarPrecios(); return true; }
+      return false;
+    };
+    const clicPrecios = async t => {
+      if (!t.closest('[data-f11-paplicar]') || est.pestana !== 'precios') return false;
+      if (sinRed()) { App.aviso('Necesita internet.', 'error'); return true; }
+      const filas = filasPrecios().filter(x => x.cambia && !est.pQuitar.has(String(x.t.id)));
+      if (!filas.length) return true;
+      const aj = est.pVista === 'AJUSTE';
+      const pct = Number(String(est.aPct).replace(',', '.'));
+      const pasan = filas.filter(x => aj && (x.t.precio_modo || 'MANUAL') !== 'MANUAL').length;
+      const ok = await App.confirmar(aj ? 'Ajuste de precios en %' : 'Actualizar precios desde el sistema',
+        aj ? 'Se aplica ' + (pct > 0 ? '+' : '') + fmt(pct) + ' % a ' + filas.length + ' producto(s) de la tienda, redondeado hacia arriba a ' + fmt(est.aRed) + ' Bs. ' +
+          (pasan ? pasan + ' dejarán de seguir a su sucursal (quedan "a mano"). ' : '') + 'No cambia nada del sistema.'
+          : 'Se actualizan los precios de ' + filas.length + ' producto(s) de la tienda con los del sistema (el servidor los vuelve a leer ahora). No cambia nada del sistema.',
+        aj ? 'Aplicar' : 'Actualizar', 'btn-principal');
+      if (!ok) return true;
+      let cambiados = 0, sinDato = 0;
+      try {
+        for (let i = 0; i < filas.length; i += 2000) {
+          const parte = filas.slice(i, i + 2000);
+          App.cargando('Actualizando precios… ' + Math.min(i + 2000, filas.length) + ' de ' + filas.length);
+          const r = aj ? await llamar({ tipo: 'ajuste', ids: parte.map(x => String(x.t.id)), pct: pct, redondeo: est.aRed, campos: est.aCampos }, 300)
+            : await llamar({ tipo: 'preciosTienda', items: parte.map(x => ({ id: String(x.t.id), modo: x.r.modo, origen: x.r.origen })) }, 300);
+          cambiados += r.cambiados || 0; sinDato += r.sin_dato || 0;
+        }
+        await traerTienda(true).catch(() => null);
+        est.pModo.clear();
+        App.aviso('Listo: ' + cambiados + ' producto(s) actualizados' + (sinDato ? '; ' + sinDato + ' sin precio en su sucursal (no se tocaron)' : '') + '.', 'ok', 7);
+      } catch (e) { App.aviso(await errorApi(e), 'error', 9); }
+      App.cargando(null);
+      est.pQuitar.clear();
+      pintarPrecios();
+      return true;
+    };
+
+    const pintar = () => { pintarCab(); pintarTabs(); if (est.pestana === 'tienda') pintarTienda(); else if (est.pestana === 'stock') pintarStock();
+      else if (est.pestana === 'precios') pintarPrecios(); else pintarEnviar(); };
     pintar();
 
     // ---------- Eventos ----------
@@ -566,6 +746,11 @@
     f.addEventListener('input', ev => {
       const el = ev.target;
       if (el.id === 'f11Bus') { est.buscar = el.value; clearTimeout(espera); espera = setTimeout(buscar, 80); return; }
+      if (el.id === 'f11pBus' || el.id === 'f11aPct') {
+        if (el.id === 'f11pBus') est.pBuscar = el.value; else est.aPct = el.value;
+        const idF = el.id;
+        clearTimeout(espera); espera = setTimeout(() => { pintarPrecios(); const i = $('#' + idF, f); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200); return;
+      }
       if (el.id === 'f11sBus') { est.sBuscar = el.value; clearTimeout(espera); espera = setTimeout(() => { pintarStock(); const i = $('#f11sBus', f); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 150); return; }
       if (el.id === 'f11tBus') { est.fBuscar = el.value; clearTimeout(espera); espera = setTimeout(() => { pintarTienda(); const i = $('#f11tBus', f); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 150); return; }
       if (el.dataset && el.dataset.f11C) {
@@ -575,7 +760,8 @@
         el.classList.toggle('f11-mal', v === null);
         if (v === null) return;
         l[el.dataset.f11C] = v;
-        if (el.dataset.f11C !== 'stock') { l.ed[el.dataset.f11C] = true; el.classList.add('f11-ed'); }
+        if (el.dataset.f11C !== 'stock') { l.ed[el.dataset.f11C] = true; el.classList.add('f11-ed'); if (el.dataset.f11C === 'precio_unidad') l.sugUsado = false;
+          const ch = $('[data-f11-modo="' + el.dataset.f11I + '"]', f); if (ch) ch.outerHTML = chipModo(l, Number(el.dataset.f11I)); }
       }
     });
     f.addEventListener('keydown', async ev => {
@@ -620,6 +806,7 @@
       }
       if (id === 'f11tEst') { est.fEstado = ev.target.value; pintarTienda(); }
       if (cambioStock(ev.target)) return;
+      if (cambioPrecios(ev.target)) return;
     });
     f.addEventListener('click', async ev => {
       const t = ev.target.closest ? ev.target : null;
@@ -648,15 +835,16 @@
       }
       if (t.closest('[data-f11-enviar]')) return enviar();
       const bs1 = t.closest('[data-f11-sug]');
-      if (bs1) { const l = est.lineas[Number(bs1.dataset.f11Sug)]; const sg = l && sugerido(l); if (sg) { l.precio_unidad = sg.v; l.ed.precio_unidad = true; pintarLineas(); } return; }
+      if (bs1) { const l = est.lineas[Number(bs1.dataset.f11Sug)]; const sg = l && sugerido(l); if (sg) { l.precio_unidad = sg.v; l.ed.precio_unidad = true; l.sugUsado = true; pintarLineas(); } return; }
       if (t.closest('[data-f11-sug-todos]')) {
         let n = 0;
-        est.lineas.forEach(l => { const sg = sugerido(l); if (sg && num(l.precio_unidad) !== sg.v) { l.precio_unidad = sg.v; l.ed.precio_unidad = true; n++; } });
+        est.lineas.forEach(l => { const sg = sugerido(l); if (sg && num(l.precio_unidad) !== sg.v) { l.precio_unidad = sg.v; l.ed.precio_unidad = true; l.sugUsado = true; n++; } });
         App.aviso(n ? 'Precio sugerido puesto en ' + n + ' producto(s)' : 'No hay cambios (o los productos no tienen costo).', n ? 'ok' : 'info', 4);
         pintarLineas(); return;
       }
       if (t.closest('[data-f11-reglas]')) { editarReglas(() => pintarLineas()); return; }
       if (await clicStock(t)) return;
+      if (await clicPrecios(t)) return;
       if (t.closest('[data-f11-recargar]')) {
         App.cargando('Leyendo la hoja de la tienda…');
         try { await Promise.all([traerTienda(true), traerPrecios(true)]); } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
@@ -700,8 +888,8 @@
       const ok = await App.confirmar('Enviar a la tienda', est.lineas.length + ' producto(s): ' + nuevos + ' nuevo(s) y ' + (est.lineas.length - nuevos) + ' para actualizar. ' +
         'Precios base de ' + (suc ? suc.nombre : 'la sucursal') + '. Los que estaban ocultos quedan visibles. No cambia nada del inventario ni de los precios de las sucursales.', 'Enviar', 'btn-principal');
       if (!ok) return;
-      const items = est.lineas.map(l => ({ producto_id: String(l.p.id), precio_unidad: l.precio_unidad, precio_mayor: l.precio_mayor,
-        cantidad_min_mayor: l.cantidad_min_mayor, precio_caja: l.precio_caja, stock: l.stock }));
+      const items = est.lineas.map(l => { const m = modoLinea(l); return { producto_id: String(l.p.id), precio_unidad: l.precio_unidad, precio_mayor: l.precio_mayor,
+        cantidad_min_mayor: l.cantidad_min_mayor, precio_caja: l.precio_caja, stock: l.stock, precio_modo: m.modo, precio_origen: m.origen }; });
       let n = 0, nue = 0, act = 0;
       try {
         for (let i = 0; i < items.length; i += LOTE) {
