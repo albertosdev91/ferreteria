@@ -29,7 +29,7 @@
   'use strict';
   if (!window.Catalogo || !window.F6 || !F6.util) { console.warn('fase11-tienda.js necesita fase5-productos.js y fase6 antes.'); return; }
 
-  const VERSION = '11.1.4';
+  const VERSION = '11.2.0';
   const R = App.ROLES;
   const AG = R.AG, ADM = R.ADM;
   const X = F6.util;
@@ -337,6 +337,7 @@
       $('#f11Cab', f).innerHTML =
         '<div class="f11-fuente">Precios de la tienda: <b>' + esc(nombreFuente()) + '</b>' +
         (esAG() ? ' <button type="button" class="btn btn-borde btn-chico" data-f11-fuente>Cambiar</button>' : '') +
+        ' <button type="button" class="btn btn-borde btn-chico" data-f11-apariencia title="Nombre, slogan, logo, colores, teléfono y dirección de la empresa">Copiar logo y colores de la empresa a la tienda</button>' +
         '<small class="suave" style="display:block">Todos los precios y costos salen solo de esta sucursal.</small></div>' +
         (precios.local ? '<span class="nota" style="margin:0">Precios tomados de este equipo (el servidor no tiene la 11.1.1).</span>' : '') +
         (r.url ? '<a class="btn btn-borde" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + ico('file') + 'Abrir la hoja de la tienda</a>' : '') +
@@ -838,6 +839,17 @@
         return;
       }
       if (t.closest('[data-f11-enviar]')) return enviar();
+      if (t.closest('[data-f11-apariencia]')) {
+        if (sinRed()) return App.aviso('Necesita internet.', 'error');
+        const ok = await App.confirmar('Apariencia de la tienda', 'Se copian a la tienda el nombre, slogan, logo, colores, teléfono y dirección de ' +
+          ((precios.fuente || {}).empresa || 'la empresa') + '. Lo demás de la configuración de la tienda (WhatsApp, tema, textos) no cambia.', 'Copiar', 'btn-principal');
+        if (!ok) return;
+        App.cargando('Copiando…');
+        try { await llamar({ tipo: 'apariencia' }, 60); App.aviso('Listo: la página de la tienda usará el logo y los colores de la empresa (en unos minutos).', 'ok', 6); }
+        catch (e) { App.aviso(await errorApi(e), 'error', 8); }
+        App.cargando(null);
+        return;
+      }
       if (t.closest('[data-f11-fuente]')) {
         elegirFuente(precios.fuente, () => { const b = $$('button', f).find(x => txt(x.textContent) === 'Cerrar'); if (b) b.click(); else f.remove(); abrir(); });
         return;
