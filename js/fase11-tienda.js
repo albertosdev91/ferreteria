@@ -7,8 +7,10 @@
  *
  *  Botón "Tienda virtual" en Catálogo general y en Productos de la sucursal:
  *   - ADMIN_GENERAL: siempre. ADMINISTRADOR: solo si el AG le dio el permiso (uno por empresa).
- *   - Pestaña "Enviar": elegir la sucursal de los precios, buscar y agregar productos (o escanear),
- *     editar precios (unidad / mayor + desde / caja) y escribir el stock a mano. Nada de esto cambia el sistema.
+ *   - Pestaña "Enviar": elegir la empresa y la sucursal de los precios, buscar y agregar productos (o escanear).
+ *     Cada producto llega con SUS precios (unidad / mayor + desde / caja): de la sucursal elegida; si ahí no está,
+ *     de la central o de otra sucursal de esa empresa (11.1.1). En cada producto, "Precios de:" deja elegir otra
+ *     sucursal (o lo que tiene hoy en la tienda). Los precios se editan y el stock se escribe a mano. Nada cambia el sistema.
  *   - Pestaña "En la tienda": lo que ya está en la hoja, con Ocultar / Mostrar y "Editar y reenviar".
  *  ADMIN_GENERAL: botón "Permisos tienda" (un Administrador por empresa) y enlace "Abrir la hoja".
  *  Todo necesita internet.
@@ -18,7 +20,7 @@
   'use strict';
   if (!window.Catalogo || !window.F6 || !F6.util) { console.warn('fase11-tienda.js necesita fase5-productos.js y fase6 antes.'); return; }
 
-  const VERSION = '11.1.0';
+  const VERSION = '11.1.1';
   const R = App.ROLES;
   const AG = R.AG, ADM = R.ADM;
   const X = F6.util;
@@ -72,6 +74,7 @@
       '.f11-chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:#eef0f5;color:#5a5f78;white-space:nowrap}' +
       '.f11-chip.vis{background:#d9f2e3;color:#17663a}.f11-chip.ocu{background:#fdeaea;color:#a12222}.f11-chip.nue{background:#e3ecff;color:#2346a0}' +
       '.f11-pie{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin-top:12px;padding-top:10px;border-top:1px solid var(--borde,#e3e5ec)}' +
+      '.f11-origen{display:flex;gap:6px;align-items:center;margin-top:4px}.f11-origen select{max-width:340px;font-size:12px;padding:2px 4px;height:auto}' +
       '.f11-scroll{overflow-x:auto}.f11-perm .dest-empresa{margin-top:10px}.f11-perm .checks{display:flex;flex-direction:column;gap:4px}';
     document.head.appendChild(s);
   })();
@@ -136,37 +139,87 @@
   }
   const enTienda = id => est.tienda && est.tienda.porId.get(String(id));
 
-  async function sucursalesPermitidas() {
-    const empresas = await Datos.listar('EMPRESAS', activo);
-    const nomEmp = id => { const e = empresas.find(x => mismo(x.id, id)); return e ? e.nombre : ''; };
-    let sucs = await Datos.listar('SUCURSALES', activo);
-    if (!esAG()) sucs = sucs.filter(s => mismo(s.empresa_id, Sesion.actual.empresa_id));
-    return sucs.map(s => ({ id: String(s.id), nombre: s.nombre, empresa: nomEmp(s.empresa_id), central: s.es_central === 'SI' }))
+  // ============================================================
+  //  PRECIOS DE LAS SUCURSALES (11.1.1)
+  //  Del servidor (acción tienda → precios): todas las sucursales que el usuario puede ver, aunque el equipo no las tenga.
+  //  Si el servidor todavía no tiene la 11.1.1, se usan los datos del equipo.
+  //  porProd: producto_id → [{ s: sucursal, precio_unidad, precio_mayor, cantidad_min_mayor, precio_caja }]
+  // ============================================================
+  const PRECIOS = ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'];
+  const num = v => { const x = Number(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) && x > 0 ? red(x, 3) : 0; };
+  let precios = null;      // { en, empresas, sucs, porProd }
+  window.addEventListener('datos-actualizados', () => { if (precios && precios.local) precios = null; });
+
+  async function traerPrecios(forzar) {
+    if (!forzar && precios && Date.now() - precios.en < 5 * 60000) return precios;
+    let empresas, sucs, filas;
+    let local = false;
+    try {
+      const r = await llamar({ tipo: 'precios' }, 120);
+      if (!r || !Array.isArray(r.filas)) throw new Error('sin precios');
+      empresas = r.empresas || [];
+      sucs = r.sucursales || [];
+      filas = r.filas.map(f => ({ s: sucs[f[0]], pid: String(f[1]), precio_unidad: f[2], precio_mayor: f[3], cantidad_min_mayor: f[4], precio_caja: f[5] })).filter(x => x.s);
+    } catch (e) {
+      if (e && e.codigo && e.codigo !== 'ACCION' && !/desconocid/i.test(e.message || '')) throw e;
+      local = true;                                   // servidor sin la 11.1.1: datos del equipo
+      empresas = (await Datos.listar('EMPRESAS', activo)).filter(x => esAG() || mismo(x.id, Sesion.actual.empresa_id)).map(x => ({ id: String(x.id), nombre: x.nombre }));
+      const ids = new Set(empresas.map(x => x.id));
+      sucs = (await Datos.listar('SUCURSALES', s => activo(s) && ids.has(String(s.empresa_id)))).map(s => ({ id: String(s.id), empresa_id: String(s.empresa_id), nombre: s.nombre, es_central: s.es_central === 'SI' ? 'SI' : 'NO' }));
+      const porId = new Map(sucs.map(s => [s.id, s]));
+      filas = (await Datos.listar('PRODUCTOS_SUCURSAL', x => activo(x) && porId.has(String(x.sucursal_id))))
+        .map(x => Object.assign({ s: porId.get(String(x.sucursal_id)), pid: String(x.producto_id) }, PRECIOS.reduce((o, c) => { o[c] = num(x[c]); return o; }, {})));
+    }
+    const nomEmp = new Map(empresas.map(e => [String(e.id), e.nombre]));
+    sucs = sucs.map(s => Object.assign({}, s, { empresa: nomEmp.get(String(s.empresa_id)) || '', central: s.es_central === 'SI' }))
       .sort((a, b) => txt(a.empresa).localeCompare(txt(b.empresa), 'es') || (b.central - a.central) || txt(a.nombre).localeCompare(txt(b.nombre), 'es'));
-  }
-
-  /** Precios de la sucursal elegida para un producto (de PRODUCTOS_SUCURSAL en el equipo). */
-  let psCache = { suc: '', mapa: new Map() };
-  async function preciosSucursal(sucId) {
-    if (psCache.suc === sucId) return psCache.mapa;
-    const filas = await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, sucId) && activo(x));
-    psCache = { suc: sucId, mapa: new Map(filas.map(x => [String(x.producto_id), x])) };
-    return psCache.mapa;
-  }
-  window.addEventListener('datos-actualizados', () => { psCache = { suc: '', mapa: new Map() }; });
-
-  /** Línea nueva: precios de la sucursal; stock = el que ya tiene en la tienda (si está). */
-  async function lineaDe(p, desdeTienda) {
-    const ps = (await preciosSucursal(est.sucursalId)).get(String(p.id));
-    const t = enTienda(p.id);
-    const l = { p: p, asignado: !!ps, ed: {} };
-    const base = desdeTienda && t ? t : ps || {};
-    ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'].forEach(c => {
-      const v = n0(base[c]);
-      l[c] = v > 0 ? v : '';
-      if (desdeTienda && t) l.ed[c] = true;          // vienen de la tienda: no se cambian al elegir otra sucursal
+    const orden = new Map(sucs.map((s, i) => [s.id, i]));
+    const porProd = new Map();
+    filas.forEach(x => {
+      x.s = sucs[orden.get(String(x.s.id))];
+      if (!porProd.has(x.pid)) porProd.set(x.pid, []);
+      porProd.get(x.pid).push(x);
     });
-    l.stock = t && t.stock !== '' && t.stock != null ? n0(t.stock) : '';
+    porProd.forEach(l => l.sort((a, b) => orden.get(a.s.id) - orden.get(b.s.id)));
+    precios = { en: Date.now(), local: local, empresas: empresas, sucs: sucs, porProd: porProd };
+    return precios;
+  }
+  const tienePrecio = x => x && (x.precio_unidad > 0 || x.precio_mayor > 0 || x.precio_caja > 0);
+  const opcionesDe = pid => (precios && precios.porProd.get(String(pid))) || [];
+  /**
+   * ¿De qué sucursal se toman los precios de un producto?
+   * 1) la sucursal elegida arriba; 2) la central de esa empresa; 3) otra sucursal de esa empresa; 4) otra empresa (solo AG).
+   * Siempre prefiere una con algún precio.
+   */
+  function elegirOrigen(pid) {
+    const ops = opcionesDe(pid);
+    const suc = precios.sucs.find(s => s.id === est.sucursalId);
+    const emp = suc ? suc.empresa_id : '';
+    const pasos = [x => x.s.id === est.sucursalId, x => x.s.empresa_id === emp && x.s.central, x => x.s.empresa_id === emp, () => true];
+    for (const paso of pasos) { const x = ops.find(y => paso(y) && tienePrecio(y)); if (x) return x; }
+    return ops.find(x => x.s.id === est.sucursalId) || null;
+  }
+  const nombreSuc = s => (esAG() && precios.empresas.length > 1 ? s.empresa + ' · ' : '') + s.nombre;
+  function textoPrecio(x) {
+    const p = [];
+    if (num(x.precio_unidad) > 0) p.push('Unidad ' + bs(x.precio_unidad));
+    if (num(x.precio_mayor) > 0) p.push('Mayor ' + bs(x.precio_mayor) + (num(x.cantidad_min_mayor) > 0 ? ' desde ' + fmt(x.cantidad_min_mayor) : ''));
+    if (num(x.precio_caja) > 0) p.push('Caja ' + bs(x.precio_caja));
+    return p.join(' · ');
+  }
+  const resumenPrecio = x => esc(textoPrecio(x));
+  function ponerPrecios(l, x) {
+    PRECIOS.forEach(c => { l[c] = x && num(x[c]) > 0 ? num(x[c]) : ''; });
+    l.ed = {};
+  }
+
+  /** Línea nueva: precios de la sucursal (o de otra de la empresa); stock = el que ya tiene en la tienda (si está). */
+  async function lineaDe(p, desdeTienda) {
+    const t = enTienda(p.id);
+    const l = { p: p, ed: {} };
+    if (desdeTienda && t) { ponerPrecios(l, t); l.origen = 'TIENDA'; }
+    else { const x = elegirOrigen(p.id); ponerPrecios(l, x); l.origen = x ? x.s.id : ''; }
+    l.stock = t && t.stock !== '' && t.stock != null ? num(t.stock) || 0 : '';
     return l;
   }
 
@@ -181,16 +234,23 @@
   async function abrir() {
     if (!puede()) return App.aviso('No tiene permiso para la tienda virtual. Pídalo al Administrador general.', 'info', 6);
     if (sinRed()) return App.aviso('La tienda virtual necesita internet.', 'error');
-    App.cargando('Revisando la hoja de la tienda…');
-    try { await traerTienda(true); }
+    App.cargando('Revisando la hoja de la tienda y los precios…');
+    try { await Promise.all([traerTienda(true), traerPrecios()]); }
     catch (e) { App.cargando(null); return App.aviso(await errorApi(e), 'error', 9); }
     App.cargando(null);
-    const sucs = await sucursalesPermitidas();
+    const sucs = precios.sucs;
     if (!sucs.length) return App.aviso('No hay sucursales activas para tomar los precios.', 'error');
     if (!sucs.some(s => s.id === est.sucursalId)) {
       const act = App.contexto && App.contexto.sucursal ? String(App.contexto.sucursal.id) : '';
       est.sucursalId = sucs.some(s => s.id === act) ? act : sucs[0].id;
     }
+    const empDe = id => { const s = sucs.find(x => x.id === id); return s ? s.empresa_id : ''; };
+    est.empresaId = empDe(est.sucursalId);
+    // Al cambiar empresa o sucursal: las líneas sin precios escritos a mano toman los de la nueva
+    const reelegir = () => est.lineas.forEach(l => {
+      if (l.origen === 'TIENDA' || Object.keys(l.ed).length) return;
+      const x = elegirOrigen(l.p.id); ponerPrecios(l, x); l.origen = x ? x.s.id : '';
+    });
     const c = await Catalogo.cargar();
     const mini = p => '<span class="mini"><img src="' + esc(Catalogo.imagen(p, c)) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + esc(Catalogo.SIN_IMAGEN) + '\'"></span>';
     const marca = p => { const n = c.nombreMarca(p.marca_id); return n ? ' <span class="bp-marca">' + esc(n) + '</span>' : ''; };
@@ -204,9 +264,12 @@
 
     const pintarCab = () => {
       const r = est.tienda.r;
+      const emps = precios.empresas.filter(e => sucs.some(s => s.empresa_id === e.id));
       $('#f11Cab', f).innerHTML =
+        (emps.length > 1 ? '<div class="campo"><label for="f11Emp">Precios de la empresa</label>' + lista('f11Emp', emps.map(e => [e.id, e.nombre]), est.empresaId) + '</div>' : '') +
         '<div class="campo"><label for="f11Suc">Precios de la sucursal</label>' +
-        lista('f11Suc', sucs.map(s => [s.id, (esAG() ? s.empresa + ' · ' : '') + s.nombre + (s.central ? ' (central)' : '')]), est.sucursalId) + '</div>' +
+        lista('f11Suc', sucs.filter(s => s.empresa_id === est.empresaId).map(s => [s.id, s.nombre + (s.central ? ' (central)' : '')]), est.sucursalId) + '</div>' +
+        (precios.local ? '<span class="nota" style="margin:0">Precios tomados de este equipo (el servidor no tiene la 11.1.1).</span>' : '') +
         (r.url ? '<a class="btn btn-borde" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + ico('file') + 'Abrir la hoja de la tienda</a>' : '') +
         (!r.existe ? '<span class="nota" style="margin:0">La hoja de la tienda se crea sola en Drive (APP-WEB/TIENDA) con el primer envío.</span>' : '');
     };
@@ -233,8 +296,10 @@
     const tarjeta = p => {
       const ya = est.lineas.some(l => mismo(l.p.id, p.id));
       const t = enTienda(p.id);
+      const x = elegirOrigen(p.id);
       return '<button type="button" data-f11-p="' + esc(p.id) + '" class="' + (ya ? 'ya' : '') + '">' + mini(p) +
         '<span style="min-width:0"><b>' + esc(p.nombre) + '</b><small><span class="mono">' + esc(p.codigo) + '</span>' + marca(p) + '</small>' +
+        '<small>' + (tienePrecio(x) ? resumenPrecio(x) + (x.s.id !== est.sucursalId ? ' <span class="suave">(' + esc(nombreSuc(x.s)) + ')</span>' : '') : '<span class="suave">Sin precio en ' + (esAG() ? 'las empresas' : 'su empresa') + '</span>') + '</small>' +
         (t ? '<small><span class="f11-chip ' + (t.estado === 'OCULTO' ? 'ocu">Oculto' : 'vis">En la tienda') + '</span></small>' : '') +
         '</span><em>' + (ya ? '✓' : '+') + '</em></button>';
     };
@@ -257,6 +322,20 @@
       return '<td class="n"><input class="entrada chico' + (l.ed[c] ? ' f11-ed' : '') + '" data-f11-i="' + i + '" data-f11-c="' + c + '" inputmode="decimal" value="' + esc(vNum(v)) + '"' +
         (c === 'stock' ? ' placeholder="—"' : '') + '></td>';
     };
+    /** "Precios de:" en cada producto: cualquier sucursal donde está asignado (o lo que tiene en la tienda). */
+    const selOrigen = (l, i, suc) => {
+      const ops = opcionesDe(l.p.id);
+      const t = enTienda(l.p.id);
+      const o = ops.map(x => [x.s.id, nombreSuc(x.s) + (x.s.central ? ' (central)' : '') + ': ' + (tienePrecio(x) ? textoPrecio(x) : 'sin precio')]);
+      if (t) o.unshift(['TIENDA', 'Lo que tiene hoy en la tienda']);
+      if (!o.length) return '<small class="f11-chip ocu">No está asignado en ninguna sucursal: escriba los precios</small>';
+      const aviso = l.origen && l.origen !== 'TIENDA' && l.origen !== est.sucursalId
+        ? '<small class="f11-chip nue">No está en ' + esc(suc ? suc.nombre : 'la sucursal elegida') + ': precios de otra sucursal</small>' : '';
+      const opts = (l.origen ? [] : [['', '— elegir —']]).concat(o);
+      return '<label class="f11-origen"><small>Precios de:</small> <select class="entrada chico" data-f11-origen="' + i + '">' +
+        opts.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === (l.origen || '') ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select></label>' + aviso +
+        (Object.keys(l.ed).length ? '<small class="suave">Con cambios a mano.</small>' : '');
+    };
     const pintarLineas = () => {
       const cont = $('#f11Lin', f);
       if (!cont) return;
@@ -275,11 +354,12 @@
           return '<tr><td><div class="f11-prod">' + mini(p) + '<span style="min-width:0"><b>' + esc(p.nombre) + '</b>' +
             '<small><span class="mono">' + esc(p.codigo) + '</span>' + marca(p) + (upc > 1 ? ' · caja de ' + fmt(upc) : '') + '</small>' +
             '<small>' + (t ? '<span class="f11-chip ' + (t.estado === 'OCULTO' ? 'ocu">Oculto (al enviar se muestra)' : 'vis">Ya está: se actualiza') + '</span>' : '<span class="f11-chip nue">Nuevo en la tienda</span>') +
-            (l.asignado ? '' : ' <span class="f11-chip ocu">No asignado en ' + esc(suc ? suc.nombre : 'la sucursal') + '</span>') + '</small></span></div></td>' +
+            '</small>' + selOrigen(l, i, suc) + '</span></div></td>' +
             CAMPOS.map(c => celda(l, c, i)).join('') +
             '<td><button type="button" class="btn btn-icono btn-chico" data-f11-quitar="' + i + '" title="Quitar de la lista">✕</button></td></tr>';
         }).join('') + '</tbody></table></div>' +
-        '<p class="nota">Amarillo = precio cambiado a mano o traído de la tienda (no se cambia al elegir otra sucursal). ' +
+        '<p class="nota"><b>Precios de:</b> en cada producto elija de qué sucursal (o empresa) se copian los precios; después los puede cambiar. ' +
+        'Amarillo = cambiado a mano (no se pierde al elegir otra empresa o sucursal arriba). ' +
         '<b>P. caja</b> es el total de la caja cerrada. <b>Stock tienda</b> vacío = la tienda mostrará "consultar".</p>' +
         '<div class="f11-pie"><button type="button" class="btn btn-borde" data-f11-vaciar>Vaciar la lista</button>' +
         '<button type="button" class="btn btn-principal" data-f11-enviar>' + ico('store') + 'Enviar ' + est.lineas.length + ' producto(s) a la tienda</button></div>';
@@ -351,19 +431,29 @@
     });
     f.addEventListener('change', async ev => {
       const id = ev.target.id;
-      if (id === 'f11Suc') {
-        est.sucursalId = ev.target.value;
-        const mapa = await preciosSucursal(est.sucursalId);
-        est.lineas.forEach(l => {
-          const ps = mapa.get(String(l.p.id));
-          l.asignado = !!ps;
-          ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'].forEach(c => {
-            if (l.ed[c]) return;
-            const v = n0(ps && ps[c]);
-            l[c] = v > 0 ? v : '';
-          });
-        });
-        if (est.pestana === 'enviar') pintarLineas();
+      if (id === 'f11Emp' || id === 'f11Suc') {
+        if (id === 'f11Emp') {
+          est.empresaId = ev.target.value;
+          const ss = sucs.filter(s => s.empresa_id === est.empresaId);
+          est.sucursalId = (ss.find(s => s.central) || ss[0] || {}).id || '';
+          pintarCab();
+        } else est.sucursalId = ev.target.value;
+        reelegir();
+        if (est.pestana === 'enviar') { pintarLineas(); if (txt(est.buscar)) buscar(); }
+        return;
+      }
+      if (ev.target.dataset && ev.target.dataset.f11Origen != null) {
+        const l = est.lineas[Number(ev.target.dataset.f11Origen)];
+        if (!l) return;
+        const v = ev.target.value;
+        if (Object.keys(l.ed).length && !(await App.confirmar('Cambiar los precios', 'Los precios que escribió a mano en «' + l.p.nombre + '» se reemplazan por los de la opción elegida.', 'Cambiar', 'btn-principal'))) {
+          ev.target.value = l.origen || ''; return;
+        }
+        if (v === 'TIENDA') ponerPrecios(l, enTienda(l.p.id));
+        else ponerPrecios(l, opcionesDe(l.p.id).find(x => x.s.id === v));
+        l.origen = v;
+        pintarLineas();
+        return;
       }
       if (id === 'f11tEst') { est.fEstado = ev.target.value; pintarTienda(); }
     });
@@ -395,7 +485,7 @@
       if (t.closest('[data-f11-enviar]')) return enviar();
       if (t.closest('[data-f11-recargar]')) {
         App.cargando('Leyendo la hoja de la tienda…');
-        try { await traerTienda(true); } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
+        try { await Promise.all([traerTienda(true), traerPrecios(true)]); } catch (e) { App.aviso(await errorApi(e), 'error', 8); }
         App.cargando(null); pintar(); return;
       }
       const re = t.closest('[data-f11-reenviar]');
