@@ -1,0 +1,330 @@
+/**
+ * ============================================================
+ *  TIENDA VIRTUAL — página pública (Fase 11.2)
+ * ============================================================
+ *  Lee SOLO de Tienda.gs (window.TIENDA.API_URL). No conoce al sistema.
+ *  - Productos visibles, búsqueda (palabras en cualquier orden, sin tildes; marca, código), categorías, marca, "solo con stock".
+ *  - Portada: destacados, nuevo stock y todos (orden en CONFIG "secciones"). Agotados al final con "Consultar por WhatsApp".
+ *  - Precio: solo por unidad. Aviso de precios por mayor y caja cerrada → consultar por WhatsApp.
+ *  - Pedido (carrito) guardado en este equipo → se envía por WhatsApp.
+ *  - Enlace directo a un producto: #p=<código>.
+ * ============================================================
+ */
+(function () {
+  'use strict';
+  const VERSION = '11.2.0';
+  const $ = (s, el) => (el || document).querySelector(s);
+  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const leer = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento */ } };
+  const SIN_IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#f1f3f5"/><path d="M30 66l14-18 10 12 8-9 12 15z" fill="#c5ccd4"/><circle cx="62" cy="38" r="6" fill="#c5ccd4"/></svg>');
+
+  let D = null;              // { config, productos }
+  let cfg = {};
+  const f = { q: '', cat: '', marca: '', soloDisp: false };
+  let carrito = leer('tienda_carrito', []);        // [{ id, cant }]
+
+  const dinero = v => (cfg.moneda || 'Bs') + ' ' + Number(v).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const prodPorId = id => D && D.productos.find(p => p.id === id);
+  const wa = texto => 'https://wa.me/' + (cfg.whatsapp || '') + '?text=' + encodeURIComponent(texto);
+  const disponible = p => p.disp !== 'AGOTADO';
+
+  // ============================================================
+  //  DATOS
+  // ============================================================
+  async function cargar() {
+    const guardado = leer('tienda_datos', null);
+    if (guardado && guardado.productos) { usar(guardado); pintarTodo(); }
+    const url = window.TIENDA && TIENDA.API_URL;
+    if (!url || /PEGUE_AQUI/.test(url)) { if (!guardado) $('#secciones').innerHTML = '<p class="vacio">Falta configurar la dirección de la tienda (js/config.js).</p>'; return; }
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      const j = await r.json();
+      if (!j || !j.ok) throw new Error(j && j.error || 'Sin datos');
+      guardar('tienda_datos', j);
+      usar(j);
+      pintarTodo();
+    } catch (e) {
+      if (!guardado) $('#secciones').innerHTML = '<p class="vacio">No se pudo cargar la tienda. Revise su conexión y vuelva a abrir la página.</p>';
+    }
+  }
+  function usar(j) {
+    D = j;
+    cfg = j.config || {};
+    D.productos.forEach(p => { p._b = norm([p.n, p.m, p.c, p.cat, p.sub, p.usos].join(' ')); });
+    carrito = carrito.filter(x => prodPorId(x.id) && disponible(prodPorId(x.id)));
+    guardar('tienda_carrito', carrito);
+  }
+
+  // ============================================================
+  //  APARIENCIA
+  // ============================================================
+  function luminancia(hex) {
+    const n = parseInt(String(hex).slice(1), 16);
+    const c = [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); });
+    return .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+  }
+  function aplicarApariencia() {
+    document.body.className = 'tema-' + (cfg.tema || 'clasico');
+    const r = document.documentElement.style;
+    r.setProperty('--c1', cfg.color_principal || '#0f132e');
+    r.setProperty('--c2', cfg.color_secundario || '#f39c12');
+    r.setProperty('--c1-txt', luminancia(cfg.color_principal || '#0f132e') > .45 ? '#1d2733' : '#ffffff');
+    const tc = $('meta[name="theme-color"]'); if (tc) tc.content = cfg.color_principal || '#0f132e';
+    document.title = cfg.nombre_tienda || 'Tienda';
+    $('#nombre').textContent = cfg.nombre_tienda || 'Tienda';
+    $('#slogan').textContent = cfg.slogan || '';
+    const logo = $('#logo');
+    if (cfg.logo) { logo.src = cfg.logo; logo.hidden = false; logo.onerror = () => { logo.hidden = true; }; } else logo.hidden = true;
+    // Portada
+    const port = $('#portada');
+    if (cfg.banner_texto || cfg.banner_imagen) {
+      port.hidden = false;
+      port.innerHTML = (cfg.banner_imagen ? '<img src="' + esc(cfg.banner_imagen) + '" alt="">' : '') + (cfg.banner_texto ? '<h1>' + esc(cfg.banner_texto) + '</h1>' : '');
+    } else port.hidden = true;
+    // Mayoristas
+    const may = $('#mayoristas');
+    may.hidden = !cfg.texto_mayoristas;
+    $('#textoMayoristas').textContent = cfg.texto_mayoristas || '';
+    $('#waMayoristas').href = wa('Hola, tengo un negocio (ferretería / empresa / reventa). Quiero conocer sus precios por mayor y por caja cerrada.');
+    // Pie
+    $('#pie').innerHTML = '<div class="pie-in"><div><b>' + esc(cfg.nombre_tienda || '') + '</b>' + (cfg.direccion ? esc(cfg.direccion) : '') + '</div>' +
+      (cfg.horario ? '<div><b>Horario</b>' + esc(cfg.horario) + '</div>' : '') +
+      '<div><b>Pedidos</b><a href="' + esc(wa('Hola, tengo una consulta.')) + '" target="_blank" rel="noopener">WhatsApp ' + esc(cfg.whatsapp ? '+' + cfg.whatsapp : '') + '</a>' +
+      (cfg.telefono ? '<br>Teléfono ' + esc(cfg.telefono) : '') + '</div></div>';
+  }
+
+  // ============================================================
+  //  LISTADO
+  // ============================================================
+  function filtrar(lista) {
+    const palabras = norm(f.q).split(/\s+/).filter(Boolean);
+    return lista.filter(p => (!f.cat || p.cat === f.cat) && (!f.marca || p.m === f.marca) && (!f.soloDisp || disponible(p)) &&
+      palabras.every(w => p._b.indexOf(w) >= 0));
+  }
+  const conAgotadosAlFinal = l => l.filter(disponible).concat(l.filter(p => !disponible(p)));
+  const chipEstado = p => p.disp === 'AGOTADO' ? '<span class="chip no">Agotado</span>' : p.disp === 'POCAS' ? '<span class="chip poco">Pocas unidades</span>'
+    : p.disp === 'DISPONIBLE' ? '<span class="chip ok">Disponible</span>' : '';
+  const precioTag = p => p.p > 0 ? '<span class="tag">' + esc(dinero(p.p)) + (p.u ? '<small>c/u</small>' : '') + '</span>' : '<span class="tag consultar">Consultar precio</span>';
+
+  function tarjeta(p) {
+    const ag = !disponible(p);
+    return '<article class="prod' + (ag ? ' agotado' : '') + '" data-p="' + esc(p.id) + '" tabindex="0" aria-label="' + esc(p.n) + '">' +
+      '<div class="foto"><img src="' + esc(p.img || SIN_IMG) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"></div>' +
+      '<div class="estado">' + (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
+      '<div class="info">' + (p.m ? '<span class="m">' + esc(p.m) + '</span>' : '') + '<span class="n">' + esc(p.n) + '</span>' +
+      (p.may || p.caja ? '<span class="mayor">Hay precio ' + (p.may && p.caja ? '<b>por mayor</b> y <b>por caja</b>' : p.may ? '<b>por mayor</b>' : '<b>por caja cerrada</b>') + '</span>' : '') +
+      '<div class="abajo">' + precioTag(p) +
+      (ag ? '<a class="agregar wa" href="' + esc(wa('Hola, quiero consultar por: ' + p.n + ' (' + p.c + '). Figura agotado.')) + '" target="_blank" rel="noopener" data-no-abrir>Consultar</a>'
+        : '<button type="button" class="agregar" data-agregar="' + esc(p.id) + '" aria-label="Agregar ' + esc(p.n) + ' a mi pedido">+</button>') +
+      '</div></div></article>';
+  }
+  function seccion(titulo, lista, extra) {
+    if (!lista.length) return '';
+    return '<section class="seccion"><h2>' + esc(titulo) + (extra ? '<small>' + esc(extra) + '</small>' : '') + '</h2><div class="grilla">' + lista.map(tarjeta).join('') + '</div></section>';
+  }
+  function pintarCategorias() {
+    const cats = Array.from(new Set(D.productos.map(p => p.cat).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+    $('#categorias').innerHTML = '<button type="button" data-cat="" aria-pressed="' + (!f.cat) + '">Todo</button>' +
+      cats.map(c => '<button type="button" data-cat="' + esc(c) + '" aria-pressed="' + (f.cat === c) + '">' + esc(c) + '</button>').join('');
+    const marcas = Array.from(new Set(D.productos.map(p => p.m).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+    $('#marca').innerHTML = '<option value="">Todas</option>' + marcas.map(m => '<option' + (f.marca === m ? ' selected' : '') + '>' + esc(m) + '</option>').join('');
+  }
+  function pintarListado() {
+    if (!D) return;
+    const filtrando = f.q || f.cat || f.marca || f.soloDisp;
+    $('#filtros').hidden = !D.productos.length;
+    $('#limpiar').hidden = !filtrando;
+    $('#portada').hidden = !!filtrando || !(cfg.banner_texto || cfg.banner_imagen);
+    let html = '';
+    if (!D.productos.length) html = '<p class="vacio">Todavía no hay productos en la tienda.</p>';
+    else if (filtrando) {
+      const r = conAgotadosAlFinal(filtrar(D.productos));
+      html = r.length ? seccion(f.q ? 'Resultados' : (f.cat || 'Productos'), r, r.length + (r.length === 1 ? ' producto' : ' productos'))
+        : '<p class="vacio">No encontramos productos con esa búsqueda. Pruebe con otra palabra o <a class="enlace" href="' + esc(wa('Hola, busco: ' + f.q)) + '" target="_blank" rel="noopener">pregúntenos por WhatsApp</a>.</p>';
+    } else {
+      String(cfg.secciones || 'destacados,nuevo_stock,todos').split(',').map(s => s.trim()).forEach(s => {
+        if (s === 'destacados') html += seccion('Destacados', D.productos.filter(p => p.dest && disponible(p)));
+        if (s === 'nuevo_stock') html += seccion('Llegó nuevo stock', D.productos.filter(p => p.nuevo));
+        if (s === 'todos') html += seccion('Todos los productos', conAgotadosAlFinal(D.productos), D.productos.length + ' productos');
+      });
+    }
+    $('#secciones').innerHTML = html;
+  }
+  function pintarTodo() { aplicarApariencia(); pintarCategorias(); pintarListado(); pintarCuenta(); abrirDesdeHash(); }
+
+  // ============================================================
+  //  FICHA DEL PRODUCTO
+  // ============================================================
+  function lineasTexto(t) { return String(t || '').split(/\r?\n|;/).map(x => x.replace(/^[-•*\s]+/, '').trim()).filter(Boolean); }
+  function abrirFicha(id, sinHash) {
+    const p = prodPorId(id);
+    const dlg = $('#ficha');
+    if (!p) return;
+    const imgs = [p.img].concat(p.imgs || []).filter(Boolean);
+    const ag = !disponible(p);
+    const desde = p.mayDesde || Number(cfg.mayor_desde) || 3;
+    const car = lineasTexto(p.car);
+    dlg.innerHTML = '<button class="cerrar" type="button" data-cerrar aria-label="Cerrar">×</button><div class="ficha-in">' +
+      '<div class="galeria"><div class="grande"><img id="fImg" src="' + esc(imgs[0] || SIN_IMG) + '" alt="' + esc(p.n) + '" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"></div>' +
+      (imgs.length > 1 ? '<div class="miniaturas">' + imgs.map((u, i) => '<button type="button" data-img="' + esc(u) + '" aria-current="' + (i === 0) + '" aria-label="Ver imagen ' + (i + 1) + '"><img src="' + esc(u) + '" alt="" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"></button>').join('') + '</div>' : '') + '</div>' +
+      '<div class="datos">' + (p.m ? '<p class="sub">' + esc(p.m) + (p.c ? ' · Código ' + esc(p.c) : '') + '</p>' : (p.c ? '<p class="sub">Código ' + esc(p.c) + '</p>' : '')) +
+      '<h2>' + esc(p.n) + '</h2>' +
+      '<div class="precio-fila">' + precioTag(p) + (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
+      (p.u || p.upp || p.upc ? '<p class="sub">Se vende por ' + esc(String(p.u || 'unidad').toLowerCase()) + (p.upp ? ' · paquete de ' + p.upp : '') + (p.upc ? ' · caja cerrada de ' + p.upc : '') + '</p>' : '') +
+      (p.may || p.caja ? '<div class="caja-mayor">' +
+        (p.may ? '<p><b>Precio por mayor</b> desde ' + desde + ' unidades: más bajo que el precio por unidad.</p>' : '') +
+        (p.caja ? '<p><b>Precio por caja cerrada</b>' + (p.upc ? ' (' + p.upc + ' unidades)' : '') + ': el más conveniente.</p>' : '') +
+        '<p>Si tiene ferretería, empresa o negocio, o revende, consúltenos.</p>' +
+        '<a class="btn-wa" target="_blank" rel="noopener" href="' + esc(wa('Hola, quiero el precio por mayor / por caja cerrada de: ' + p.n + ' (' + p.c + ').')) + '">Consultar precio por mayor</a></div>' : '') +
+      (p.d ? '<p>' + esc(p.d) + '</p>' : '') +
+      (car.length ? '<div><b>Características</b><ul>' + car.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '') +
+      (p.usos ? '<div><b>Ideal para</b><div class="usos">' + p.usos.split(',').map(x => '<span>' + esc(x.trim()) + '</span>').join('') + '</div></div>' : '') +
+      (p.ficha ? '<p><a class="enlace" href="' + esc(p.ficha) + '" target="_blank" rel="noopener">Ver ficha técnica</a></p>' : '') +
+      (ag ? '<a class="btn-wa" target="_blank" rel="noopener" href="' + esc(wa('Hola, quiero consultar por: ' + p.n + ' (' + p.c + '). Figura agotado.')) + '">Consultar por WhatsApp</a>'
+        : '<div class="precio-fila"><div class="cantidad"><button type="button" data-menos aria-label="Menos">−</button><input id="fCant" type="number" min="1" value="1" aria-label="Cantidad"><button type="button" data-mas aria-label="Más">+</button></div>' +
+          '<button type="button" class="btn-principal" data-agregar-ficha="' + esc(p.id) + '">Agregar a mi pedido</button></div>') +
+      '</div></div>';
+    if (!dlg.open) { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); }
+    if (!sinHash && location.hash !== '#p=' + encodeURIComponent(p.c || p.id)) history.replaceState(null, '', '#p=' + encodeURIComponent(p.c || p.id));
+  }
+  function cerrarFicha() {
+    const dlg = $('#ficha');
+    if (dlg.open) { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+    if (/^#p=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+  }
+  function abrirDesdeHash() {
+    const m = /^#p=(.+)$/.exec(location.hash);
+    if (!m || !D) return;
+    const k = decodeURIComponent(m[1]);
+    const p = D.productos.find(x => x.c === k || x.id === k);
+    if (p) abrirFicha(p.id, true);
+  }
+
+  // ============================================================
+  //  PEDIDO (CARRITO)
+  // ============================================================
+  function agregar(id, cant) {
+    const p = prodPorId(id);
+    if (!p || !disponible(p)) return;
+    cant = Math.max(1, Math.floor(Number(cant) || 1));
+    const ya = carrito.find(x => x.id === id);
+    if (ya) ya.cant += cant; else carrito.push({ id: id, cant: cant });
+    guardar('tienda_carrito', carrito);
+    pintarCuenta();
+    avisar('Agregado: ' + p.n);
+  }
+  function pintarCuenta() {
+    const n = carrito.reduce((t, x) => t + x.cant, 0);
+    const b = $('#cuenta');
+    b.hidden = !n; b.textContent = String(n);
+    if (!$('#carrito').hidden) pintarCarrito();
+  }
+  function total() { return carrito.reduce((t, x) => { const p = prodPorId(x.id); return t + (p && p.p > 0 ? p.p * x.cant : 0); }, 0); }
+  function pintarCarrito() {
+    const c = $('#carrito');
+    const sinPrecio = carrito.some(x => { const p = prodPorId(x.id); return p && !(p.p > 0); });
+    const datos = leer('tienda_cliente', { nombre: '', nota: '' });
+    c.innerHTML = '<header><h2>Mi pedido</h2><button class="cerrar" type="button" data-cerrar-carrito aria-label="Cerrar">×</button></header>' +
+      (!carrito.length ? '<div class="lineas"><p class="vacio">Su pedido está vacío. Toque + en un producto para agregarlo.</p></div>' :
+        '<div class="lineas">' + carrito.map(x => {
+          const p = prodPorId(x.id);
+          return '<div class="linea"><img src="' + esc(p.img || SIN_IMG) + '" alt="" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"><div><div class="n">' + esc(p.n) + '</div>' +
+            '<div class="p">' + (p.p > 0 ? esc(dinero(p.p)) + ' c/u · ' + esc(dinero(p.p * x.cant)) : 'Precio a consultar') + '</div></div>' +
+            '<div class="derecha"><div class="cantidad"><button type="button" data-c-menos="' + esc(p.id) + '" aria-label="Menos">−</button>' +
+            '<input type="number" min="1" value="' + x.cant + '" data-c-cant="' + esc(p.id) + '" aria-label="Cantidad"><button type="button" data-c-mas="' + esc(p.id) + '" aria-label="Más">+</button></div>' +
+            '<button type="button" class="quitar" data-c-quitar="' + esc(p.id) + '">Quitar</button></div></div>';
+        }).join('') + '</div>' +
+        '<footer><div class="total"><span>Total</span><span>' + esc(dinero(total())) + '</span></div>' +
+        '<p class="nota">Precio por unidad' + (sinPrecio ? ' (algunos productos son a consultar)' : '') + '. Si compra por mayor (desde ' + esc(cfg.mayor_desde || 3) +
+        ' unidades) o por caja cerrada, le confirmamos un precio más bajo por WhatsApp.</p>' +
+        '<label>Su nombre<input type="text" id="cNombre" autocomplete="name" value="' + esc(datos.nombre) + '"></label>' +
+        '<label>Nota (opcional)<input type="text" id="cNota" placeholder="Ej: lo recojo en la tienda, o dirección de entrega" value="' + esc(datos.nota) + '"></label>' +
+        '<a class="btn-wa" id="enviarPedido" target="_blank" rel="noopener" href="#">Enviar pedido por WhatsApp</a></footer>');
+    actualizarEnlacePedido();
+  }
+  function textoPedido() {
+    const datos = leer('tienda_cliente', { nombre: '', nota: '' });
+    const l = [cfg.mensaje_pedido || 'Hola, quiero hacer este pedido:', ''];
+    carrito.forEach(x => {
+      const p = prodPorId(x.id);
+      l.push('• ' + x.cant + ' x ' + p.n + (p.c ? ' (' + p.c + ')' : '') + (p.p > 0 ? ' — ' + dinero(p.p) + ' c/u = ' + dinero(p.p * x.cant) : ' — precio a consultar'));
+    });
+    l.push('', 'Total aprox.: ' + dinero(total()));
+    if (datos.nombre) l.push('Nombre: ' + datos.nombre);
+    if (datos.nota) l.push('Nota: ' + datos.nota);
+    l.push('', '(Pedido desde la tienda virtual. Precios por unidad; consulto precio por mayor / caja si aplica.)');
+    return l.join('\n');
+  }
+  function actualizarEnlacePedido() { const a = $('#enviarPedido'); if (a) a.href = wa(textoPedido()); }
+  function abrirCarrito() { $('#carrito').hidden = false; $('#velo').hidden = false; pintarCarrito(); const b = $('[data-cerrar-carrito]'); if (b) b.focus(); }
+  function cerrarCarrito() { $('#carrito').hidden = true; $('#velo').hidden = true; $('#abrirCarrito').focus(); }
+  function cambiarCant(id, v) {
+    const x = carrito.find(y => y.id === id);
+    if (!x) return;
+    x.cant = Math.max(1, Math.floor(Number(v) || 1));
+    guardar('tienda_carrito', carrito);
+    pintarCuenta();
+  }
+
+  let tAviso = null;
+  function avisar(t) { const a = $('#aviso'); a.textContent = t; a.classList.add('ver'); clearTimeout(tAviso); tAviso = setTimeout(() => a.classList.remove('ver'), 2200); }
+
+  // ============================================================
+  //  EVENTOS
+  // ============================================================
+  let espera = null;
+  $('#q').addEventListener('input', ev => { f.q = ev.target.value; clearTimeout(espera); espera = setTimeout(pintarListado, 120); });
+  $('#marca').addEventListener('change', ev => { f.marca = ev.target.value; pintarListado(); });
+  $('#soloDisp').addEventListener('change', ev => { f.soloDisp = ev.target.checked; pintarListado(); });
+  $('#limpiar').addEventListener('click', () => { f.q = ''; f.cat = ''; f.marca = ''; f.soloDisp = false; $('#q').value = ''; $('#soloDisp').checked = false; pintarCategorias(); pintarListado(); });
+  $('#inicio').addEventListener('click', ev => { ev.preventDefault(); $('#limpiar').click(); window.scrollTo(0, 0); });
+  $('#categorias').addEventListener('click', ev => { const b = ev.target.closest('[data-cat]'); if (!b) return; f.cat = b.dataset.cat; pintarCategorias(); pintarListado(); });
+  $('#abrirCarrito').addEventListener('click', abrirCarrito);
+  $('#velo').addEventListener('click', cerrarCarrito);
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && !$('#carrito').hidden) cerrarCarrito();
+    const card = ev.target.closest && ev.target.closest('.prod');
+    if (card && (ev.key === 'Enter' || ev.key === ' ') && ev.target === card) { ev.preventDefault(); abrirFicha(card.dataset.p); }
+  });
+  $('#secciones').addEventListener('click', ev => {
+    if (ev.target.closest('[data-no-abrir]')) return;
+    const add = ev.target.closest('[data-agregar]');
+    if (add) { agregar(add.dataset.agregar, 1); return; }
+    const card = ev.target.closest('.prod');
+    if (card) abrirFicha(card.dataset.p);
+  });
+  $('#ficha').addEventListener('click', ev => {
+    const dlg = $('#ficha');
+    if (ev.target === dlg || ev.target.closest('[data-cerrar]')) { cerrarFicha(); return; }
+    const mi = ev.target.closest('[data-img]');
+    if (mi) { $('#fImg').src = mi.dataset.img; $$('.miniaturas button', dlg).forEach(b => b.setAttribute('aria-current', String(b === mi))); return; }
+    const i = $('#fCant', dlg);
+    if (ev.target.closest('[data-menos]')) { i.value = Math.max(1, (Number(i.value) || 1) - 1); return; }
+    if (ev.target.closest('[data-mas]')) { i.value = (Number(i.value) || 1) + 1; return; }
+    const a = ev.target.closest('[data-agregar-ficha]');
+    if (a) { agregar(a.dataset.agregarFicha, i.value); cerrarFicha(); }
+  });
+  $('#ficha').addEventListener('close', () => { if (/^#p=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); });
+  $('#carrito').addEventListener('click', ev => {
+    if (ev.target.closest('[data-cerrar-carrito]')) { cerrarCarrito(); return; }
+    const m = ev.target.closest('[data-c-menos]'), s = ev.target.closest('[data-c-mas]'), q = ev.target.closest('[data-c-quitar]');
+    if (m) { const x = carrito.find(y => y.id === m.dataset.cMenos); if (x) cambiarCant(x.id, x.cant - 1); }
+    if (s) { const x = carrito.find(y => y.id === s.dataset.cMas); if (x) cambiarCant(x.id, x.cant + 1); }
+    if (q) { carrito = carrito.filter(y => y.id !== q.dataset.cQuitar); guardar('tienda_carrito', carrito); pintarCuenta(); }
+    if (ev.target.closest('#enviarPedido') && !carrito.length) ev.preventDefault();
+  });
+  $('#carrito').addEventListener('change', ev => { if (ev.target.dataset.cCant) cambiarCant(ev.target.dataset.cCant, ev.target.value); });
+  $('#carrito').addEventListener('input', ev => {
+    if (ev.target.id === 'cNombre' || ev.target.id === 'cNota') {
+      guardar('tienda_cliente', { nombre: ($('#cNombre') || {}).value || '', nota: ($('#cNota') || {}).value || '' });
+      actualizarEnlacePedido();
+    }
+  });
+  window.addEventListener('hashchange', abrirDesdeHash);
+
+  window.Tienda = { VERSION: VERSION, textoPedido: textoPedido, recargar: cargar };
+  cargar();
+})();

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tienda</title>
+<meta name="description" content="Catálogo de productos de ferretería. Haga su pedido por WhatsApp.">
+<meta name="theme-color" content="#0f132e">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/tienda.css">
+</head>
+<body class="tema-clasico">
+  <header class="barra">
+    <div class="barra-in">
+      <a class="marca-tienda" href="#" id="inicio">
+        <img id="logo" alt="" hidden>
+        <span><b id="nombre">Tienda</b><small id="slogan"></small></span>
+      </a>
+      <label class="buscar">
+        <span class="sr">Buscar productos</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input id="q" type="search" placeholder="Buscar: martillo, taladro, stanley…" autocomplete="off">
+      </label>
+      <button class="btn-carrito" id="abrirCarrito" aria-label="Ver mi pedido">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><circle cx="10" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg>
+        <span>Mi pedido</span><b id="cuenta" hidden>0</b>
+      </button>
+    </div>
+    <nav class="categorias" id="categorias" aria-label="Categorías"></nav>
+  </header>
+
+  <main id="main">
+    <section class="portada" id="portada" hidden></section>
+    <aside class="cinta" id="mayoristas" hidden>
+      <p id="textoMayoristas"></p>
+      <a class="btn-wa" id="waMayoristas" target="_blank" rel="noopener">Pedir precios por mayor</a>
+    </aside>
+    <div class="filtros" id="filtros" hidden>
+      <label>Marca <select id="marca"><option value="">Todas</option></select></label>
+      <label class="check"><input type="checkbox" id="soloDisp"> Solo con stock</label>
+      <button class="limpiar" id="limpiar" type="button">Quitar filtros</button>
+    </div>
+    <div id="secciones"><p class="cargando">Cargando productos…</p></div>
+  </main>
+
+  <footer class="pie" id="pie"></footer>
+
+  <div class="velo" id="velo" hidden></div>
+  <dialog class="ficha" id="ficha" aria-label="Producto"></dialog>
+  <aside class="carrito" id="carrito" aria-label="Mi pedido" hidden></aside>
+  <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/tienda.js"></script>
+</body>
+</html>
