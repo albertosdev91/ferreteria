@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.3.0';
+  const VERSION = '11.4.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -97,7 +97,11 @@
     $('#pie').innerHTML = '<div class="pie-in"><div><b>' + esc(cfg.nombre_tienda || '') + '</b>' + (cfg.direccion ? esc(cfg.direccion) : '') + '</div>' +
       (cfg.horario ? '<div><b>Horario</b>' + esc(cfg.horario) + '</div>' : '') +
       '<div><b>Pedidos</b><a href="' + esc(wa('Hola, tengo una consulta.')) + '" target="_blank" rel="noopener">WhatsApp ' + esc(cfg.whatsapp ? '+' + cfg.whatsapp : '') + '</a>' +
-      (cfg.telefono ? '<br>Teléfono ' + esc(cfg.telefono) : '') + '</div></div>';
+      (cfg.telefono ? '<br>Teléfono ' + esc(cfg.telefono) : '') + '</div>' +
+      (/^https:\/\//.test(cfg.facebook || '') || /^https:\/\//.test(cfg.instagram || '') ? '<div><b>Síganos</b>' +
+        (/^https:\/\//.test(cfg.facebook || '') ? '<a href="' + esc(cfg.facebook) + '" target="_blank" rel="noopener">Facebook</a>' : '') +
+        (/^https:\/\//.test(cfg.facebook || '') && /^https:\/\//.test(cfg.instagram || '') ? '<br>' : '') +
+        (/^https:\/\//.test(cfg.instagram || '') ? '<a href="' + esc(cfg.instagram) + '" target="_blank" rel="noopener">Instagram</a>' : '') + '</div>' : '') + '</div>';
   }
 
   // ============================================================
