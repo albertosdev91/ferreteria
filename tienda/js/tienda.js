@@ -8,11 +8,12 @@
  *  - Precio: solo por unidad. Aviso de precios por mayor y caja cerrada → consultar por WhatsApp.
  *  - Pedido (carrito) guardado en este equipo → se envía por WhatsApp.
  *  - Enlace directo a un producto: #p=<código>.
+ *  - 11.3: promociones (precio tachado + nuevo, "hasta el dd/mm") y combos (precio propio, "por separado", detalle en el pedido).
  * ============================================================
  */
 (function () {
   'use strict';
-  const VERSION = '11.2.0';
+  const VERSION = '11.3.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,7 +28,9 @@
   let carrito = leer('tienda_carrito', []);        // [{ id, cant }]
 
   const dinero = v => (cfg.moneda || 'Bs') + ' ' + Number(v).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const prodPorId = id => D && D.productos.find(p => p.id === id);
+  const todos = () => D ? D.productos.concat(D.combos || []) : [];
+  const prodPorId = id => D && (D.productos.find(p => p.id === id) || (D.combos || []).find(p => p.id === id));
+  const diaMes = iso => { const d = new Date(iso); return isFinite(d) ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') : ''; };
   const wa = texto => 'https://wa.me/' + (cfg.whatsapp || '') + '?text=' + encodeURIComponent(texto);
   const disponible = p => p.disp !== 'AGOTADO';
 
@@ -53,7 +56,8 @@
   function usar(j) {
     D = j;
     cfg = j.config || {};
-    D.productos.forEach(p => { p._b = norm([p.n, p.m, p.c, p.cat, p.sub, p.usos].join(' ')); });
+    D.combos = Array.isArray(j.combos) ? j.combos : [];
+    todos().forEach(p => { p._b = norm([p.n, p.m, p.c, p.cat, p.sub, p.usos, p.combo ? 'combo ' + (p.items || []).map(x => x.n).join(' ') : ''].join(' ')); });
     carrito = carrito.filter(x => prodPorId(x.id) && disponible(prodPorId(x.id)));
     guardar('tienda_carrito', carrito);
   }
@@ -107,14 +111,17 @@
   const conAgotadosAlFinal = l => l.filter(disponible).concat(l.filter(p => !disponible(p)));
   const chipEstado = p => p.disp === 'AGOTADO' ? '<span class="chip no">Agotado</span>' : p.disp === 'POCAS' ? '<span class="chip poco">Pocas unidades</span>'
     : p.disp === 'DISPONIBLE' ? '<span class="chip ok">Disponible</span>' : '';
-  const precioTag = p => p.p > 0 ? '<span class="tag">' + esc(dinero(p.p)) + (p.u ? '<small>c/u</small>' : '') + '</span>' : '<span class="tag consultar">Consultar precio</span>';
+  const precioTag = p => !(p.p > 0) ? '<span class="tag consultar">Consultar precio</span>' :
+    '<span class="precio">' + (p.pa ? '<s class="antes">' + esc(dinero(p.pa)) + '</s>' : '') + '<span class="tag' + (p.pa ? ' oferta' : '') + '">' + esc(dinero(p.p)) + (p.u && !p.combo ? '<small>c/u</small>' : '') + '</span></span>';
 
   function tarjeta(p) {
     const ag = !disponible(p);
     return '<article class="prod' + (ag ? ' agotado' : '') + '" data-p="' + esc(p.id) + '" tabindex="0" aria-label="' + esc(p.n) + '">' +
       '<div class="foto"><img src="' + esc(p.img || SIN_IMG) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"></div>' +
-      '<div class="estado">' + (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
+      '<div class="estado">' + (p.combo ? '<span class="chip combo">Combo</span>' : '') + (p.pa ? '<span class="chip oferta">Oferta' + (p.promo && p.promo.fin ? ' hasta el ' + diaMes(p.promo.fin) : '') + '</span>' : '') +
+      (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
       '<div class="info">' + (p.m ? '<span class="m">' + esc(p.m) + '</span>' : '') + '<span class="n">' + esc(p.n) + '</span>' +
+      (p.combo && p.sep > p.p ? '<span class="mayor">Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></span>' : '') +
       (p.may || p.caja ? '<span class="mayor">Hay precio ' + (p.may && p.caja ? '<b>por mayor</b> y <b>por caja</b>' : p.may ? '<b>por mayor</b>' : '<b>por caja cerrada</b>') + '</span>' : '') +
       '<div class="abajo">' + precioTag(p) +
       (ag ? '<a class="agregar wa" href="' + esc(wa('Hola, quiero consultar por: ' + p.n + ' (' + p.c + '). Figura agotado.')) + '" target="_blank" rel="noopener" data-no-abrir>Consultar</a>'
@@ -126,7 +133,7 @@
     return '<section class="seccion"><h2>' + esc(titulo) + (extra ? '<small>' + esc(extra) + '</small>' : '') + '</h2><div class="grilla">' + lista.map(tarjeta).join('') + '</div></section>';
   }
   function pintarCategorias() {
-    const cats = Array.from(new Set(D.productos.map(p => p.cat).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+    const cats = Array.from(new Set(D.productos.map(p => p.cat).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es')).concat(D.combos.length ? ['Combos'] : []);
     $('#categorias').innerHTML = '<button type="button" data-cat="" aria-pressed="' + (!f.cat) + '">Todo</button>' +
       cats.map(c => '<button type="button" data-cat="' + esc(c) + '" aria-pressed="' + (f.cat === c) + '">' + esc(c) + '</button>').join('');
     const marcas = Array.from(new Set(D.productos.map(p => p.m).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -141,11 +148,15 @@
     let html = '';
     if (!D.productos.length) html = '<p class="vacio">Todavía no hay productos en la tienda.</p>';
     else if (filtrando) {
-      const r = conAgotadosAlFinal(filtrar(D.productos));
+      const r = conAgotadosAlFinal(filtrar(todos()));
       html = r.length ? seccion(f.q ? 'Resultados' : (f.cat || 'Productos'), r, r.length + (r.length === 1 ? ' producto' : ' productos'))
         : '<p class="vacio">No encontramos productos con esa búsqueda. Pruebe con otra palabra o <a class="enlace" href="' + esc(wa('Hola, busco: ' + f.q)) + '" target="_blank" rel="noopener">pregúntenos por WhatsApp</a>.</p>';
     } else {
-      String(cfg.secciones || 'destacados,nuevo_stock,todos').split(',').map(s => s.trim()).forEach(s => {
+      let secs = String(cfg.secciones || 'promociones,combos,destacados,nuevo_stock,todos').split(',').map(s => s.trim());
+      if (secs.indexOf('promociones') < 0 && secs.indexOf('combos') < 0) secs = ['promociones', 'combos'].concat(secs);   // tiendas de la 11.2
+      secs.forEach(s => {
+        if (s === 'promociones') html += seccion('Promociones', D.productos.filter(p => p.pa && disponible(p)));
+        if (s === 'combos') html += seccion('Combos', conAgotadosAlFinal(D.combos));
         if (s === 'destacados') html += seccion('Destacados', D.productos.filter(p => p.dest && disponible(p)));
         if (s === 'nuevo_stock') html += seccion('Llegó nuevo stock', D.productos.filter(p => p.nuevo));
         if (s === 'todos') html += seccion('Todos los productos', conAgotadosAlFinal(D.productos), D.productos.length + ' productos');
@@ -173,7 +184,10 @@
       '<div class="datos">' + (p.m ? '<p class="sub">' + esc(p.m) + (p.c ? ' · Código ' + esc(p.c) : '') + '</p>' : (p.c ? '<p class="sub">Código ' + esc(p.c) + '</p>' : '')) +
       '<h2>' + esc(p.n) + '</h2>' +
       '<div class="precio-fila">' + precioTag(p) + (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
-      (p.u || p.upp || p.upc ? '<p class="sub">Se vende por ' + esc(String(p.u || 'unidad').toLowerCase()) + (p.upp ? ' · paquete de ' + p.upp : '') + (p.upc ? ' · caja cerrada de ' + p.upc : '') + '</p>' : '') +
+      (p.pa && p.promo ? '<p class="sub oferta-txt"><b>' + esc(p.promo.n) + '</b>' + (p.promo.fin ? ' · válida hasta el ' + esc(diaMes(p.promo.fin)) : '') + '</p>' : '') +
+      (p.combo ? '<div class="combo-items"><b>Incluye</b><ul>' + (p.items || []).map(x => '<li><a href="#p=' + encodeURIComponent(x.id) + '" class="enlace">' + x.cant + ' × ' + esc(x.n) + '</a></li>').join('') + '</ul>' +
+        (p.sep > p.p ? '<p>Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></p>' : '') + (p.fin ? '<p class="sub">Combo válido hasta el ' + esc(diaMes(p.fin)) + '</p>' : '') + '</div>' :
+        (p.u || p.upp || p.upc ? '<p class="sub">Se vende por ' + esc(String(p.u || 'unidad').toLowerCase()) + (p.upp ? ' · paquete de ' + p.upp : '') + (p.upc ? ' · caja cerrada de ' + p.upc : '') + '</p>' : '')) +
       (p.may || p.caja ? '<div class="caja-mayor">' +
         (p.may ? '<p><b>Precio por mayor</b> desde ' + desde + ' unidades: más bajo que el precio por unidad.</p>' : '') +
         (p.caja ? '<p><b>Precio por caja cerrada</b>' + (p.upc ? ' (' + p.upc + ' unidades)' : '') + ': el más conveniente.</p>' : '') +
@@ -199,7 +213,7 @@
     const m = /^#p=(.+)$/.exec(location.hash);
     if (!m || !D) return;
     const k = decodeURIComponent(m[1]);
-    const p = D.productos.find(x => x.c === k || x.id === k);
+    const p = todos().find(x => x.c === k || x.id === k);
     if (p) abrirFicha(p.id, true);
   }
 
@@ -232,7 +246,8 @@
         '<div class="lineas">' + carrito.map(x => {
           const p = prodPorId(x.id);
           return '<div class="linea"><img src="' + esc(p.img || SIN_IMG) + '" alt="" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"><div><div class="n">' + esc(p.n) + '</div>' +
-            '<div class="p">' + (p.p > 0 ? esc(dinero(p.p)) + ' c/u · ' + esc(dinero(p.p * x.cant)) : 'Precio a consultar') + '</div></div>' +
+            '<div class="p">' + (p.p > 0 ? esc(dinero(p.p)) + (p.combo ? ' el combo' : ' c/u') + ' · ' + esc(dinero(p.p * x.cant)) : 'Precio a consultar') + (p.pa ? ' · oferta' : '') + '</div>' +
+            (p.combo ? '<div class="p">Incluye: ' + esc((p.items || []).map(i => i.cant + ' × ' + i.n).join(', ')) + '</div>' : '') + '</div>' +
             '<div class="derecha"><div class="cantidad"><button type="button" data-c-menos="' + esc(p.id) + '" aria-label="Menos">−</button>' +
             '<input type="number" min="1" value="' + x.cant + '" data-c-cant="' + esc(p.id) + '" aria-label="Cantidad"><button type="button" data-c-mas="' + esc(p.id) + '" aria-label="Más">+</button></div>' +
             '<button type="button" class="quitar" data-c-quitar="' + esc(p.id) + '">Quitar</button></div></div>';
@@ -250,7 +265,9 @@
     const l = [cfg.mensaje_pedido || 'Hola, quiero hacer este pedido:', ''];
     carrito.forEach(x => {
       const p = prodPorId(x.id);
-      l.push('• ' + x.cant + ' x ' + p.n + (p.c ? ' (' + p.c + ')' : '') + (p.p > 0 ? ' — ' + dinero(p.p) + ' c/u = ' + dinero(p.p * x.cant) : ' — precio a consultar'));
+      l.push('• ' + x.cant + ' x ' + (p.combo ? 'COMBO ' : '') + p.n + (p.c ? ' (' + p.c + ')' : '') +
+        (p.p > 0 ? ' — ' + dinero(p.p) + (p.combo ? ' c/combo' : ' c/u') + (p.pa ? ' (oferta)' : '') + ' = ' + dinero(p.p * x.cant) : ' — precio a consultar'));
+      if (p.combo) (p.items || []).forEach(i => l.push('    incluye: ' + (i.cant * x.cant) + ' x ' + i.n + ' (' + i.id + ')'));
     });
     l.push('', 'Total aprox.: ' + dinero(total()));
     if (datos.nombre) l.push('Nombre: ' + datos.nombre);
