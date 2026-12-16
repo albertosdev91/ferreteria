@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.0';
+  const VERSION = '11.6.1';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -628,7 +628,9 @@
     if (fotos.has(url)) return fotos.get(url);
     const desdeDrive = /^https:\/\/(lh3\.googleusercontent\.com\/d\/|drive\.google\.com\/)/.test(url);
     const abrir = src => new Promise((ok, mal) => { const im = new Image(); if (!/^data:/.test(src)) im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => mal(new Error('foto')); im.src = src; });
-    const pr = (desdeDrive ? api('foto', { url: url }).then(r => abrir('data:' + r.tipo + ';base64,' + r.datos)) : abrir(url)).catch(() => null);
+    // 1) directo (las fotos de Drive lh3 permiten dibujarlas en el lienzo); 2) si falla, se piden a Tienda.gs
+    const pr = abrir(url).catch(() => desdeDrive ? api('foto', { url: url }).then(r => abrir('data:' + r.tipo + ';base64,' + r.datos)) : Promise.reject(new Error('foto')))
+      .catch(e => { console.warn('No se pudo cargar la foto', url, e && e.message); fotos.delete(url); return null; });
     fotos.set(url, pr);
     return pr;
   }
