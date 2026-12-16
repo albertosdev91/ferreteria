@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.4.0';
+  const VERSION = '11.5.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,7 +77,7 @@
   }
 
   // ---------- Estructura ----------
-  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
+  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
   function pintar() {
     const tabs = PESTANAS.filter(t => t[0] !== 'usuarios' || ses.rol === 'ADMIN');
     $('#app').innerHTML = '<header class="cabeza"><div class="cabeza-in"><h1>' + esc(D.config.nombre_tienda || 'Tienda') + ' · panel</h1>' +
@@ -87,7 +87,7 @@
       '<main id="cuerpo"></main>';
     $('#bSalir').onclick = () => salir(false);
     $$('[data-tab]').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-    ({ promociones: pPromos, combos: pCombos, productos: pProductos, apariencia: pApariencia, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
+    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, productos: pProductos, apariencia: pApariencia, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
   }
   const visibles = () => D.productos.filter(p => p.visible);
   const porId = id => D.productos.find(p => p.id === id);
@@ -395,6 +395,249 @@
       avisar('Apariencia guardada. La tienda se actualiza al recargarla.');
       await cargar();
     });
+  }
+
+  // ============================================================
+  //  PUBLICAR (Fase 11.5): textos con plantillas + imagen con precio
+  // ============================================================
+  const PLANTILLAS = [
+    ['tpl_estado', 'Estado de WhatsApp', 'Corto. *negrita* y ~tachado~ funcionan en WhatsApp.'],
+    ['tpl_mensaje', 'Mensaje para clientes', 'Para reenviar por WhatsApp o listas de difusión.'],
+    ['tpl_publicacion', 'Publicación en Facebook / grupos', 'Facebook no entiende * ni ~: use texto normal.'],
+    ['tpl_marketplace', 'Descripción para Marketplace', 'El título y el precio de Marketplace van aparte.']
+  ];
+  const MARCADORES = [['nombre', 'nombre del producto o combo'], ['marca', 'marca'], ['precio', 'precio actual (con oferta si hay)'],
+    ['normal', 'precio, solo si NO hay oferta'], ['antes', 'precio anterior, solo si hay oferta'], ['oferta', 'nombre de la promoción'],
+    ['hasta', 'fecha en que termina la oferta o el combo'], ['descripcion', 'descripción'], ['caracteristicas', 'características (una por línea)'],
+    ['usos', 'ideal para'], ['incluye', 'productos del combo'], ['ahorro', 'cuánto ahorra con el combo'], ['codigo', 'código'],
+    ['enlace', 'enlace al producto en la tienda'], ['whatsapp', 'enlace de WhatsApp'], ['tienda', 'nombre de la tienda'],
+    ['direccion', 'dirección'], ['horario', 'horario']];
+  let pubSel = null, pubFiltro = 'todos';
+  const fechaCorta = iso => { const d = new Date(iso); return isFinite(d) && iso ? d.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
+  const ahoraMs = () => Date.now();
+  function ofertaDe(p) {
+    if (!(p.p > 0)) return null;
+    let mejor = null;
+    (D.promociones || []).forEach(x => {
+      if (x.estado !== 'ACTIVA' || String(x.cupo) === '0') return;
+      const i = Date.parse(x.inicio), f = Date.parse(x.fin);
+      if (!(i <= ahoraMs() && ahoraMs() <= f)) return;
+      const ok = x.aplica === 'CATEGORIA' ? p.cat === x.categoria : x.aplica === 'MARCA' ? p.m === x.marca : String(x.productos || '').split(',').indexOf(p.id) >= 0;
+      if (!ok) return;
+      const n = nuevoPrecio(p.p, x.tipo, x.valor);
+      if (n !== null && (!mejor || n < mejor.n)) mejor = { n: n, x: x };
+    });
+    return mejor;
+  }
+  const itemsCombo = x => { try { return JSON.parse(x.items || '[]'); } catch (e) { return []; } };
+  const comboVigente = x => x.estado === 'ACTIVO' && (!x.inicio || Date.parse(x.inicio) <= ahoraMs()) && (!x.fin || Date.parse(x.fin) >= ahoraMs());
+  /** Valores de los marcadores para lo elegido. */
+  function valores(sel) {
+    const c = D.config;
+    const base = String(c.url_tienda || '');
+    const comunes = { whatsapp: c.whatsapp ? 'wa.me/' + c.whatsapp : '', tienda: c.nombre_tienda || '', direccion: c.direccion || '', horario: c.horario || '' };
+    if (sel.tipo === 'combo') {
+      const x = (D.combos || []).find(y => y.id === sel.id);
+      const it = itemsCombo(x).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
+      const sep = it.reduce((t, i) => t + n0(i.p.p) * i.cant, 0), pr = n0(x.precio);
+      return Object.assign(comunes, { nombre: 'Combo: ' + x.nombre, marca: '', precio: bs(pr), normal: bs(pr), antes: '', oferta: '', hasta: fechaCorta(x.fin),
+        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id,
+        incluye: it.map(i => i.cant + ' x ' + i.p.n).join(', '), ahorro: sep > pr ? 'Por separado ' + bs(sep) + ': ahorra ' + bs(sep - pr) : '',
+        enlace: base ? base + '#p=' + encodeURIComponent(x.id) : '',
+        _img: x.imagen || (it[0] ? it[0].p.img : ''), _titulo: 'Combo ' + x.nombre, _num: pr, _cat: 'Combos', _antes: 0, _sep: sep > pr ? sep : 0 });
+    }
+    const p = porId(sel.id);
+    const of = ofertaDe(p);
+    const marca = p.m && norm(p.n).indexOf(norm(p.m)) < 0 ? p.m : '';
+    const car = String(p.car || '').split(/\r?\n|;/).map(x => x.replace(/^[-•*\s]+/, '').trim()).filter(Boolean);
+    return Object.assign(comunes, { nombre: p.n, marca: marca, codigo: p.c,
+      precio: p.p > 0 ? bs(of ? of.n : p.p) : 'Precio a consultar', normal: of ? '' : (p.p > 0 ? bs(p.p) : 'Precio a consultar'),
+      antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : '', hasta: of ? fechaCorta(of.x.fin) : '',
+      descripcion: p.d || '', caracteristicas: car.map(x => '• ' + x).join('\n'), usos: p.usos || '', incluye: '', ahorro: '',
+      enlace: base ? base + '#p=' + encodeURIComponent(p.mid || p.c) : '',
+      _img: p.img, _titulo: (p.n + (marca ? ' ' + marca : '')).slice(0, 99), _num: p.p > 0 ? (of ? of.n : p.p) : 0, _cat: p.cat, _antes: of ? p.p : 0, _sep: 0 });
+  }
+  /** Rellena una plantilla. Una línea con algún marcador vacío se quita. */
+  function rellenar(tpl, v) {
+    return String(tpl || '').split('\n').filter(l => !(l.match(/\{(\w+)\}/g) || []).some(m => { const k = m.slice(1, -1); return (k in v) && !String(v[k]).trim(); }))
+      .map(l => l.replace(/\{(\w+)\}/g, (m, k) => (k in v && k[0] !== '_') ? String(v[k]) : m)).join('\n')
+      .replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function pPublicar() {
+    const combos = (D.combos || []).filter(comboVigente);
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Publicar</h2><button class="btn" id="bTpl">Editar plantillas</button></div>' +
+      '<p class="nota">Elija un producto o combo: se arman los textos para copiar y la imagen con el precio. Si tiene una oferta vigente, sale el precio anterior tachado.</p>' +
+      (!D.config.url_tienda ? '<p class="nota" style="color:#a3262a">Falta la dirección de la tienda (Apariencia → Enlaces): los textos saldrán sin enlace.</p>' : '') +
+      '<div class="pub"><div class="pub-lista"><input id="pubB" placeholder="Buscar…" style="width:100%;padding:8px;border:1px solid var(--linea);border-radius:6px">' +
+      '<div class="chips-filtro">' + [['todos', 'Todos'], ['oferta', 'Con oferta'], ['combos', 'Combos']].map(f => '<button type="button" class="chip' + (pubFiltro === f[0] ? ' activo' : '') + '" data-pf="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>' +
+      '<div class="selector" id="pubL"></div></div><div id="pubR" class="pub-res"><p class="vacio">Elija un producto o combo de la lista.</p></div></div>';
+    const lista = () => {
+      const q = norm($('#pubB').value).split(/\s+/).filter(Boolean);
+      const okQ = t => q.every(w => norm(t).indexOf(w) >= 0);
+      let l = [];
+      if (pubFiltro !== 'combos') l = visibles().filter(p => (pubFiltro !== 'oferta' || ofertaDe(p)) && okQ(p.n + ' ' + p.m + ' ' + p.c))
+        .map(p => { const of = ofertaDe(p); return { tipo: 'producto', id: p.id, n: p.n, img: p.img, sub: (p.p > 0 ? (of ? '<s>' + bs(p.p) + '</s> ' + bs(of.n) : bs(p.p)) : 'sin precio') + (p.disp === 'AGOTADO' ? ' · agotado' : '') }; });
+      if (pubFiltro !== 'oferta') l = l.concat(combos.filter(x => okQ(x.nombre + ' combo')).map(x => ({ tipo: 'combo', id: x.id, n: 'Combo: ' + x.nombre, img: x.imagen || ((porId((itemsCombo(x)[0] || {}).id) || {}).img), sub: bs(x.precio) })));
+      $('#pubL').innerHTML = l.slice(0, 150).map(x => '<label data-pub="' + x.tipo + '|' + esc(x.id) + '"' + (pubSel && pubSel.id === x.id ? ' class="sel"' : '') + '>' + img(x.img) + '<span>' + esc(x.n) + '<br><small>' + x.sub + '</small></span></label>').join('') ||
+        '<p class="vacio" style="padding:10px">' + (pubFiltro === 'oferta' ? 'No hay productos con oferta vigente.' : 'Nada coincide.') + '</p>';
+    };
+    lista();
+    $('#pubB').oninput = lista;
+    $$('[data-pf]').forEach(b => b.onclick = () => { pubFiltro = b.dataset.pf; $$('[data-pf]').forEach(c => c.classList.toggle('activo', c === b)); lista(); });
+    $('#pubL').addEventListener('click', ev => {
+      const l = ev.target.closest('[data-pub]'); if (!l) return;
+      const [tipo, id] = l.dataset.pub.split('|');
+      pubSel = { tipo: tipo, id: id };
+      $$('#pubL [data-pub]').forEach(x => x.classList.toggle('sel', x === l));
+      pintarPub();
+      if (innerWidth < 760) $('#pubR').scrollIntoView({ behavior: 'smooth' });
+    });
+    $('#bTpl').onclick = editarPlantillas;
+    if (pubSel && (pubSel.tipo === 'combo' ? combos.some(x => x.id === pubSel.id) : porId(pubSel.id))) pintarPub(); else pubSel = null;
+  }
+  function pintarPub() {
+    const v = valores(pubSel), c = D.config;
+    const caja = (id, titulo, texto, nota) => '<div class="tarjeta"><div class="pub-cab"><h3>' + esc(titulo) + '</h3><button class="btn chico prim" data-copiar="' + id + '">Copiar</button></div>' +
+      (nota ? '<p class="nota">' + nota + '</p>' : '') + '<textarea class="pub-txt" id="' + id + '" readonly rows="' + Math.min(14, Math.max(3, texto.split('\n').length + 1)) + '">' + esc(texto) + '</textarea></div>';
+    const campoMk = (id, t, val) => '<div class="mk"><span>' + t + '</span><input id="' + id + '" readonly value="' + esc(val) + '"><button class="btn chico" data-copiar="' + id + '">Copiar</button></div>';
+    $('#pubR').innerHTML =
+      '<div class="tarjeta"><div class="pub-cab"><h3>Imagen con precio</h3><div class="fila-btn"><button class="btn chico" data-fmt="v">Para estado (vertical)</button><button class="btn chico" data-fmt="c">Cuadrada</button></div></div>' +
+      '<div class="pub-img"><canvas id="pubC"></canvas><p class="nota" id="pubCN">Preparando…</p></div>' +
+      '<div class="fila-btn"><button class="btn prim" id="bDesc" disabled>Descargar imagen</button><button class="btn" id="bComp" hidden>Compartir</button></div></div>' +
+      caja('tEstado', 'Estado de WhatsApp', rellenar(c.tpl_estado, v)) +
+      caja('tMensaje', 'Mensaje para clientes', rellenar(c.tpl_mensaje, v)) +
+      caja('tPub', 'Publicación en Facebook / grupos', rellenar(c.tpl_publicacion, v)) +
+      '<div class="tarjeta"><div class="pub-cab"><h3>Marketplace</h3></div><p class="nota">Copie cada dato en su casilla de Marketplace. Estado: Nuevo.</p>' +
+      campoMk('mkT', 'Título', v._titulo) + campoMk('mkP', 'Precio', v._num > 0 ? String(v._num) : '') + campoMk('mkC', 'Categoría (sugerida)', v._cat || 'Herramientas') +
+      '<div class="pub-cab" style="margin-top:10px"><b>Descripción</b><button class="btn chico prim" data-copiar="mkD">Copiar</button></div><textarea class="pub-txt" id="mkD" readonly rows="8">' + esc(rellenar(c.tpl_marketplace, v)) + '</textarea></div>';
+    $$('#pubR [data-copiar]').forEach(b => b.onclick = () => copiar($('#' + b.dataset.copiar).value, b));
+    let fmt = 'v';
+    const dibujarYa = () => { $$('#pubR [data-fmt]').forEach(b => b.classList.toggle('prim', b.dataset.fmt === fmt)); dibujar(v, fmt); };
+    $$('#pubR [data-fmt]').forEach(b => b.onclick = () => { fmt = b.dataset.fmt; dibujarYa(); });
+    dibujarYa();
+  }
+  function copiar(t, boton) {
+    const ok = () => { avisar('Copiado'); if (boton) { const o = boton.textContent; boton.textContent = '✓ Copiado'; setTimeout(() => { boton.textContent = o; }, 1500); } };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(ok, () => viejo());
+    else viejo();
+    function viejo() { const a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); ok(); } catch (e) { avisar('No se pudo copiar: selecciónelo y copie a mano', true); } a.remove(); }
+  }
+  function editarPlantillas() {
+    const c = D.config;
+    const el = panel('Plantillas de los textos',
+      '<p class="nota">Escriba el texto con <b>{marcadores}</b>. Si una línea tiene un marcador que en ese producto está vacío (por ejemplo la oferta en un producto sin promoción), esa línea no sale.</p>' +
+      '<details class="tarjeta"><summary><b>Marcadores disponibles</b></summary><table><tbody>' + MARCADORES.map(m => '<tr><td><code>{' + m[0] + '}</code></td><td>' + m[1] + '</td></tr>').join('') + '</tbody></table></details>' +
+      PLANTILLAS.map(t => '<label class="campo">' + t[1] + ' <small class="nota">' + t[2] + '</small><textarea data-tpl="' + t[0] + '" rows="9" maxlength="3000">' + esc(c[t[0]]) + '</textarea></label>' +
+        '<button type="button" class="btn chico" data-restaurar="' + t[0] + '" style="margin:-6px 0 14px">Volver a la plantilla original</button>').join(''),
+      async el2 => {
+        const valores = {};
+        $$('[data-tpl]', el2).forEach(t => { valores[t.dataset.tpl] = t.value; });
+        await api('guardarConfig', { valores: valores });
+        avisar('Plantillas guardadas');
+      }, 'Guardar plantillas');
+    el.addEventListener('click', ev => {
+      const r = ev.target.closest('[data-restaurar]');
+      if (r) { $('[data-tpl="' + r.dataset.restaurar + '"]', el).value = ''; avisar('Al guardar, esa plantilla vuelve a la original'); }
+    });
+  }
+
+  // ---------- Imagen con precio (lienzo) ----------
+  const fotos = new Map();
+  function cargarFoto(url) {
+    if (!url) return Promise.resolve(null);
+    if (fotos.has(url)) return fotos.get(url);
+    const desdeDrive = /^https:\/\/(lh3\.googleusercontent\.com\/d\/|drive\.google\.com\/)/.test(url);
+    const abrir = src => new Promise((ok, mal) => { const im = new Image(); if (!/^data:/.test(src)) im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => mal(new Error('foto')); im.src = src; });
+    const pr = (desdeDrive ? api('foto', { url: url }).then(r => abrir('data:' + r.tipo + ';base64,' + r.datos)) : abrir(url)).catch(() => null);
+    fotos.set(url, pr);
+    return pr;
+  }
+  function luz(hex) { const n = parseInt(String(hex || '#000000').slice(1), 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; }
+  function lineas(cx, texto, ancho, max) {
+    const pal = String(texto).split(/\s+/), l = []; let a = '';
+    pal.forEach(w => { const p = a ? a + ' ' + w : w; if (cx.measureText(p).width > ancho && a) { l.push(a); a = w; } else a = p; });
+    if (a) l.push(a);
+    if (l.length > max) { l.length = max; while (cx.measureText(l[max - 1] + '…').width > ancho && l[max - 1].length) l[max - 1] = l[max - 1].slice(0, -1); l[max - 1] += '…'; }
+    return l;
+  }
+  function redondo(cx, x, y, w, h, r) { cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
+  let turno = 0;
+  async function dibujar(v, fmt) {
+    const mio = ++turno;
+    const c = D.config, cv = $('#pubC'); if (!cv) return;
+    const W = 1080, H = fmt === 'v' ? 1920 : 1080, k = fmt === 'v' ? 1.25 : 0.74;
+    $('#bDesc').disabled = true; $('#pubCN').textContent = 'Preparando…';
+    try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* sin fuentes: usa las del sistema */ }
+    const [foto, logo] = await Promise.all([cargarFoto(v._img), cargarFoto(c.logo)]);
+    if (mio !== turno) return;
+    cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d');
+    const c1 = /^#[0-9a-f]{6}$/i.test(c.color_principal) ? c.color_principal : '#0f132e', c2 = /^#[0-9a-f]{6}$/i.test(c.color_secundario) ? c.color_secundario : '#f39c12';
+    const t1 = luz(c1) > 0.6 ? '#1d2733' : '#ffffff', t2 = luz(c2) > 0.6 ? '#1d2733' : '#ffffff';
+    const TIT = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif', TXT = 'Barlow, Arial, sans-serif';
+    cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, W, H);
+    // Cabecera
+    const hc = Math.round(190 * k);
+    cx.fillStyle = c1; cx.fillRect(0, 0, W, hc);
+    let xt = 60;
+    if (logo) { const s = hc - 50, r = Math.min(s / logo.width, s / logo.height); cx.drawImage(logo, 60, (hc - logo.height * r) / 2, logo.width * r, logo.height * r); xt = 60 + logo.width * r + 30; }
+    cx.fillStyle = t1; cx.textBaseline = 'middle';
+    cx.font = '700 ' + Math.round(66 * k) + 'px ' + TIT; cx.fillText(lineas(cx, c.nombre_tienda || 'Tienda', W - xt - 50, 1)[0], xt, hc / 2 - (c.slogan ? 20 * k : 0));
+    if (c.slogan) { cx.font = '500 ' + Math.round(32 * k) + 'px ' + TXT; cx.globalAlpha = .85; cx.fillText(lineas(cx, c.slogan, W - xt - 50, 1)[0], xt, hc / 2 + 34 * k); cx.globalAlpha = 1; }
+    // Pie
+    const hp = Math.round(170 * k);
+    cx.fillStyle = c1; cx.fillRect(0, H - hp, W, hp);
+    cx.fillStyle = t1; cx.textAlign = 'center';
+    const tel = String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1');
+    cx.font = '600 ' + Math.round(34 * k) + 'px ' + TXT; cx.fillText('Pedidos por WhatsApp', W / 2, H - hp + hp * 0.32);
+    cx.font = '700 ' + Math.round(64 * k) + 'px ' + TIT; cx.fillText(tel, W / 2, H - hp + hp * 0.7);
+    cx.textAlign = 'left';
+    // Zona de precio y nombre (de abajo hacia arriba)
+    const yPrecioBase = H - hp - Math.round(60 * k);
+    const hPrecio = Math.round(170 * k);
+    cx.font = '700 ' + Math.round(150 * k) + 'px ' + TIT;
+    const txtP = v._num > 0 ? bs(v._num) : 'Consulte precio';
+    const wP = cx.measureText(txtP).width + 80 * k;
+    const xP = (W - wP) / 2, yP = yPrecioBase - hPrecio;
+    cx.fillStyle = c2; redondo(cx, xP, yP, wP, hPrecio, 22 * k); cx.fill();
+    cx.fillStyle = t2; cx.textAlign = 'center'; cx.fillText(txtP, W / 2, yP + hPrecio / 2 + 6 * k);
+    let yArriba = yP - Math.round(24 * k);
+    const extra = v._antes > 0 ? 'Antes ' + bs(v._antes) : v._sep > 0 ? 'Por separado ' + bs(v._sep) : '';
+    if (extra) {
+      cx.font = '600 ' + Math.round(48 * k) + 'px ' + TXT; cx.fillStyle = '#5b6573';
+      const tx = extra, w = cx.measureText(tx).width, y = yArriba - 24 * k;
+      cx.fillText(tx, W / 2, y);
+      const xi = W / 2 - w / 2 + (v._antes > 0 ? cx.measureText('Antes ').width : cx.measureText('Por separado ').width);
+      cx.strokeStyle = '#c0392b'; cx.lineWidth = 5 * k; cx.beginPath(); cx.moveTo(xi - 4, y); cx.lineTo(W / 2 + w / 2 + 4, y); cx.stroke();
+      yArriba = y - 40 * k;
+    }
+    cx.font = '700 ' + Math.round(74 * k) + 'px ' + TIT; cx.fillStyle = '#1d2733';
+    const ln = lineas(cx, v.nombre, W - 140, 2);
+    yArriba -= 50 * k;
+    for (let i = ln.length - 1; i >= 0; i--) { cx.fillText(ln[i], W / 2, yArriba); yArriba -= 82 * k; }
+    yArriba += 30 * k;
+    cx.textAlign = 'left';
+    // Foto
+    const yF = hc + 40 * k, hF = Math.max(200, yArriba - yF - 10 * k), xF = 60, wF = W - 120;
+    cx.fillStyle = '#f2f4f7'; redondo(cx, xF, yF, wF, hF, 28 * k); cx.fill();
+    if (foto) { const r = Math.min((wF - 60) / foto.width, (hF - 60) / foto.height); const w = foto.width * r, h = foto.height * r; cx.drawImage(foto, xF + (wF - w) / 2, yF + (hF - h) / 2, w, h); }
+    else { cx.fillStyle = '#9aa3ad'; cx.font = '600 ' + Math.round(40 * k) + 'px ' + TXT; cx.textAlign = 'center'; cx.fillText('Sin foto', W / 2, yF + hF / 2); cx.textAlign = 'left'; }
+    // Cintas de oferta
+    const cinta = (t, x, y, fondo, color) => { cx.font = '700 ' + Math.round(46 * k) + 'px ' + TIT; const w = cx.measureText(t).width + 50 * k, h = 70 * k; cx.fillStyle = fondo; redondo(cx, x, y, w, h, 12 * k); cx.fill(); cx.fillStyle = color; cx.fillText(t, x + 25 * k, y + h / 2 + 3); return w; };
+    if (v.oferta) { const w = cinta('OFERTA', xF + 24, yF + 24, '#c0392b', '#ffffff'); if (v.hasta) cinta('Hasta el ' + v.hasta.slice(0, 5), xF + 24 + w + 14, yF + 24, '#1d2733', '#ffffff'); }
+    else if (v._sep > 0) { const w = cinta('COMBO', xF + 24, yF + 24, '#c0392b', '#ffffff'); cinta('Ahorra ' + bs(v._sep - v._num), xF + 24 + w + 14, yF + 24, '#1d2733', '#ffffff'); }
+    if (mio !== turno) return;
+    $('#pubCN').textContent = (fmt === 'v' ? '1080 × 1920 px (estado)' : '1080 × 1080 px') + (foto ? '' : ' · No se pudo cargar la foto');
+    const nombreArch = (fmt === 'v' ? 'estado-' : 'post-') + String(v.codigo || 'producto').replace(/[^\w-]+/g, '') + '.jpg';
+    cv.toBlob(bl => {
+      if (mio !== turno || !bl) return;
+      const d = $('#bDesc'); d.disabled = false;
+      d.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = nombreArch; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+      const f = new File([bl], nombreArch, { type: 'image/jpeg' });
+      const s = $('#bComp');
+      s.hidden = !(navigator.canShare && navigator.canShare({ files: [f] }));
+      s.onclick = () => navigator.share({ files: [f], text: $('#tEstado') ? $('#tEstado').value : '' }).catch(() => { /* cancelado */ });
+    }, 'image/jpeg', 0.9);
   }
 
   // ============================================================
