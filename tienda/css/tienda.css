@@ -191,3 +191,11 @@ body.tema-oscuro .enlace { color: var(--c2); }
   .cinta p { margin-left: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .aviso { transition: none; } }
+
+/* Pedido compartido (11.6) */
+.pedido-comp { display: block; }
+.tabla-pedido { width: 100%; border-collapse: collapse; margin: 10px 0; }
+.tabla-pedido td { padding: 8px 6px; border-bottom: 1px solid #e6e8eb; vertical-align: top; }
+.tabla-pedido td:first-child { white-space: nowrap; font-weight: 600; }
+.tabla-pedido .der { text-align: right; white-space: nowrap; }
+.tabla-pedido tfoot td { border-bottom: 0; font-size: 1.1em; }

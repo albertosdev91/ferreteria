@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.4.0';
+  const VERSION = '11.6.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -211,11 +211,14 @@
   function cerrarFicha() {
     const dlg = $('#ficha');
     if (dlg.open) { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
-    if (/^#p=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    if (/^#(p|pedido)=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   }
   function abrirDesdeHash() {
+    if (!D) return;
+    const ped = /^#pedido=(.+)$/.exec(location.hash);
+    if (ped) { abrirPedidoCompartido(ped[1]); return; }
     const m = /^#p=(.+)$/.exec(location.hash);
-    if (!m || !D) return;
+    if (!m) return;
     const k = decodeURIComponent(m[1]);
     const p = todos().find(x => x.c === k || x.id === k);
     if (p) abrirFicha(p.id, true);
@@ -264,9 +267,53 @@
         '<a class="btn-wa" id="enviarPedido" target="_blank" rel="noopener" href="#">Enviar pedido por WhatsApp</a></footer>');
     actualizarEnlacePedido();
   }
+  /** Enlace que abre la tienda con este pedido (#pedido=CODIGO:CANT,...). */
+  function enlacePedido() {
+    return location.origin + location.pathname + '#pedido=' + carrito.map(x => encodeURIComponent(x.id) + ':' + x.cant).join(',');
+  }
+  function leerPedido(txt) {
+    return String(txt || '').split(',').slice(0, 100).map(par => {
+      const i = par.lastIndexOf(':');
+      let id = '';
+      try { id = decodeURIComponent(i > 0 ? par.slice(0, i) : par); } catch (e) { id = ''; }
+      return { id: id, cant: Math.min(9999, Math.max(1, Math.floor(Number(i > 0 ? par.slice(i + 1) : 1)) || 1)) };
+    }).filter(x => x.id);
+  }
+  /** Ventana "Pedido compartido": lo que pidió el cliente, con los precios de hoy. */
+  function abrirPedidoCompartido(txt) {
+    const items = leerPedido(txt).map(x => Object.assign(x, { p: todos().find(p => p.id === x.id || p.c === x.id) }));
+    const dlg = $('#ficha');
+    let tot = 0;
+    const filas = items.map(x => {
+      const p = x.p;
+      if (!p) return '<tr><td>' + x.cant + ' ×</td><td>' + esc(x.id) + '<br><small class="sub">Ya no está en la tienda</small></td><td></td></tr>';
+      const sub = p.p > 0 ? p.p * x.cant : 0; tot += sub;
+      return '<tr><td>' + x.cant + ' ×</td><td><a href="#p=' + encodeURIComponent(p.id) + '" class="enlace">' + esc((p.combo ? 'COMBO ' : '') + p.n) + '</a>' +
+        '<br><small class="sub">' + (p.p > 0 ? esc(dinero(p.p)) + (p.combo ? ' el combo' : ' c/u') + (p.pa ? ' · oferta' : '') : 'Precio a consultar') +
+        (!disponible(p) ? ' · <b>agotado</b>' : '') + '</small>' +
+        (p.combo ? '<br><small class="sub">Incluye: ' + esc((p.items || []).map(i => i.cant * x.cant + ' × ' + i.n).join(', ')) + '</small>' : '') +
+        '</td><td class="der">' + (sub ? esc(dinero(sub)) : '') + '</td></tr>';
+    }).join('');
+    const hay = items.some(x => x.p && disponible(x.p));
+    dlg.innerHTML = '<button class="cerrar" type="button" data-cerrar aria-label="Cerrar">×</button><div class="ficha-in pedido-comp"><div class="datos">' +
+      '<p class="sub">Pedido compartido</p><h2>' + (items.length ? items.length + (items.length === 1 ? ' producto' : ' productos') : 'Pedido vacío') + '</h2>' +
+      '<table class="tabla-pedido"><tbody>' + filas + '</tbody><tfoot><tr><td></td><td><b>Total aprox.</b></td><td class="der"><b>' + esc(dinero(tot)) + '</b></td></tr></tfoot></table>' +
+      '<p class="sub">Precios de hoy, por unidad. Por mayor o caja cerrada se confirma por WhatsApp.</p>' +
+      (hay ? '<button type="button" class="btn-principal" data-cargar-pedido>Agregar todo a mi pedido</button>' : '') + '</div></div>';
+    dlg._pedido = items;
+    if (!dlg.open) { if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', ''); }
+  }
   function textoPedido() {
     const datos = leer('tienda_cliente', { nombre: '', nota: '' });
+    const modo = cfg.pedido_enlace || 'texto_enlace';
     const l = [cfg.mensaje_pedido || 'Hola, quiero hacer este pedido:', ''];
+    if (modo === 'solo_enlace') {
+      const n = carrito.reduce((t, x) => t + x.cant, 0);
+      l.push('Ver mi pedido (' + n + (n === 1 ? ' producto' : ' productos') + '):', enlacePedido(), '', 'Total aprox.: ' + dinero(total()));
+      if (datos.nombre) l.push('Nombre: ' + datos.nombre);
+      if (datos.nota) l.push('Nota: ' + datos.nota);
+      return l.join('\n');
+    }
     carrito.forEach(x => {
       const p = prodPorId(x.id);
       l.push('• ' + x.cant + ' x ' + (p.combo ? 'COMBO ' : '') + p.n + (p.c ? ' (' + p.c + ')' : '') +
@@ -276,6 +323,7 @@
     l.push('', 'Total aprox.: ' + dinero(total()));
     if (datos.nombre) l.push('Nombre: ' + datos.nombre);
     if (datos.nota) l.push('Nota: ' + datos.nota);
+    if (modo !== 'solo_texto') l.push('', 'Ver el pedido en la tienda:', enlacePedido());
     l.push('', '(Pedido desde la tienda virtual. Precios por unidad; consulto precio por mayor / caja si aplica.)');
     return l.join('\n');
   }
@@ -325,10 +373,15 @@
     const i = $('#fCant', dlg);
     if (ev.target.closest('[data-menos]')) { i.value = Math.max(1, (Number(i.value) || 1) - 1); return; }
     if (ev.target.closest('[data-mas]')) { i.value = (Number(i.value) || 1) + 1; return; }
+    if (ev.target.closest('[data-cargar-pedido]')) {
+      let n = 0;
+      (dlg._pedido || []).forEach(x => { if (x.p && disponible(x.p)) { agregar(x.p.id, x.cant); n++; } });
+      cerrarFicha(); avisar(n + (n === 1 ? ' producto agregado' : ' productos agregados') + ' a su pedido'); abrirCarrito(); return;
+    }
     const a = ev.target.closest('[data-agregar-ficha]');
     if (a) { agregar(a.dataset.agregarFicha, i.value); cerrarFicha(); }
   });
-  $('#ficha').addEventListener('close', () => { if (/^#p=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); });
+  $('#ficha').addEventListener('close', () => { if (/^#(p|pedido)=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); });
   $('#carrito').addEventListener('click', ev => {
     if (ev.target.closest('[data-cerrar-carrito]')) { cerrarCarrito(); return; }
     const m = ev.target.closest('[data-c-menos]'), s = ev.target.closest('[data-c-mas]'), q = ev.target.closest('[data-c-quitar]');

@@ -107,3 +107,30 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
   .mk { grid-template-columns: 1fr auto; }
   .mk span { grid-column: 1 / -1; font-weight: 600; }
 }
+
+/* ---------- Editor de plantillas de imagen (11.6) ---------- */
+#pubTpl { padding: 6px 8px; border: 1px solid var(--linea); border-radius: 6px; max-width: 260px; }
+.editor { position: fixed; inset: 0; background: rgba(15, 19, 46, .55); z-index: 60; display: flex; }
+.ed-in { background: var(--fondo, #eef0f3); margin: auto; width: min(1200px, 100%); height: min(100%, 100vh); display: grid; grid-template-columns: 1fr 400px; overflow: hidden; }
+.ed-lienzo { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; min-height: 0; }
+.ed-lienzo canvas { max-width: 100%; max-height: calc(100vh - 80px); width: auto; height: auto; background: #fff; box-shadow: 0 2px 14px rgba(0,0,0,.2); touch-action: none; cursor: move; }
+.ed-lado { background: var(--papel, #fff); overflow-y: auto; padding: 16px 16px 0; border-left: 1px solid var(--linea); }
+.ed-lado h2 { margin-bottom: 10px; }
+.ed-lado .tarjeta { padding: 10px 12px; margin-bottom: 10px; }
+.ed-lado summary { cursor: pointer; margin-bottom: 6px; }
+.ed-pie { position: sticky; bottom: 0; background: var(--papel, #fff); display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--linea); }
+.capa { display: flex; gap: 4px; align-items: center; padding: 4px; border-radius: 6px; }
+.capa span { flex: 1; cursor: pointer; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capa.sel { background: #e8f0fe; }
+.capa .btn.chico { padding: 3px 7px; }
+.color-fila { display: flex; gap: 6px; }
+.color-fila select { flex: 1; }
+.color-fila input[type=color] { width: 46px; padding: 1px; }
+@media (max-width: 860px) {
+  .ed-in { grid-template-columns: 1fr; grid-template-rows: 46vh 1fr; }
+  .ed-lienzo canvas { max-height: calc(46vh - 50px); }
+  .ed-lado { border-left: 0; border-top: 1px solid var(--linea); }
+}
+
+.editor ~ .panel { z-index: 80; }
+.aviso { z-index: 90; }

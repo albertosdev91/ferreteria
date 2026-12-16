@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.5.0';
+  const VERSION = '11.6.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -359,7 +359,10 @@
       '<div class="fila">' + campo('mayor_desde', 'Precio por mayor desde (unidades)', '', ' inputmode="numeric"') + campo('pocas_unidades', '"Pocas unidades" con este stock o menos', '', ' inputmode="numeric"') +
       campo('dias_nuevo_stock', 'Días del cartel "Nuevo stock"', '', ' inputmode="numeric"') + '</div></div>' +
       '<div class="tarjeta"><h3>Contacto y pedido</h3><div class="fila">' + campo('whatsapp', 'WhatsApp (con 591, sin + ni espacios)', '', ' inputmode="numeric"') + campo('telefono', 'Teléfono') + '</div>' +
-      campo('direccion', 'Dirección') + campo('horario', 'Horario') + campo('mensaje_pedido', 'Primera línea del mensaje del pedido') + '</div>' +
+      campo('direccion', 'Dirección') + campo('horario', 'Horario') + campo('mensaje_pedido', 'Primera línea del mensaje del pedido') +
+      '<label class="campo">El pedido por WhatsApp lleva<select data-k="pedido_enlace">' + [['texto_enlace', 'La lista de productos + un enlace al pedido'], ['solo_enlace', 'Solo el enlace al pedido (mensaje corto)'], ['solo_texto', 'Solo la lista de productos']]
+        .map(o => '<option value="' + o[0] + '"' + ((c.pedido_enlace || 'texto_enlace') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
+      '<p class="nota">El enlace abre la tienda con ese pedido (productos, combos y ofertas, con los precios del día) y un botón para cargarlo al carrito.</p></div>' +
       '<div class="tarjeta"><h3>Enlaces</h3>' + campo('url_tienda', 'Dirección de la tienda (para el catálogo de Meta)', '', ' placeholder="https://usuario.github.io/ferreteria/tienda/" inputmode="url"') +
       '<div class="fila">' + campo('facebook', 'Página de Facebook (opcional)', '', ' placeholder="https://facebook.com/…" inputmode="url"') +
       campo('instagram', 'Instagram (opcional)', '', ' placeholder="https://instagram.com/…" inputmode="url"') + '</div>' +
@@ -408,10 +411,10 @@
   ];
   const MARCADORES = [['nombre', 'nombre del producto o combo'], ['marca', 'marca'], ['precio', 'precio actual (con oferta si hay)'],
     ['normal', 'precio, solo si NO hay oferta'], ['antes', 'precio anterior, solo si hay oferta'], ['oferta', 'nombre de la promoción'],
-    ['hasta', 'fecha en que termina la oferta o el combo'], ['descripcion', 'descripción'], ['caracteristicas', 'características (una por línea)'],
+    ['desde', 'fecha en que empieza la oferta o el combo'], ['hasta', 'fecha en que termina la oferta o el combo'], ['descripcion', 'descripción'], ['caracteristicas', 'características (una por línea)'],
     ['usos', 'ideal para'], ['incluye', 'productos del combo'], ['ahorro', 'cuánto ahorra con el combo'], ['codigo', 'código'],
     ['enlace', 'enlace al producto en la tienda'], ['whatsapp', 'enlace de WhatsApp'], ['tienda', 'nombre de la tienda'],
-    ['direccion', 'dirección'], ['horario', 'horario']];
+    ['direccion', 'dirección'], ['horario', 'horario'], ['telefono', 'número de WhatsApp (+591 …)'], ['slogan', 'slogan de la tienda']];
   let pubSel = null, pubFiltro = 'todos';
   const fechaCorta = iso => { const d = new Date(iso); return isFinite(d) && iso ? d.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
   const ahoraMs = () => Date.now();
@@ -435,13 +438,14 @@
   function valores(sel) {
     const c = D.config;
     const base = String(c.url_tienda || '');
-    const comunes = { whatsapp: c.whatsapp ? 'wa.me/' + c.whatsapp : '', tienda: c.nombre_tienda || '', direccion: c.direccion || '', horario: c.horario || '' };
+    const comunes = { whatsapp: c.whatsapp ? 'wa.me/' + c.whatsapp : '', tienda: c.nombre_tienda || '', direccion: c.direccion || '', horario: c.horario || '',
+      slogan: c.slogan || '', telefono: String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1') };
     if (sel.tipo === 'combo') {
       const x = (D.combos || []).find(y => y.id === sel.id);
       const it = itemsCombo(x).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
       const sep = it.reduce((t, i) => t + n0(i.p.p) * i.cant, 0), pr = n0(x.precio);
       return Object.assign(comunes, { nombre: 'Combo: ' + x.nombre, marca: '', precio: bs(pr), normal: bs(pr), antes: '', oferta: '', hasta: fechaCorta(x.fin),
-        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id,
+        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id, desde: fechaCorta(x.inicio), _combo: true, _oferta: false,
         incluye: it.map(i => i.cant + ' x ' + i.p.n).join(', '), ahorro: sep > pr ? 'Por separado ' + bs(sep) + ': ahorra ' + bs(sep - pr) : '',
         enlace: base ? base + '#p=' + encodeURIComponent(x.id) : '',
         _img: x.imagen || (it[0] ? it[0].p.img : ''), _titulo: 'Combo ' + x.nombre, _num: pr, _cat: 'Combos', _antes: 0, _sep: sep > pr ? sep : 0 });
@@ -452,7 +456,8 @@
     const car = String(p.car || '').split(/\r?\n|;/).map(x => x.replace(/^[-•*\s]+/, '').trim()).filter(Boolean);
     return Object.assign(comunes, { nombre: p.n, marca: marca, codigo: p.c,
       precio: p.p > 0 ? bs(of ? of.n : p.p) : 'Precio a consultar', normal: of ? '' : (p.p > 0 ? bs(p.p) : 'Precio a consultar'),
-      antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : '', hasta: of ? fechaCorta(of.x.fin) : '',
+      antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : '', hasta: of ? fechaCorta(of.x.fin) : '', desde: of ? fechaCorta(of.x.inicio) : '',
+      _combo: false, _oferta: !!of,
       descripcion: p.d || '', caracteristicas: car.map(x => '• ' + x).join('\n'), usos: p.usos || '', incluye: '', ahorro: '',
       enlace: base ? base + '#p=' + encodeURIComponent(p.mid || p.c) : '',
       _img: p.img, _titulo: (p.n + (marca ? ' ' + marca : '')).slice(0, 99), _num: p.p > 0 ? (of ? of.n : p.p) : 0, _cat: p.cat, _antes: of ? p.p : 0, _sep: 0 });
@@ -501,7 +506,8 @@
       (nota ? '<p class="nota">' + nota + '</p>' : '') + '<textarea class="pub-txt" id="' + id + '" readonly rows="' + Math.min(14, Math.max(3, texto.split('\n').length + 1)) + '">' + esc(texto) + '</textarea></div>';
     const campoMk = (id, t, val) => '<div class="mk"><span>' + t + '</span><input id="' + id + '" readonly value="' + esc(val) + '"><button class="btn chico" data-copiar="' + id + '">Copiar</button></div>';
     $('#pubR').innerHTML =
-      '<div class="tarjeta"><div class="pub-cab"><h3>Imagen con precio</h3><div class="fila-btn"><button class="btn chico" data-fmt="v">Para estado (vertical)</button><button class="btn chico" data-fmt="c">Cuadrada</button></div></div>' +
+      '<div class="tarjeta"><div class="pub-cab"><h3>Imagen con precio</h3><div class="fila-btn"><select id="pubTpl" aria-label="Plantilla"></select>' +
+      '<button class="btn chico" id="bTplEd">Editar</button><button class="btn chico" id="bTplNueva">Nueva</button></div></div>' +
       '<div class="pub-img"><canvas id="pubC"></canvas><p class="nota" id="pubCN">Preparando…</p></div>' +
       '<div class="fila-btn"><button class="btn prim" id="bDesc" disabled>Descargar imagen</button><button class="btn" id="bComp" hidden>Compartir</button></div></div>' +
       caja('tEstado', 'Estado de WhatsApp', rellenar(c.tpl_estado, v)) +
@@ -511,10 +517,8 @@
       campoMk('mkT', 'Título', v._titulo) + campoMk('mkP', 'Precio', v._num > 0 ? String(v._num) : '') + campoMk('mkC', 'Categoría (sugerida)', v._cat || 'Herramientas') +
       '<div class="pub-cab" style="margin-top:10px"><b>Descripción</b><button class="btn chico prim" data-copiar="mkD">Copiar</button></div><textarea class="pub-txt" id="mkD" readonly rows="8">' + esc(rellenar(c.tpl_marketplace, v)) + '</textarea></div>';
     $$('#pubR [data-copiar]').forEach(b => b.onclick = () => copiar($('#' + b.dataset.copiar).value, b));
-    let fmt = 'v';
-    const dibujarYa = () => { $$('#pubR [data-fmt]').forEach(b => b.classList.toggle('prim', b.dataset.fmt === fmt)); dibujar(v, fmt); };
-    $$('#pubR [data-fmt]').forEach(b => b.onclick = () => { fmt = b.dataset.fmt; dibujarYa(); });
-    dibujarYa();
+    tplActual = null;
+    imagenPub(v);
   }
   function copiar(t, boton) {
     const ok = () => { avisar('Copiado'); if (boton) { const o = boton.textContent; boton.textContent = '✓ Copiado'; setTimeout(() => { boton.textContent = o; }, 1500); } };
@@ -541,7 +545,83 @@
     });
   }
 
-  // ---------- Imagen con precio (lienzo) ----------
+  // ---------- Imagen con precio: plantillas con capas (11.6) ----------
+  //  Una plantilla = { id, nombre, fmt: 'v' (1080×1920) | 'c' (1080×1080), fondo: { tipo, a, b, img }, capas: [...] }
+  //  Capa = { t: rect|foto|imagen|logo|nombre|texto|sello|precio|antes, x, y, w, h, ... }. Colores: hex, 'c1'/'c2' (tienda), 't1'/'t2' (texto sobre ellos).
+  const TIPOS_CAPA = { texto: 'Texto', sello: 'Sello / cinta', rect: 'Rectángulo', imagen: 'Imagen subida', foto: 'Foto del producto', nombre: 'Nombre del producto',
+    precio: 'Precio', antes: 'Antes / por separado', logo: 'Logo de la tienda' };
+  const MOSTRAR = [['siempre', 'Siempre'], ['oferta', 'Solo con oferta'], ['sin_oferta', 'Solo sin oferta'], ['combo', 'Solo combos'], ['no_combo', 'Solo productos']];
+  const T = (o) => Object.assign({ vis: true, mostrar: 'siempre' }, o);
+  const BASES = [
+    { id: 'base-clasica-v', base: true, nombre: 'Clásica (estado)', fmt: 'v', fondo: { tipo: 'color', a: '#ffffff', b: '#eeeeee', img: '' }, capas: [
+      T({ t: 'rect', x: 0, y: 0, w: 1080, h: 240, fondo: 'c1', radio: 0, op: 1 }),
+      T({ t: 'logo', x: 50, y: 40, w: 160, h: 160 }),
+      T({ t: 'texto', txt: '{tienda}', x: 240, y: 45, w: 800, h: 95, tam: 80, color: 't1', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'texto', txt: '{slogan}', x: 240, y: 140, w: 800, h: 55, tam: 40, color: 't1', peso: 500, fuente: 'txt', al: 'left' }),
+      T({ t: 'foto', x: 60, y: 290, w: 960, h: 880, fondo: '#f2f4f7', radio: 30, ajuste: 'contener' }),
+      T({ t: 'sello', txt: 'OFERTA', mostrar: 'oferta', x: 90, y: 320, w: 260, h: 80, tam: 54, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'sello', txt: 'Hasta el {hasta}', x: 370, y: 320, w: 420, h: 80, tam: 46, fondo: '#1d2733', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'sello', txt: 'COMBO', mostrar: 'combo', x: 90, y: 320, w: 260, h: 80, tam: 54, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'nombre', x: 60, y: 1195, w: 960, h: 205, tam: 92, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }),
+      T({ t: 'antes', x: 60, y: 1410, w: 960, h: 70, tam: 56, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }),
+      T({ t: 'precio', x: 170, y: 1490, w: 740, h: 190, fondo: 'c2', color: 't2', radio: 26 }),
+      T({ t: 'rect', x: 0, y: 1720, w: 1080, h: 200, fondo: 'c1', radio: 0, op: 1 }),
+      T({ t: 'texto', txt: 'Pedidos por WhatsApp', x: 0, y: 1732, w: 1080, h: 60, tam: 42, color: 't1', peso: 600, fuente: 'txt', al: 'center' }),
+      T({ t: 'texto', txt: '{telefono}', x: 0, y: 1795, w: 1080, h: 105, tam: 84, color: 't1', peso: 700, fuente: 'tit', al: 'center' })] },
+    { id: 'base-clasica-c', base: true, nombre: 'Clásica (cuadrada)', fmt: 'c', fondo: { tipo: 'color', a: '#ffffff', b: '#eeeeee', img: '' }, capas: [
+      T({ t: 'rect', x: 0, y: 0, w: 1080, h: 150, fondo: 'c1', radio: 0, op: 1 }),
+      T({ t: 'logo', x: 40, y: 25, w: 100, h: 100 }),
+      T({ t: 'texto', txt: '{tienda}', x: 160, y: 22, w: 880, h: 72, tam: 60, color: 't1', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'texto', txt: '{slogan}', x: 160, y: 94, w: 880, h: 40, tam: 30, color: 't1', peso: 500, fuente: 'txt', al: 'left' }),
+      T({ t: 'foto', x: 60, y: 180, w: 960, h: 500, fondo: '#f2f4f7', radio: 24, ajuste: 'contener' }),
+      T({ t: 'sello', txt: 'OFERTA', mostrar: 'oferta', x: 85, y: 200, w: 220, h: 64, tam: 44, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'sello', txt: 'Hasta el {hasta}', x: 320, y: 200, w: 360, h: 64, tam: 38, fondo: '#1d2733', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'sello', txt: 'COMBO', mostrar: 'combo', x: 85, y: 200, w: 220, h: 64, tam: 44, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'nombre', x: 60, y: 695, w: 960, h: 95, tam: 66, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }),
+      T({ t: 'antes', x: 60, y: 792, w: 960, h: 50, tam: 40, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }),
+      T({ t: 'precio', x: 230, y: 848, w: 620, h: 120, fondo: 'c2', color: 't2', radio: 20 }),
+      T({ t: 'rect', x: 0, y: 985, w: 1080, h: 95, fondo: 'c1', radio: 0, op: 1 }),
+      T({ t: 'texto', txt: 'Pedidos por WhatsApp {telefono}', x: 0, y: 995, w: 1080, h: 75, tam: 50, color: 't1', peso: 700, fuente: 'tit', al: 'center' })] },
+    { id: 'base-foto-v', base: true, nombre: 'Foto grande (estado)', fmt: 'v', fondo: { tipo: 'color', a: '#111111', b: '#000000', img: '' }, capas: [
+      T({ t: 'foto', x: 0, y: 0, w: 1080, h: 1920, fondo: '#ffffff', radio: 0, ajuste: 'cubrir' }),
+      T({ t: 'rect', x: 0, y: 1230, w: 1080, h: 690, fondo: '#000000', radio: 0, op: 0.75 }),
+      T({ t: 'logo', x: 860, y: 60, w: 170, h: 170 }),
+      T({ t: 'sello', txt: 'OFERTA', mostrar: 'oferta', x: 60, y: 80, w: 300, h: 96, tam: 66, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'sello', txt: 'Válido del {desde} al {hasta}', x: 60, y: 190, w: 760, h: 76, tam: 44, fondo: '#ffffff', color: '#1d2733', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'nombre', x: 60, y: 1270, w: 960, h: 215, tam: 98, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'antes', x: 60, y: 1495, w: 960, h: 70, tam: 54, color: '#d5d9de', peso: 600, fuente: 'txt', al: 'left' }),
+      T({ t: 'precio', x: 60, y: 1575, w: 640, h: 180, fondo: 'c2', color: 't2', radio: 24 }),
+      T({ t: 'texto', txt: 'WhatsApp {telefono}', x: 60, y: 1790, w: 960, h: 80, tam: 54, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' })] },
+    { id: 'base-precio-c', base: true, nombre: 'Precio arriba (cuadrada)', fmt: 'c', fondo: { tipo: 'degradado', a: 'c1', b: '#111827', img: '' }, capas: [
+      T({ t: 'precio', x: 60, y: 60, w: 520, h: 160, fondo: 'c2', color: 't2', radio: 20 }),
+      T({ t: 'antes', x: 60, y: 232, w: 520, h: 56, tam: 42, color: '#e5e7eb', peso: 600, fuente: 'txt', al: 'left' }),
+      T({ t: 'nombre', x: 60, y: 310, w: 500, h: 330, tam: 76, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'texto', txt: 'Hasta el {hasta}', x: 60, y: 660, w: 500, h: 60, tam: 44, color: 'c2', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'foto', x: 600, y: 60, w: 420, h: 760, fondo: '#ffffff', radio: 28, ajuste: 'contener' }),
+      T({ t: 'logo', x: 60, y: 840, w: 130, h: 130 }),
+      T({ t: 'texto', txt: '{tienda}', x: 210, y: 850, w: 810, h: 64, tam: 52, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'texto', txt: 'Pedidos por WhatsApp {telefono}', x: 210, y: 915, w: 810, h: 56, tam: 40, color: '#ffffff', peso: 600, fuente: 'txt', al: 'left' })] }
+  ];
+  const temporales = {};   // plantillas usadas "solo ahora" (pueden tener imágenes que no se guardan)
+  const leerJSON = (t, d) => { try { const x = JSON.parse(t || ''); return x == null ? d : x; } catch (e) { return d; } };
+  const misPlantillas = () => leerJSON(D.config.tpl_imagenes, []).filter(p => p && p.id && Array.isArray(p.capas));
+  const todasPlantillas = () => BASES.concat(misPlantillas());
+  const plantillaPorId = id => temporales[id] || todasPlantillas().find(p => p.id === id);
+  const tipoDe = v => v._combo ? 'combo' : v._oferta ? 'oferta' : 'producto';
+  function predDe(v) {
+    const pr = leerJSON(D.config.tpl_img_pred, {});
+    return plantillaPorId(pr[tipoDe(v)]) || BASES[0];
+  }
+  async function guardarPlantillas(lista, pred) {
+    const limpia = JSON.parse(JSON.stringify(lista, (k, x) => typeof x === 'string' && /^data:/.test(x) ? '' : x));
+    const valores = { tpl_imagenes: JSON.stringify(limpia) };
+    if (pred) valores.tpl_img_pred = JSON.stringify(pred);
+    await api('guardarConfig', { valores: valores });
+    D.config.tpl_imagenes = valores.tpl_imagenes;
+    if (pred) D.config.tpl_img_pred = valores.tpl_img_pred;
+  }
+
+  // Fotos: las de Drive se piden a Tienda.gs (el navegador no deja dibujar fotos de otro sitio en el lienzo)
   const fotos = new Map();
   function cargarFoto(url) {
     if (!url) return Promise.resolve(null);
@@ -552,92 +632,395 @@
     fotos.set(url, pr);
     return pr;
   }
-  function luz(hex) { const n = parseInt(String(hex || '#000000').slice(1), 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; }
-  function lineas(cx, texto, ancho, max) {
-    const pal = String(texto).split(/\s+/), l = []; let a = '';
-    pal.forEach(w => { const p = a ? a + ' ' + w : w; if (cx.measureText(p).width > ancho && a) { l.push(a); a = w; } else a = p; });
-    if (a) l.push(a);
-    if (l.length > max) { l.length = max; while (cx.measureText(l[max - 1] + '…').width > ancho && l[max - 1].length) l[max - 1] = l[max - 1].slice(0, -1); l[max - 1] += '…'; }
-    return l;
+  /** Prepara una imagen subida: achica a `max` px; PNG/WEBP conservan la transparencia. */
+  function prepararImagen(archivo, max) {
+    return new Promise((ok, mal) => {
+      if (!/^image\/(jpeg|png|webp)$/.test(archivo.type)) return mal(new Error('Use una imagen JPG, PNG o WEBP.'));
+      const lector = new FileReader();
+      lector.onerror = () => mal(new Error('No se pudo leer la imagen.'));
+      lector.onload = () => {
+        const im = new Image();
+        im.onload = () => {
+          const k = Math.min(1, max / Math.max(im.width, im.height));
+          const cv = document.createElement('canvas');
+          cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+          const cx = cv.getContext('2d');
+          const transparente = archivo.type !== 'image/jpeg';
+          if (!transparente) { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); }
+          cx.drawImage(im, 0, 0, cv.width, cv.height);
+          let url = transparente ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.88);
+          if (url.length > 3.8e6) url = cv.toDataURL('image/webp', 0.88);
+          if (url.length > 3.8e6) url = cv.toDataURL('image/jpeg', 0.8);
+          ok({ dataUrl: url, tipo: url.slice(5, url.indexOf(';')), datos: url.split(',')[1] });
+        };
+        im.onerror = () => mal(new Error('El archivo no es una imagen válida.'));
+        im.src = lector.result;
+      };
+      lector.readAsDataURL(archivo);
+    });
   }
-  function redondo(cx, x, y, w, h, r) { cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
-  let turno = 0;
-  async function dibujar(v, fmt) {
-    const mio = ++turno;
-    const c = D.config, cv = $('#pubC'); if (!cv) return;
-    const W = 1080, H = fmt === 'v' ? 1920 : 1080, k = fmt === 'v' ? 1.25 : 0.74;
-    $('#bDesc').disabled = true; $('#pubCN').textContent = 'Preparando…';
-    try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* sin fuentes: usa las del sistema */ }
-    const [foto, logo] = await Promise.all([cargarFoto(v._img), cargarFoto(c.logo)]);
-    if (mio !== turno) return;
-    cv.width = W; cv.height = H;
-    const cx = cv.getContext('2d');
+  function luz(hex) { const n = parseInt(String(hex || '#000000').slice(1), 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; }
+  function colores() {
+    const c = D.config;
     const c1 = /^#[0-9a-f]{6}$/i.test(c.color_principal) ? c.color_principal : '#0f132e', c2 = /^#[0-9a-f]{6}$/i.test(c.color_secundario) ? c.color_secundario : '#f39c12';
-    const t1 = luz(c1) > 0.6 ? '#1d2733' : '#ffffff', t2 = luz(c2) > 0.6 ? '#1d2733' : '#ffffff';
-    const TIT = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif', TXT = 'Barlow, Arial, sans-serif';
-    cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, W, H);
-    // Cabecera
-    const hc = Math.round(190 * k);
-    cx.fillStyle = c1; cx.fillRect(0, 0, W, hc);
-    let xt = 60;
-    if (logo) { const s = hc - 50, r = Math.min(s / logo.width, s / logo.height); cx.drawImage(logo, 60, (hc - logo.height * r) / 2, logo.width * r, logo.height * r); xt = 60 + logo.width * r + 30; }
-    cx.fillStyle = t1; cx.textBaseline = 'middle';
-    cx.font = '700 ' + Math.round(66 * k) + 'px ' + TIT; cx.fillText(lineas(cx, c.nombre_tienda || 'Tienda', W - xt - 50, 1)[0], xt, hc / 2 - (c.slogan ? 20 * k : 0));
-    if (c.slogan) { cx.font = '500 ' + Math.round(32 * k) + 'px ' + TXT; cx.globalAlpha = .85; cx.fillText(lineas(cx, c.slogan, W - xt - 50, 1)[0], xt, hc / 2 + 34 * k); cx.globalAlpha = 1; }
-    // Pie
-    const hp = Math.round(170 * k);
-    cx.fillStyle = c1; cx.fillRect(0, H - hp, W, hp);
-    cx.fillStyle = t1; cx.textAlign = 'center';
-    const tel = String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1');
-    cx.font = '600 ' + Math.round(34 * k) + 'px ' + TXT; cx.fillText('Pedidos por WhatsApp', W / 2, H - hp + hp * 0.32);
-    cx.font = '700 ' + Math.round(64 * k) + 'px ' + TIT; cx.fillText(tel, W / 2, H - hp + hp * 0.7);
-    cx.textAlign = 'left';
-    // Zona de precio y nombre (de abajo hacia arriba)
-    const yPrecioBase = H - hp - Math.round(60 * k);
-    const hPrecio = Math.round(170 * k);
-    cx.font = '700 ' + Math.round(150 * k) + 'px ' + TIT;
-    const txtP = v._num > 0 ? bs(v._num) : 'Consulte precio';
-    const wP = cx.measureText(txtP).width + 80 * k;
-    const xP = (W - wP) / 2, yP = yPrecioBase - hPrecio;
-    cx.fillStyle = c2; redondo(cx, xP, yP, wP, hPrecio, 22 * k); cx.fill();
-    cx.fillStyle = t2; cx.textAlign = 'center'; cx.fillText(txtP, W / 2, yP + hPrecio / 2 + 6 * k);
-    let yArriba = yP - Math.round(24 * k);
-    const extra = v._antes > 0 ? 'Antes ' + bs(v._antes) : v._sep > 0 ? 'Por separado ' + bs(v._sep) : '';
-    if (extra) {
-      cx.font = '600 ' + Math.round(48 * k) + 'px ' + TXT; cx.fillStyle = '#5b6573';
-      const tx = extra, w = cx.measureText(tx).width, y = yArriba - 24 * k;
-      cx.fillText(tx, W / 2, y);
-      const xi = W / 2 - w / 2 + (v._antes > 0 ? cx.measureText('Antes ').width : cx.measureText('Por separado ').width);
-      cx.strokeStyle = '#c0392b'; cx.lineWidth = 5 * k; cx.beginPath(); cx.moveTo(xi - 4, y); cx.lineTo(W / 2 + w / 2 + 4, y); cx.stroke();
-      yArriba = y - 40 * k;
+    return { c1: c1, c2: c2, t1: luz(c1) > 0.6 ? '#1d2733' : '#ffffff', t2: luz(c2) > 0.6 ? '#1d2733' : '#ffffff' };
+  }
+  const colorDe = (x, C) => !x ? '' : (x in C ? C[x] : x);
+  function redondo(cx, x, y, w, h, r) { r = Math.max(0, Math.min(r || 0, w / 2, h / 2)); cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
+  const FAM = { tit: '"Barlow Condensed", "Arial Narrow", Arial, sans-serif', txt: 'Barlow, Arial, sans-serif' };
+  /** Parte el texto en líneas que entran en `ancho` (respeta saltos de línea). */
+  function partir(cx, texto, ancho) {
+    const out = [];
+    String(texto).split('\n').forEach(par => {
+      const pal = par.split(/\s+/).filter(Boolean); let a = '';
+      if (!pal.length) { out.push(''); return; }
+      pal.forEach(w => { const p = a ? a + ' ' + w : w; if (cx.measureText(p).width > ancho && a) { out.push(a); a = w; } else a = p; });
+      out.push(a);
+    });
+    return out;
+  }
+  /** Texto dentro de una caja: achica la letra hasta que entra. Devuelve las líneas y su medida (para sellos y tachados). */
+  function medirTexto(cx, texto, cp, tamMax) {
+    let s = tamMax || cp.tam || 48, l;
+    for (; s >= 12; s -= 2) {
+      cx.font = (cp.peso || 700) + ' ' + s + 'px ' + (FAM[cp.fuente] || FAM.tit);
+      l = partir(cx, texto, cp.w - (cp.t === 'sello' ? s * 0.8 : 0));
+      if (l.length * s * 1.12 <= cp.h + 2 && l.every(x => cx.measureText(x).width <= cp.w)) break;
     }
-    cx.font = '700 ' + Math.round(74 * k) + 'px ' + TIT; cx.fillStyle = '#1d2733';
-    const ln = lineas(cx, v.nombre, W - 140, 2);
-    yArriba -= 50 * k;
-    for (let i = ln.length - 1; i >= 0; i--) { cx.fillText(ln[i], W / 2, yArriba); yArriba -= 82 * k; }
-    yArriba += 30 * k;
+    return { s: s, l: l, ancho: Math.max.apply(null, l.map(x => cx.measureText(x).width)) };
+  }
+  function escribir(cx, m, cp, color, centrarCaja) {
+    const lh = m.s * 1.12, alto = m.l.length * lh;
+    cx.fillStyle = color; cx.textBaseline = 'middle';
+    cx.textAlign = cp.al === 'center' ? 'center' : cp.al === 'right' ? 'right' : 'left';
+    const xx = cp.al === 'center' ? cp.x + cp.w / 2 : cp.al === 'right' ? cp.x + cp.w : cp.x;
+    let y = cp.y + (centrarCaja ? (cp.h - alto) / 2 : (cp.h - alto) / 2) + lh / 2;
+    m.l.forEach(x => { cx.fillText(x, xx, y); y += lh; });
     cx.textAlign = 'left';
-    // Foto
-    const yF = hc + 40 * k, hF = Math.max(200, yArriba - yF - 10 * k), xF = 60, wF = W - 120;
-    cx.fillStyle = '#f2f4f7'; redondo(cx, xF, yF, wF, hF, 28 * k); cx.fill();
-    if (foto) { const r = Math.min((wF - 60) / foto.width, (hF - 60) / foto.height); const w = foto.width * r, h = foto.height * r; cx.drawImage(foto, xF + (wF - w) / 2, yF + (hF - h) / 2, w, h); }
-    else { cx.fillStyle = '#9aa3ad'; cx.font = '600 ' + Math.round(40 * k) + 'px ' + TXT; cx.textAlign = 'center'; cx.fillText('Sin foto', W / 2, yF + hF / 2); cx.textAlign = 'left'; }
-    // Cintas de oferta
-    const cinta = (t, x, y, fondo, color) => { cx.font = '700 ' + Math.round(46 * k) + 'px ' + TIT; const w = cx.measureText(t).width + 50 * k, h = 70 * k; cx.fillStyle = fondo; redondo(cx, x, y, w, h, 12 * k); cx.fill(); cx.fillStyle = color; cx.fillText(t, x + 25 * k, y + h / 2 + 3); return w; };
-    if (v.oferta) { const w = cinta('OFERTA', xF + 24, yF + 24, '#c0392b', '#ffffff'); if (v.hasta) cinta('Hasta el ' + v.hasta.slice(0, 5), xF + 24 + w + 14, yF + 24, '#1d2733', '#ffffff'); }
-    else if (v._sep > 0) { const w = cinta('COMBO', xF + 24, yF + 24, '#c0392b', '#ffffff'); cinta('Ahorra ' + bs(v._sep - v._num), xF + 24 + w + 14, yF + 24, '#1d2733', '#ffffff'); }
+    return { y0: cp.y + (cp.h - alto) / 2, alto: alto };
+  }
+  /** Reemplaza {marcadores}; si alguno está vacío devuelve null (la capa no se dibuja). */
+  function textoCapa(txt, v) {
+    let vacio = false;
+    const r = String(txt || '').replace(/\{(\w+)\}/g, (m, k) => { if (!(k in v) || k[0] === '_') return m; if (!String(v[k]).trim()) vacio = true; return String(v[k]); });
+    return vacio || !r.trim() ? null : r;
+  }
+  function seMuestra(cp, v) {
+    if (cp.vis === false) return false;
+    switch (cp.mostrar) {
+      case 'oferta': return !!v._oferta;
+      case 'sin_oferta': return !v._oferta;
+      case 'combo': return !!v._combo;
+      case 'no_combo': return !v._combo;
+      default: return true;
+    }
+  }
+  function dibujarImagen(cx, im, cp, ajuste) {
+    const r = ajuste === 'cubrir' ? Math.max(cp.w / im.width, cp.h / im.height) : Math.min(cp.w / im.width, cp.h / im.height);
+    const w = im.width * r, h = im.height * r;
+    cx.save(); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio || 0); cx.clip();
+    cx.drawImage(im, cp.x + (cp.w - w) / 2, cp.y + (cp.h - h) / 2, w, h);
+    cx.restore();
+  }
+  /** Dibuja la plantilla en el lienzo. sel = capa elegida (editor). */
+  async function renderPlantilla(cv, tpl, v, sel) {
+    const c = D.config, C = colores();
+    const W = 1080, H = tpl.fmt === 'v' ? 1920 : 1080;
+    try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* letras del sistema */ }
+    const urls = [tpl.fondo && tpl.fondo.tipo === 'imagen' ? tpl.fondo.img : '', v._img, c.logo].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img));
+    const ims = await Promise.all(urls.map(cargarFoto));
+    const imPor = {}; urls.forEach((u, i) => { if (u) imPor[u] = ims[i]; });
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const cx = cv.getContext('2d');
+    cx.globalAlpha = 1;
+    const f = tpl.fondo || {};
+    if (f.tipo === 'degradado') { const g = cx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, colorDe(f.a, C) || '#ffffff'); g.addColorStop(1, colorDe(f.b, C) || '#dddddd'); cx.fillStyle = g; }
+    else cx.fillStyle = colorDe(f.a, C) || '#ffffff';
+    cx.fillRect(0, 0, W, H);
+    if (f.tipo === 'imagen' && imPor[f.img]) dibujarImagen(cx, imPor[f.img], { x: 0, y: 0, w: W, h: H }, 'cubrir');
+    let fotoOk = !!imPor[v._img];
+    tpl.capas.forEach(cp => {
+      if (!seMuestra(cp, v)) return;
+      cx.globalAlpha = cp.op != null && cp.op !== '' ? Math.max(0, Math.min(1, Number(cp.op))) : 1;
+      switch (cp.t) {
+        case 'rect': if (colorDe(cp.fondo, C)) { cx.fillStyle = colorDe(cp.fondo, C); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); } break;
+        case 'foto': case 'imagen': case 'logo': {
+          const im = cp.t === 'foto' ? imPor[v._img] : cp.t === 'logo' ? imPor[c.logo] : imPor[cp.img];
+          if (cp.t !== 'logo' && colorDe(cp.fondo, C)) { cx.fillStyle = colorDe(cp.fondo, C); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); }
+          if (im) dibujarImagen(cx, im, cp.t === 'foto' && cp.ajuste !== 'cubrir' ? { x: cp.x + 30, y: cp.y + 30, w: cp.w - 60, h: cp.h - 60, radio: 0 } : cp, cp.t === 'logo' ? 'contener' : cp.ajuste);
+          else if (cp.t === 'foto') { cx.fillStyle = '#9aa3ad'; cx.font = '600 40px ' + FAM.txt; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText('Sin foto', cp.x + cp.w / 2, cp.y + cp.h / 2); cx.textAlign = 'left'; }
+          break;
+        }
+        case 'nombre': case 'texto': case 'sello': {
+          const t = cp.t === 'nombre' ? v.nombre : textoCapa(cp.txt, v);
+          if (!t) break;
+          const m = medirTexto(cx, t, cp);
+          const fondo = colorDe(cp.fondo, C);
+          if (fondo) {
+            cx.fillStyle = fondo;
+            if (cp.t === 'sello') {
+              const pad = m.s * 0.4, w = Math.min(cp.w, m.ancho + pad * 2), alto = m.l.length * m.s * 1.12 + pad * 0.6;
+              const x = cp.al === 'center' ? cp.x + (cp.w - w) / 2 : cp.al === 'right' ? cp.x + cp.w - w : cp.x;
+              redondo(cx, x, cp.y + (cp.h - alto) / 2, w, alto, cp.radio != null && cp.radio !== '' ? cp.radio : m.s * 0.22); cx.fill();
+              escribir(cx, m, { x: x + pad, y: cp.y, w: w - pad * 2, h: cp.h, al: cp.al === 'center' ? 'center' : cp.al === 'right' ? 'right' : 'left' }, colorDe(cp.color, C) || '#ffffff');
+              break;
+            }
+            redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill();
+          }
+          escribir(cx, m, cp, colorDe(cp.color, C) || '#1d2733');
+          break;
+        }
+        case 'precio': {
+          const t = v._num > 0 ? bs(v._num) : 'Consulte precio';
+          if (colorDe(cp.fondo, C)) { cx.fillStyle = colorDe(cp.fondo, C); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); }
+          const m = medirTexto(cx, t, Object.assign({}, cp, { w: cp.w * 0.9, peso: 700, fuente: 'tit' }), Math.round(cp.h * 0.8));
+          cx.font = '700 ' + m.s + 'px ' + FAM.tit; cx.fillStyle = colorDe(cp.color, C) || '#1d2733';
+          cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(t, cp.x + cp.w / 2, cp.y + cp.h / 2 + m.s * 0.04); cx.textAlign = 'left';
+          break;
+        }
+        case 'antes': {
+          if (!(v._antes > 0 || v._sep > 0)) break;
+          const ant = v._antes > 0 ? 'Antes ' : 'Por separado ', monto = bs(v._antes > 0 ? v._antes : v._sep);
+          const m = medirTexto(cx, ant + monto, cp);
+          escribir(cx, m, cp, colorDe(cp.color, C) || '#5b6573');
+          const wTot = cx.measureText(ant + monto).width, wAnt = cx.measureText(ant).width;
+          const x0 = cp.al === 'center' ? cp.x + (cp.w - wTot) / 2 : cp.al === 'right' ? cp.x + cp.w - wTot : cp.x;
+          const y = cp.y + cp.h / 2;
+          cx.strokeStyle = '#c0392b'; cx.lineWidth = Math.max(3, m.s * 0.09);
+          cx.beginPath(); cx.moveTo(x0 + wAnt - 4, y); cx.lineTo(x0 + wTot + 4, y); cx.stroke();
+          break;
+        }
+      }
+    });
+    cx.globalAlpha = 1;
+    if (sel) {
+      cx.save(); cx.setLineDash([16, 10]); cx.lineWidth = 6; cx.strokeStyle = '#1a73e8'; cx.strokeRect(sel.x, sel.y, sel.w, sel.h);
+      const hx = Math.min(sel.x + sel.w, W) - 56, hy = Math.min(sel.y + sel.h, H) - 56;
+      cx.setLineDash([]); cx.fillStyle = '#1a73e8'; cx.fillRect(hx, hy, 56, 56);
+      cx.fillStyle = '#fff'; cx.font = '700 40px Arial'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText('⤡', hx + 28, hy + 28); cx.restore();
+    }
+    return { fotoOk: fotoOk };
+  }
+
+  // ---------- Publicar: imagen con la plantilla elegida ----------
+  let turno = 0, tplActual = null;
+  function opcionesPlantillas(elegida) {
+    const g = (l, t) => l.length ? '<optgroup label="' + t + '">' + l.map(p => '<option value="' + esc(p.id) + '"' + (p.id === elegida ? ' selected' : '') + '>' +
+      esc(p.nombre) + ' · ' + (p.fmt === 'v' ? 'vertical' : 'cuadrada') + (temporales[p.id] ? ' (solo ahora)' : '') + '</option>').join('') + '</optgroup>' : '';
+    const tmp = Object.keys(temporales).map(k => temporales[k]).filter(p => !todasPlantillas().some(q => q.id === p.id));
+    return g(misPlantillas().concat(tmp), 'Mis plantillas') + g(BASES, 'Diseños listos');
+  }
+  function imagenPub(v) {
+    if (!tplActual || !plantillaPorId(tplActual)) tplActual = predDe(v).id;
+    const sel = $('#pubTpl');
+    sel.innerHTML = opcionesPlantillas(tplActual);
+    sel.onchange = () => { tplActual = sel.value; dibujar(v); };
+    $('#bTplEd').onclick = () => abrirEditor(plantillaPorId(tplActual), v);
+    $('#bTplNueva').onclick = () => abrirEditor(BASES[0], v, true);
+    dibujar(v);
+  }
+  async function dibujar(v) {
+    const mio = ++turno;
+    const cv = $('#pubC'); if (!cv) return;
+    const tpl = plantillaPorId(tplActual) || BASES[0];
+    $('#bDesc').disabled = true; $('#pubCN').textContent = 'Preparando…';
+    const r = await renderPlantilla(cv, tpl, v);
     if (mio !== turno) return;
-    $('#pubCN').textContent = (fmt === 'v' ? '1080 × 1920 px (estado)' : '1080 × 1080 px') + (foto ? '' : ' · No se pudo cargar la foto');
-    const nombreArch = (fmt === 'v' ? 'estado-' : 'post-') + String(v.codigo || 'producto').replace(/[^\w-]+/g, '') + '.jpg';
+    $('#pubCN').textContent = (tpl.fmt === 'v' ? '1080 × 1920 px (estado)' : '1080 × 1080 px') + (r.fotoOk ? '' : ' · No se pudo cargar la foto');
+    const nombreArch = (tpl.fmt === 'v' ? 'estado-' : 'post-') + String(v.codigo || 'producto').replace(/[^\w-]+/g, '') + '.jpg';
     cv.toBlob(bl => {
       if (mio !== turno || !bl) return;
       const d = $('#bDesc'); d.disabled = false;
       d.onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = nombreArch; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
-      const f = new File([bl], nombreArch, { type: 'image/jpeg' });
+      const fl = new File([bl], nombreArch, { type: 'image/jpeg' });
       const s = $('#bComp');
-      s.hidden = !(navigator.canShare && navigator.canShare({ files: [f] }));
-      s.onclick = () => navigator.share({ files: [f], text: $('#tEstado') ? $('#tEstado').value : '' }).catch(() => { /* cancelado */ });
+      s.hidden = !(navigator.canShare && navigator.canShare({ files: [fl] }));
+      s.onclick = () => navigator.share({ files: [fl], text: $('#tEstado') ? $('#tEstado').value : '' }).catch(() => { /* cancelado */ });
     }, 'image/jpeg', 0.9);
+  }
+
+  // ---------- Editor de plantillas (arrastrar) ----------
+  function abrirEditor(origen, v, nueva) {
+    const copia = JSON.parse(JSON.stringify(origen || BASES[0]));
+    const propia = !copia.base && !nueva && misPlantillas().some(p => p.id === copia.id);
+    if (!propia) { copia.id = 'p-' + Date.now().toString(36); copia.nombre = nueva ? 'Mi plantilla' : copia.nombre.replace(/ \(copia\)$/, '') + ' (copia)'; delete copia.base; }
+    const tpl = copia;
+    const pred = leerJSON(D.config.tpl_img_pred, {});
+    let sel = null, drag = null, pend = false;
+    const el = document.createElement('div');
+    el.className = 'editor';
+    el.innerHTML = '<div class="ed-in" role="dialog" aria-label="Editor de plantilla"><div class="ed-lienzo"><canvas id="edC"></canvas>' +
+      '<p class="nota">Toque un elemento para elegirlo y arrástrelo. El cuadrito azul de la esquina cambia el tamaño.</p></div>' +
+      '<div class="ed-lado"><h2>' + (propia ? 'Editar plantilla' : 'Nueva plantilla') + '</h2>' +
+      '<label class="campo">Nombre<input id="edN" maxlength="40" value="' + esc(tpl.nombre) + '"></label>' +
+      '<div class="campo"><b>Predeterminada para</b><div class="fila-btn">' + [['producto', 'Productos'], ['oferta', 'Ofertas'], ['combo', 'Combos']].map(x =>
+        '<label class="check"><input type="checkbox" data-pred="' + x[0] + '"' + (pred[x[0]] === tpl.id ? ' checked' : '') + '> ' + x[1] + '</label>').join('') + '</div></div>' +
+      '<details class="tarjeta" open><summary><b>Fondo</b></summary><div id="edFondo"></div></details>' +
+      '<details class="tarjeta" open><summary><b>Agregar</b></summary><div class="fila-btn">' + Object.keys(TIPOS_CAPA).map(k => '<button type="button" class="btn chico" data-add-capa="' + k + '">+ ' + TIPOS_CAPA[k] + '</button>').join('') + '</div></details>' +
+      '<details class="tarjeta" open><summary><b>Elementos</b> <small class="nota">(el de abajo queda encima)</small></summary><div id="edCapas"></div></details>' +
+      '<div class="tarjeta" id="edProp"></div>' +
+      '<div class="ed-pie">' + (propia ? '<button type="button" class="btn peligro" id="edBorrar">Borrar</button>' : '') +
+      '<button type="button" class="btn" id="edCerrar">Cancelar</button><button type="button" class="btn" id="edAhora">Usar solo ahora</button><button type="button" class="btn prim" id="edGuardar">Guardar</button></div></div></div>';
+    document.body.appendChild(el);
+    const cv = $('#edC', el);
+    const redibujar = () => { if (pend) return; pend = true; requestAnimationFrame(async () => { pend = false; await renderPlantilla(cv, tpl, v, sel); }); };
+    // ----- color: tienda o propio
+    const OPC_COLOR = [['c1', 'Color 1 de la tienda'], ['c2', 'Color 2 de la tienda'], ['t1', 'Texto sobre color 1'], ['t2', 'Texto sobre color 2']];
+    const campoColor = (clave, etiqueta, valor, conVacio) => {
+      const propio = valor && !OPC_COLOR.some(o => o[0] === valor);
+      return '<label class="campo">' + etiqueta + '<span class="color-fila"><select data-colsel="' + clave + '">' + (conVacio ? '<option value=""' + (!valor ? ' selected' : '') + '>Sin color</option>' : '') +
+        OPC_COLOR.map(o => '<option value="' + o[0] + '"' + (valor === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
+        '<option value="propio"' + (propio ? ' selected' : '') + '>Otro…</option></select><input type="color" data-colval="' + clave + '" value="' + (propio && /^#[0-9a-f]{6}$/i.test(valor) ? valor : '#ffffff') + '"' + (propio ? '' : ' hidden') + '></span></label>';
+    };
+    const leerColor = (cont, clave) => { const s = $('[data-colsel="' + clave + '"]', cont), i = $('[data-colval="' + clave + '"]', cont); i.hidden = s.value !== 'propio'; return s.value === 'propio' ? i.value : s.value; };
+    // ----- subir imagen (Drive o solo ahora)
+    function subirA(destino) {
+      return new Promise(listo => {
+        const box = document.createElement('div');
+        box.className = 'panel';
+        box.innerHTML = '<div role="dialog"><h2>Subir imagen</h2><p class="nota">Use PNG con transparencia para marcos o sellos. Se achica a 1920 px.</p>' +
+          '<input type="file" accept="image/jpeg,image/png,image/webp" id="suF"><div class="campo" style="margin-top:12px">' +
+          '<label class="check"><input type="radio" name="suM" value="drive" checked> Guardar en Drive (se puede reusar en la plantilla)</label><br>' +
+          '<label class="check"><input type="radio" name="suM" value="ahora"> Solo para ahora (no se guarda en ningún lado)</label></div>' +
+          '<div class="pie"><button type="button" class="btn" data-x>Cancelar</button><button type="button" class="btn prim" data-ok>Subir</button></div></div>';
+        document.body.appendChild(box);
+        const fin = u => { box.remove(); listo(u); };
+        $('[data-x]', box).onclick = () => fin(null);
+        $('[data-ok]', box).onclick = ev => ocupado(ev.target, async () => {
+          const f = $('#suF', box).files[0];
+          if (!f) throw new Error('Elija una imagen.');
+          const im = await prepararImagen(f, 1920);
+          if ($('[name="suM"]:checked', box).value === 'ahora') { fotos.set(im.dataUrl, Promise.resolve(await new Promise(ok => { const x = new Image(); x.onload = () => ok(x); x.src = im.dataUrl; }))); fin(im.dataUrl); return; }
+          ev.target.textContent = 'Subiendo…';
+          const r = await api('subirImagen', { tipo: im.tipo, nombre: 'plantilla-' + destino, datos: im.datos });
+          fin(r.url);
+        });
+      });
+    }
+    // ----- fondo
+    function pintarFondo() {
+      const f = tpl.fondo = Object.assign({ tipo: 'color', a: '#ffffff', b: '#dddddd', img: '' }, tpl.fondo);
+      const box = $('#edFondo', el);
+      box.innerHTML = '<label class="campo">Tipo<select id="fT"><option value="color">Color</option><option value="degradado">Degradado</option><option value="imagen">Imagen</option></select></label>' +
+        campoColor('fa', f.tipo === 'degradado' ? 'Color de arriba' : 'Color', f.a) + (f.tipo === 'degradado' ? campoColor('fb', 'Color de abajo', f.b) : '') +
+        (f.tipo === 'imagen' ? '<div class="fila-btn"><button type="button" class="btn chico" id="fSub">' + (f.img ? 'Cambiar imagen' : 'Subir imagen') + '</button>' +
+          (/^data:/.test(f.img) ? '<span class="chip poco">solo para ahora</span>' : '') + '</div><p class="nota">Ej.: un diseño hecho en Canva con espacios para la foto y el precio.</p>' : '');
+      $('#fT', box).value = f.tipo;
+      $('#fT', box).onchange = e => { f.tipo = e.target.value; pintarFondo(); redibujar(); };
+      box.oninput = box.onchange = e => { if (e.target.id === 'fT') return; f.a = leerColor(box, 'fa'); if ($('[data-colsel="fb"]', box)) f.b = leerColor(box, 'fb'); redibujar(); };
+      const s = $('#fSub', box);
+      if (s) s.onclick = async () => { const u = await subirA('fondo'); if (u) { f.img = u; pintarFondo(); redibujar(); } };
+    }
+    // ----- lista de capas
+    const etiqueta = cp => TIPOS_CAPA[cp.t] + (cp.txt ? ': ' + cp.txt.slice(0, 24) : '');
+    function pintarCapas() {
+      $('#edCapas', el).innerHTML = tpl.capas.map((cp, i) => '<div class="capa' + (cp === sel ? ' sel' : '') + '" data-i="' + i + '"><span data-elegir="' + i + '">' + esc(etiqueta(cp)) + (cp.vis === false ? ' <small>(oculto)</small>' : '') + '</span>' +
+        '<button type="button" class="btn chico" data-sub="' + i + '" title="Más atrás"' + (i ? '' : ' disabled') + '>▲</button><button type="button" class="btn chico" data-baj="' + i + '" title="Más adelante"' + (i < tpl.capas.length - 1 ? '' : ' disabled') + '>▼</button>' +
+        '<button type="button" class="btn chico" data-ver="' + i + '" title="Mostrar u ocultar">' + (cp.vis === false ? '🙈' : '👁') + '</button><button type="button" class="btn chico peligro" data-del="' + i + '" title="Quitar">✕</button></div>').join('') ||
+        '<p class="nota">Sin elementos. Agregue uno.</p>';
+    }
+    // ----- propiedades del elegido
+    function pintarProp() {
+      const box = $('#edProp', el);
+      if (!sel) { box.innerHTML = '<p class="nota">Elija un elemento en la imagen o en la lista para cambiarlo.</p>'; return; }
+      const cp = sel, num = (k, t, mn, mx, st) => '<label class="campo">' + t + '<input type="number" data-num="' + k + '" value="' + (cp[k] == null ? '' : cp[k]) + '" min="' + mn + '" max="' + mx + '" step="' + (st || 1) + '"></label>';
+      const textual = ['texto', 'sello', 'nombre', 'antes'].indexOf(cp.t) >= 0;
+      box.innerHTML = '<h3>' + TIPOS_CAPA[cp.t] + '</h3>' +
+        (cp.t === 'texto' || cp.t === 'sello' ? '<label class="campo">Texto <small class="nota">({nombre}, {precio}, {desde}, {hasta}, {telefono}, {tienda}…)</small><textarea data-k="txt" rows="2" maxlength="200">' + esc(cp.txt || '') + '</textarea></label>' : '') +
+        (cp.t === 'imagen' ? '<div class="fila-btn"><button type="button" class="btn chico" id="pSub">' + (cp.img ? 'Cambiar imagen' : 'Subir imagen') + '</button>' + (/^data:/.test(cp.img) ? '<span class="chip poco">solo para ahora</span>' : '') + '</div>' : '') +
+        '<div class="fila">' + num('x', 'X', -1080, 2160) + num('y', 'Y', -1920, 3840) + num('w', 'Ancho', 20, 2160) + num('h', 'Alto', 20, 3840) + '</div>' +
+        (textual ? '<div class="fila">' + num('tam', 'Letra (máx.)', 12, 300) + '<label class="campo">Grosor<select data-k="peso"><option value="400">Normal</option><option value="600">Semi</option><option value="700">Negrita</option></select></label>' +
+          '<label class="campo">Letra<select data-k="fuente"><option value="tit">Angosta (títulos)</option><option value="txt">Normal</option></select></label>' +
+          '<label class="campo">Alinear<select data-k="al"><option value="left">Izquierda</option><option value="center">Centro</option><option value="right">Derecha</option></select></label></div>' : '') +
+        (textual || cp.t === 'precio' ? campoColor('color', 'Color de letra', cp.color) : '') +
+        (['rect', 'precio', 'texto', 'sello', 'foto', 'imagen'].indexOf(cp.t) >= 0 ? campoColor('fondo', 'Color de fondo', cp.fondo, true) : '') +
+        '<div class="fila">' + (['rect', 'precio', 'texto', 'sello', 'foto', 'imagen'].indexOf(cp.t) >= 0 ? num('radio', 'Esquinas redondas', 0, 500) : '') + num('op', 'Opacidad (0 a 1)', 0, 1, 0.05) + '</div>' +
+        (cp.t === 'foto' || cp.t === 'imagen' ? '<label class="campo">Ajuste<select data-k="ajuste"><option value="contener">Que se vea entera</option><option value="cubrir">Que llene el espacio (recorta)</option></select></label>' : '') +
+        '<label class="campo">Mostrar<select data-k="mostrar">' + MOSTRAR.map(o => '<option value="' + o[0] + '">' + o[1] + '</option>').join('') + '</select></label>';
+      $$('select[data-k]', box).forEach(s => { s.value = String(cp[s.dataset.k] == null ? s.options[0].value : cp[s.dataset.k]); });
+      if (cp.op == null) $('[data-num="op"]', box).value = 1;
+      const s = $('#pSub', box);
+      if (s) s.onclick = async () => { const u = await subirA('elemento'); if (u) { cp.img = u; pintarProp(); redibujar(); } };
+    }
+    const elegir = cp => { sel = cp; pintarCapas(); pintarProp(); redibujar(); };
+    $('#edProp', el).addEventListener('input', e => {
+      const cp = sel; if (!cp) return;
+      const t = e.target;
+      if (t.dataset.num) { const n = Number(t.value); if (t.value !== '' && isFinite(n)) cp[t.dataset.num] = n; }
+      else if (t.dataset.k) cp[t.dataset.k] = t.dataset.k === 'peso' ? Number(t.value) : t.value;
+      else if (t.dataset.colsel || t.dataset.colval) { const k = t.dataset.colsel || t.dataset.colval; cp[k] = leerColor($('#edProp', el), k); }
+      if (t.dataset.k === 'txt' || t.dataset.k === 'mostrar') pintarCapas();
+      redibujar();
+    });
+    $('#edProp', el).addEventListener('change', e => { if (e.target.tagName === 'SELECT') e.target.dispatchEvent(new Event('input', { bubbles: true })); });
+    $('#edCapas', el).addEventListener('click', e => {
+      const b = e.target.closest('[data-elegir],[data-sub],[data-baj],[data-ver],[data-del]'); if (!b) return;
+      const L = tpl.capas;
+      if (b.dataset.elegir) return elegir(L[+b.dataset.elegir]);
+      if (b.dataset.sub) { const i = +b.dataset.sub; [L[i - 1], L[i]] = [L[i], L[i - 1]]; }
+      if (b.dataset.baj) { const i = +b.dataset.baj; [L[i + 1], L[i]] = [L[i], L[i + 1]]; }
+      if (b.dataset.ver) { const cp = L[+b.dataset.ver]; cp.vis = cp.vis === false; }
+      if (b.dataset.del) { const cp = L.splice(+b.dataset.del, 1)[0]; if (cp === sel) sel = null; pintarProp(); }
+      pintarCapas(); redibujar();
+    });
+    el.addEventListener('click', async e => {
+      const a = e.target.closest('[data-add-capa]'); if (!a) return;
+      const H = tpl.fmt === 'v' ? 1920 : 1080, t = a.dataset.addCapa;
+      const base = { texto: { txt: 'Su texto aquí', w: 700, h: 100, tam: 60, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center', fondo: '' },
+        sello: { txt: 'NUEVO', w: 300, h: 90, tam: 56, color: '#ffffff', fondo: '#c0392b', peso: 700, fuente: 'tit', al: 'left' },
+        rect: { w: 500, h: 200, fondo: 'c1', radio: 0, op: 1 }, imagen: { w: 600, h: 600, img: '', ajuste: 'contener' }, foto: { w: 700, h: 700, fondo: '', radio: 0, ajuste: 'contener' },
+        nombre: { w: 900, h: 160, tam: 80, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }, precio: { w: 600, h: 160, fondo: 'c2', color: 't2', radio: 20 },
+        antes: { w: 800, h: 60, tam: 48, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }, logo: { w: 180, h: 180 } }[t];
+      const cp = T(Object.assign({ t: t, x: Math.round((1080 - base.w) / 2), y: Math.round((H - base.h) / 2) }, base));
+      if (t === 'imagen') { const u = await subirA('elemento'); if (!u) return; cp.img = u; }
+      tpl.capas.push(cp); elegir(cp);
+    });
+    // ----- arrastrar en el lienzo
+    const punto = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+    cv.addEventListener('pointerdown', e => {
+      const p = punto(e);
+      const hx = sel ? Math.min(sel.x + sel.w, cv.width) - 56 : 0, hy = sel ? Math.min(sel.y + sel.h, cv.height) - 56 : 0;
+      if (sel && p.x >= hx - 8 && p.x <= hx + 64 && p.y >= hy - 8 && p.y <= hy + 64) drag = { modo: 'tam', p: p, w: sel.w, h: sel.h };
+      else {
+        const cp = tpl.capas.slice().reverse().find(c => c.vis !== false && p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h);
+        if (cp !== sel) elegir(cp || null);
+        drag = cp ? { modo: 'mover', p: p, x: cp.x, y: cp.y } : null;
+      }
+      if (drag) { cv.setPointerCapture(e.pointerId); e.preventDefault(); }
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!drag || !sel) return;
+      const p = punto(e), dx = Math.round(p.x - drag.p.x), dy = Math.round(p.y - drag.p.y);
+      if (drag.modo === 'mover') { sel.x = drag.x + dx; sel.y = drag.y + dy; } else { sel.w = Math.max(20, drag.w + dx); sel.h = Math.max(20, drag.h + dy); }
+      redibujar();
+    });
+    const soltar = () => { if (drag) { drag = null; pintarProp(); } };
+    cv.addEventListener('pointerup', soltar); cv.addEventListener('pointercancel', soltar);
+    // ----- guardar
+    const cerrar = () => el.remove();
+    $('#edCerrar', el).onclick = cerrar;
+    const leerNombre = () => { tpl.nombre = $('#edN', el).value.trim() || 'Mi plantilla'; };
+    $('#edAhora', el).onclick = () => { leerNombre(); temporales[tpl.id] = tpl; tplActual = tpl.id; cerrar(); imagenPub(v); avisar('Plantilla usada solo ahora (no se guardó)'); };
+    $('#edGuardar', el).onclick = ev => ocupado(ev.target, async () => {
+      leerNombre();
+      const conTemporales = JSON.stringify(tpl).indexOf('"data:') >= 0;
+      if (conTemporales && !confirm('Las imágenes "solo para ahora" no se guardan en la plantilla: hoy se ven, la próxima vez no. ¿Guardar igual?')) return;
+      const lista = misPlantillas().filter(p => p.id !== tpl.id).concat([tpl]);
+      const p2 = Object.assign({}, leerJSON(D.config.tpl_img_pred, {}));
+      $$('[data-pred]', el).forEach(c => { if (c.checked) p2[c.dataset.pred] = tpl.id; else if (p2[c.dataset.pred] === tpl.id) delete p2[c.dataset.pred]; });
+      await guardarPlantillas(lista, p2);
+      if (conTemporales) temporales[tpl.id] = tpl; else delete temporales[tpl.id];
+      tplActual = tpl.id; cerrar(); imagenPub(v); avisar('Plantilla guardada');
+    });
+    const b = $('#edBorrar', el);
+    if (b) b.onclick = ev => ocupado(ev.target, async () => {
+      if (!confirm('¿Borrar la plantilla "' + tpl.nombre + '"?')) return;
+      const p2 = Object.assign({}, leerJSON(D.config.tpl_img_pred, {}));
+      Object.keys(p2).forEach(k => { if (p2[k] === tpl.id) delete p2[k]; });
+      await guardarPlantillas(misPlantillas().filter(p => p.id !== tpl.id), p2);
+      delete temporales[tpl.id]; tplActual = null; cerrar(); imagenPub(v); avisar('Plantilla borrada');
+    });
+    pintarFondo(); pintarCapas(); pintarProp(); redibujar();
   }
 
   // ============================================================
