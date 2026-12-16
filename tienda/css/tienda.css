@@ -96,6 +96,16 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 16px 90px; }
 .tag::before { content: ""; position: absolute; left: 9px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--papel); }
 .tag small { font: 600 12px var(--f-txt); margin-left: 3px; }
 .tag.consultar { background: var(--linea); color: var(--tinta); font-size: 16px; }
+.precio { display: inline-flex; flex-direction: column; align-items: flex-start; }
+.tag.oferta { background: #d62828; color: #fff; }
+.tag.oferta::before { background: var(--papel); }
+s.antes { color: var(--suave); font-size: 13px; margin: 0 0 2px 4px; }
+.chip.oferta { background: #d62828; border-color: #d62828; color: #fff; }
+.chip.combo { background: var(--c1); border-color: var(--c1); color: var(--c1-txt); }
+.combo-items { background: var(--fondo); border-radius: var(--radio); padding: 10px 12px; }
+.combo-items ul { margin: 6px 0; }
+.oferta-txt { color: #d62828; }
+body.tema-oscuro .oferta-txt { color: #ff8a85; }
 
 .agregar { border: 0; background: var(--c1); color: var(--c1-txt); border-radius: 999px; width: 40px; height: 40px; font-size: 24px; line-height: 1; cursor: pointer; flex: 0 0 auto; }
 .agregar.wa { display: inline-flex; align-items: center; background: #1fa855; color: #fff; font-size: 14px; width: auto; height: 36px; padding: 0 14px; font-weight: 600; text-decoration: none; }
