@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.3.0';
+  const VERSION = '11.4.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,7 +77,7 @@
   }
 
   // ---------- Estructura ----------
-  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
+  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
   function pintar() {
     const tabs = PESTANAS.filter(t => t[0] !== 'usuarios' || ses.rol === 'ADMIN');
     $('#app').innerHTML = '<header class="cabeza"><div class="cabeza-in"><h1>' + esc(D.config.nombre_tienda || 'Tienda') + ' · panel</h1>' +
@@ -87,7 +87,7 @@
       '<main id="cuerpo"></main>';
     $('#bSalir').onclick = () => salir(false);
     $$('[data-tab]').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-    ({ promociones: pPromos, combos: pCombos, productos: pProductos, apariencia: pApariencia, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
+    ({ promociones: pPromos, combos: pCombos, productos: pProductos, apariencia: pApariencia, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
   }
   const visibles = () => D.productos.filter(p => p.visible);
   const porId = id => D.productos.find(p => p.id === id);
@@ -359,7 +359,11 @@
       '<div class="fila">' + campo('mayor_desde', 'Precio por mayor desde (unidades)', '', ' inputmode="numeric"') + campo('pocas_unidades', '"Pocas unidades" con este stock o menos', '', ' inputmode="numeric"') +
       campo('dias_nuevo_stock', 'Días del cartel "Nuevo stock"', '', ' inputmode="numeric"') + '</div></div>' +
       '<div class="tarjeta"><h3>Contacto y pedido</h3><div class="fila">' + campo('whatsapp', 'WhatsApp (con 591, sin + ni espacios)', '', ' inputmode="numeric"') + campo('telefono', 'Teléfono') + '</div>' +
-      campo('direccion', 'Dirección') + campo('horario', 'Horario') + campo('mensaje_pedido', 'Primera línea del mensaje del pedido') + '</div></form>';
+      campo('direccion', 'Dirección') + campo('horario', 'Horario') + campo('mensaje_pedido', 'Primera línea del mensaje del pedido') + '</div>' +
+      '<div class="tarjeta"><h3>Enlaces</h3>' + campo('url_tienda', 'Dirección de la tienda (para el catálogo de Meta)', '', ' placeholder="https://usuario.github.io/ferreteria/tienda/" inputmode="url"') +
+      '<div class="fila">' + campo('facebook', 'Página de Facebook (opcional)', '', ' placeholder="https://facebook.com/…" inputmode="url"') +
+      campo('instagram', 'Instagram (opcional)', '', ' placeholder="https://instagram.com/…" inputmode="url"') + '</div>' +
+      '<p class="nota">Facebook e Instagram salen en el pie de la tienda. Déjelos vacíos si todavía no los tiene.</p></div></form>';
     const pintarSec = () => {
       $('#aSec').innerHTML = orden.map((s, i) => '<li><input type="checkbox" checked data-sq="' + s + '"> ' + (SECC.find(x => x[0] === s) || [s, s])[1] +
         ' <button type="button" class="btn chico" data-sub="' + i + '"' + (i ? '' : ' disabled') + '>↑</button><button type="button" class="btn chico" data-baj="' + i + '"' + (i < orden.length - 1 ? '' : ' disabled') + '>↓</button></li>').join('') +
@@ -385,10 +389,45 @@
     $('#bGuardarA').onclick = ev => ocupado(ev.target, async () => {
       if (!orden.length) throw new Error('Deje al menos una sección visible.');
       const valores = { logo: $('#aLogo').value, banner_imagen: $('#aBanner').value, secciones: orden.join(',') };
-      $$('[data-k]').forEach(i => { valores[i.dataset.k] = i.value; });
+      $$('[data-k]').forEach(i => { valores[i.dataset.k] = i.value.trim(); });
+      if (!valores.url_tienda && !D.config.url_tienda && location.protocol === 'https:') valores.url_tienda = location.href.replace(/admin\/.*$/, '');
       await api('guardarConfig', { valores: valores });
       avisar('Apariencia guardada. La tienda se actualiza al recargarla.');
       await cargar();
+    });
+  }
+
+  // ============================================================
+  //  CATÁLOGO META (WhatsApp Business · Facebook · Instagram)
+  // ============================================================
+  async function pMeta() {
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Catálogo Meta</h2><button class="btn prim" id="bMetaAct">Actualizar ahora</button></div>' +
+      '<p class="nota">La tienda arma sola un documento de Google con sus productos (sin costos ni stock exacto). Meta lo lee y llena el catálogo de ' +
+      'WhatsApp Business, Facebook e Instagram. Se publican los productos visibles con stock, los combos y el precio de oferta de las promociones. ' +
+      'Los agotados y ocultos quedan escondidos en Meta (no se borran) y vuelven solos cuando hay stock.</p><div id="mEst"><p class="cargando">Cargando…</p></div>';
+    const pintarM = r => {
+      const i = r.info || {};
+      const hora = i.en ? fechaTxt(i.en) : 'todavía no';
+      $('#mEst').innerHTML =
+        (i.error ? '<div class="tarjeta" style="border-color:#e3a3a5;background:#fdf1f1"><b>No se pudo actualizar.</b><p>' + esc(i.error) + '</p></div>' : '') +
+        '<div class="tarjeta"><h3>Estado</h3><p>Última actualización: <b>' + esc(hora) + '</b>' + (i.en ? ' · <span class="chip ok">' + (i.activos || 0) + ' publicados</span> <span class="chip gris">' + (i.archivados || 0) + ' escondidos</span>' : '') + '</p>' +
+        '<p>Se actualiza solo cada hora: <b>' + (r.auto ? 'Sí' : 'No') + '</b> ' + (ses.rol === 'ADMIN' ? '<button class="btn chico" id="bMetaAuto">' + (r.auto ? 'Desactivar' : 'Activar') + '</button>' : '') + '</p>' +
+        '<p class="nota">Meta vuelve a leer el documento como máximo una vez por hora: los cambios no se ven al instante.</p></div>' +
+        (r.url ? '<div class="tarjeta"><h3>Enlace para Commerce Manager</h3><p class="nota">Péguelo en Commerce Manager → Catálogo → Fuentes de datos → Google Sheets. Siga la guía de la Fase 11.4.</p>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="mUrl" readonly value="' + esc(r.url) + '" style="flex:1;min-width:220px;padding:8px;border:1px solid var(--linea);border-radius:6px">' +
+          '<button class="btn" id="bMetaCopiar">Copiar</button><a class="btn" href="' + esc(r.url) + '" target="_blank" rel="noopener">Abrir</a></div></div>' : '') +
+        (i.problemas && i.problemas.length ? '<div class="tarjeta"><h3>No se publican (' + i.problemas.length + ')</h3><p class="nota">Corrija esto en el sistema (foto o precio) y vuelva a enviar el producto a la tienda.</p><table><tbody>' +
+          i.problemas.map(x => '<tr><td>' + esc(x.n) + '<br><small class="nota">' + esc(x.id) + '</small></td><td>' + esc(x.motivo) + '</td></tr>').join('') + '</tbody></table></div>' : '');
+      const c = $('#bMetaCopiar');
+      if (c) c.onclick = () => { const u = $('#mUrl'); u.select(); (navigator.clipboard ? navigator.clipboard.writeText(u.value) : Promise.reject()).then(() => avisar('Enlace copiado'), () => { document.execCommand('copy'); avisar('Enlace copiado'); }); };
+      const a = $('#bMetaAuto');
+      if (a) a.onclick = () => ocupado(a, async () => { pintarM(await api('meta', { tipo: 'auto', activar: !r.auto })); avisar('Listo'); });
+    };
+    try { pintarM(await api('meta', { tipo: 'estado' })); } catch (e) { $('#mEst').innerHTML = '<p class="vacio">' + esc(e.message) + '</p>'; }
+    $('#bMetaAct').onclick = ev => ocupado(ev.target, async () => {
+      ev.target.textContent = 'Actualizando…';
+      try { const r = await api('meta', { tipo: 'actualizar' }); pintarM(r); avisar(r.info && r.info.error ? 'Revise el aviso' : 'Catálogo actualizado', !!(r.info && r.info.error)); }
+      finally { ev.target.textContent = 'Actualizar ahora'; }
     });
   }
 
