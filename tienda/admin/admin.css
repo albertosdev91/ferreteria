@@ -134,3 +134,18 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 
 .editor ~ .panel { z-index: 80; }
 .aviso { z-index: 90; }
+
+/* ---------- Publicar: filtros, marcar y varios a la vez (11.6.3) ---------- */
+.pub-filtros { display: grid; gap: 6px; margin: 0 0 8px; }
+.pub-filtros select { width: 100%; padding: 7px 8px; border: 1px solid var(--linea); border-radius: 6px; background: #fff; }
+.pub-marcar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.pub-marcar span { font-weight: 600; font-size: 14px; margin-left: auto; }
+.pub-lista .selector { max-height: calc(100vh - 430px); min-height: 220px; }
+.pub-fila { display: flex; align-items: center; gap: 6px; padding: 0 0 0 10px; border-bottom: 1px solid #f0f1f4; }
+.pub-fila input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--c1); }
+.pub-fila > button { flex: 1; display: flex; gap: 8px; align-items: center; padding: 6px 10px 6px 4px; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; min-width: 0; }
+.pub-fila > button span { min-width: 0; }
+.pub-fila.sel { background: #fff6e0; box-shadow: inset 3px 0 0 var(--c2, #f39c12); }
+.pub-lote { margin-top: 10px; border-color: var(--c1); }
+.pub-lote b { display: block; margin-bottom: 4px; }
+@media (max-width: 760px) { .pub-lista .selector { max-height: 340px; } }

@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.2';
+  const VERSION = '11.6.3';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -476,35 +476,163 @@
   }
   function pPublicar() {
     const combos = (D.combos || []).filter(comboVigente);
-    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Publicar</h2><button class="btn" id="bTpl">Editar plantillas</button></div>' +
-      '<p class="nota">Elija un producto o combo: se arman los textos para copiar y la imagen con el precio. Si tiene una oferta vigente, sale el precio anterior tachado.</p>' +
+    const vis = visibles();
+    const unicos = l => Array.from(new Set(l.filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+    const cats = unicos(vis.map(p => p.cat)), marcas = unicos(vis.map(p => p.m));
+    const usos = unicos([].concat.apply([], vis.map(p => String(p.usos || '').split(',').map(x => x.trim()))));
+    const opc = (t, l, v) => '<option value="">' + t + '</option>' + l.map(x => '<option' + (x === v ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Publicar</h2><button class="btn" id="bTpl">Editar plantillas de texto</button></div>' +
+      '<p class="nota">Toque un producto para ver sus textos e imagen. Para hacer <b>varios a la vez</b>, márquelos con la casilla y use "Generar imágenes".</p>' +
       (!D.config.url_tienda ? '<p class="nota" style="color:#a3262a">Falta la dirección de la tienda (Apariencia → Enlaces): los textos saldrán sin enlace.</p>' : '') +
       '<div class="pub"><div class="pub-lista"><input id="pubB" placeholder="Buscar…" style="width:100%;padding:8px;border:1px solid var(--linea);border-radius:6px">' +
       '<div class="chips-filtro">' + [['todos', 'Todos'], ['oferta', 'Con oferta'], ['combos', 'Combos']].map(f => '<button type="button" class="chip' + (pubFiltro === f[0] ? ' activo' : '') + '" data-pf="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>' +
-      '<div class="selector" id="pubL"></div></div><div id="pubR" class="pub-res"><p class="vacio">Elija un producto o combo de la lista.</p></div></div>';
+      '<div class="pub-filtros"><select id="pfCat" aria-label="Categoría">' + opc('Todas las categorías', cats, pubF.cat) + '</select>' +
+      '<select id="pfUso" aria-label="Uso profesional">' + opc('Todos los usos', usos, pubF.uso) + '</select>' +
+      '<select id="pfMarca" aria-label="Marca">' + opc('Todas las marcas', marcas, pubF.marca) + '</select></div>' +
+      '<div class="pub-marcar"><button type="button" class="btn chico" id="bMarcarT">Marcar todos</button><button type="button" class="btn chico" id="bDesmarcarT">Desmarcar todos</button><span id="pubCuenta"></span></div>' +
+      '<div class="selector" id="pubL"></div><div id="pubLote" class="tarjeta pub-lote" hidden></div></div>' +
+      '<div id="pubR" class="pub-res"><p class="vacio">Elija un producto o combo de la lista.</p></div></div>';
+    let visiblesLista = [];
     const lista = () => {
       const q = norm($('#pubB').value).split(/\s+/).filter(Boolean);
       const okQ = t => q.every(w => norm(t).indexOf(w) >= 0);
+      const porFiltros = !!(pubF.cat || pubF.uso || pubF.marca);
       let l = [];
-      if (pubFiltro !== 'combos') l = visibles().filter(p => (pubFiltro !== 'oferta' || ofertaDe(p)) && okQ(p.n + ' ' + p.m + ' ' + p.c))
+      if (pubFiltro !== 'combos') l = vis.filter(p => (pubFiltro !== 'oferta' || ofertaDe(p)) && okQ(p.n + ' ' + p.m + ' ' + p.c) &&
+          (!pubF.cat || p.cat === pubF.cat) && (!pubF.marca || p.m === pubF.marca) &&
+          (!pubF.uso || String(p.usos || '').split(',').map(x => x.trim()).indexOf(pubF.uso) >= 0))
         .map(p => { const of = ofertaDe(p); return { tipo: 'producto', id: p.id, n: p.n, img: p.img, sub: (p.p > 0 ? (of ? '<s>' + bs(p.p) + '</s> ' + bs(of.n) : bs(p.p)) : 'sin precio') + (p.disp === 'AGOTADO' ? ' · agotado' : '') }; });
-      if (pubFiltro !== 'oferta') l = l.concat(combos.filter(x => okQ(x.nombre + ' combo')).map(x => ({ tipo: 'combo', id: x.id, n: 'Combo: ' + x.nombre, img: x.imagen || ((porId((itemsCombo(x)[0] || {}).id) || {}).img), sub: bs(x.precio) })));
-      $('#pubL').innerHTML = l.slice(0, 150).map(x => '<label data-pub="' + x.tipo + '|' + esc(x.id) + '"' + (pubSel && pubSel.id === x.id ? ' class="sel"' : '') + '>' + img(x.img) + '<span>' + esc(x.n) + '<br><small>' + x.sub + '</small></span></label>').join('') ||
+      if (pubFiltro !== 'oferta' && !porFiltros) l = l.concat(combos.filter(x => okQ(x.nombre + ' combo')).map(x => ({ tipo: 'combo', id: x.id, n: 'Combo: ' + x.nombre, img: x.imagen || ((porId((itemsCombo(x)[0] || {}).id) || {}).img), sub: bs(x.precio) })));
+      visiblesLista = l;
+      $('#pubL').innerHTML = l.slice(0, 300).map(x => { const k = x.tipo + '|' + x.id;
+        return '<div class="pub-fila' + (pubSel && pubSel.id === x.id ? ' sel' : '') + '"><input type="checkbox" data-marca="' + esc(k) + '" aria-label="Marcar ' + esc(x.n) + '"' + (pubMarcados.has(k) ? ' checked' : '') + '>' +
+          '<button type="button" data-pub="' + esc(k) + '">' + img(x.img) + '<span>' + esc(x.n) + '<br><small>' + x.sub + '</small></span></button></div>'; }).join('') +
+        (l.length > 300 ? '<p class="nota" style="padding:8px">Se muestran 300 de ' + l.length + '. Use el buscador o los filtros.</p>' : '') ||
         '<p class="vacio" style="padding:10px">' + (pubFiltro === 'oferta' ? 'No hay productos con oferta vigente.' : 'Nada coincide.') + '</p>';
+      cuenta();
+    };
+    const cuenta = () => {
+      $('#pubCuenta').textContent = pubMarcados.size ? pubMarcados.size + ' marcado' + (pubMarcados.size === 1 ? '' : 's') : '';
+      pintarLote();
     };
     lista();
     $('#pubB').oninput = lista;
     $$('[data-pf]').forEach(b => b.onclick = () => { pubFiltro = b.dataset.pf; $$('[data-pf]').forEach(c => c.classList.toggle('activo', c === b)); lista(); });
+    [['pfCat', 'cat'], ['pfUso', 'uso'], ['pfMarca', 'marca']].forEach(f => { $('#' + f[0]).onchange = e => { pubF[f[1]] = e.target.value; lista(); }; });
+    $('#bMarcarT').onclick = () => { visiblesLista.forEach(x => pubMarcados.add(x.tipo + '|' + x.id)); lista(); };
+    $('#bDesmarcarT').onclick = () => { visiblesLista.forEach(x => pubMarcados.delete(x.tipo + '|' + x.id)); lista(); };
+    $('#pubL').addEventListener('change', ev => { const k = ev.target.dataset.marca; if (!k) return; if (ev.target.checked) pubMarcados.add(k); else pubMarcados.delete(k); cuenta(); });
     $('#pubL').addEventListener('click', ev => {
       const l = ev.target.closest('[data-pub]'); if (!l) return;
       const [tipo, id] = l.dataset.pub.split('|');
       pubSel = { tipo: tipo, id: id };
-      $$('#pubL [data-pub]').forEach(x => x.classList.toggle('sel', x === l));
+      $$('#pubL .pub-fila').forEach(x => x.classList.toggle('sel', x.contains(l)));
       pintarPub();
       if (innerWidth < 760) $('#pubR').scrollIntoView({ behavior: 'smooth' });
     });
     $('#bTpl').onclick = editarPlantillas;
     if (pubSel && (pubSel.tipo === 'combo' ? combos.some(x => x.id === pubSel.id) : porId(pubSel.id))) pintarPub(); else pubSel = null;
+  }
+  let pubF = { cat: '', uso: '', marca: '' };
+  const pubMarcados = new Set();
+  let loteTpl = null, loteArchivos = null;
+  const existe = k => { const [t, id] = k.split('|'); return t === 'combo' ? (D.combos || []).some(x => x.id === id && comboVigente(x)) : !!porId(id); };
+  /** Tarjeta "varios a la vez": plantilla + generar + descargar ZIP / compartir. */
+  function pintarLote() {
+    const box = $('#pubLote'); if (!box) return;
+    Array.from(pubMarcados).forEach(k => { if (!existe(k)) pubMarcados.delete(k); });
+    if (!pubMarcados.size) { box.hidden = true; loteArchivos = null; return; }
+    box.hidden = false;
+    if (!loteTpl || !plantillaPorId(loteTpl)) loteTpl = tplActual && plantillaPorId(tplActual) ? tplActual : BASES[0].id;
+    const tpl = plantillaPorId(loteTpl);
+    box.innerHTML = '<b>Varios a la vez (' + pubMarcados.size + ')</b><p class="nota">El mismo diseño para todos los marcados. Cada imagen lleva la foto, el nombre y el precio de su producto.</p>' +
+      '<label class="campo">Plantilla<select id="loteTpl">' + opcionesPlantillas(loteTpl) + '</select></label>' +
+      (necesitaFondo(tpl) ? '<p class="nota">Esta plantilla usa una imagen de fondo que no se guarda.</p><div class="fila-btn" style="margin-bottom:8px"><button type="button" class="btn chico" data-fondo-local="' + esc(tpl.id) + '">' + (fondoLocal[tpl.id] ? 'Cambiar imagen de fondo' : 'Elegir imagen de fondo') + '</button>' + (fondoLocal[tpl.id] ? '<span class="chip ok">elegida</span>' : '') + '</div>' : '') +
+      '<div class="fila-btn"><button type="button" class="btn prim" id="bLote"' + (pubMarcados.size > 60 ? ' disabled' : '') + '>Generar ' + pubMarcados.size + ' imagen' + (pubMarcados.size === 1 ? '' : 'es') + '</button></div>' +
+      (pubMarcados.size > 60 ? '<p class="nota" style="color:#a3262a">Máximo 60 por vez: desmarque algunos.</p>' : '') +
+      '<p class="nota" id="loteEst"></p><div class="fila-btn" id="loteSal" hidden><button type="button" class="btn prim" id="bLoteZip">Descargar todo (ZIP)</button><button type="button" class="btn" id="bLoteComp" hidden>Compartir todas</button></div>';
+    $('#loteTpl').onchange = e => { loteTpl = e.target.value; loteArchivos = null; pintarLote(); };
+    const fb = $('[data-fondo-local]', box);
+    if (fb) fb.onclick = () => elegirFondoLocal(fb.dataset.fondoLocal, () => { loteArchivos = null; pintarLote(); });
+    $('#bLote').onclick = ev => ocupado(ev.target, generarLote);
+    if (loteArchivos) mostrarSalidaLote();
+  }
+  const aBlob = cv => new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.9));
+  async function generarLote() {
+    const tpl = plantillaPorId(loteTpl);
+    if (necesitaFondo(tpl) && !fondoLocal[tpl.id]) throw new Error('Elija primero la imagen de fondo.');
+    const cv = document.createElement('canvas');
+    const claves = Array.from(pubMarcados);
+    const archivos = [], textos = [], usados = {};
+    for (let i = 0; i < claves.length; i++) {
+      $('#loteEst').textContent = 'Generando ' + (i + 1) + ' de ' + claves.length + '…';
+      const [tipo, id] = claves[i].split('|');
+      const v = valores({ tipo: tipo, id: id });
+      await renderPlantilla(cv, tpl, v);
+      let nombre = (tpl.fmt === 'v' ? 'estado-' : 'post-') + (String(v.codigo || 'producto').replace(/[^\w-]+/g, '') || 'producto');
+      usados[nombre] = (usados[nombre] || 0) + 1; if (usados[nombre] > 1) nombre += '-' + usados[nombre];
+      archivos.push({ nombre: nombre + '.jpg', blob: await aBlob(cv) });
+      textos.push('=== ' + v.nombre + ' (' + nombre + '.jpg) ===\n' + rellenar(D.config.tpl_estado, v));
+    }
+    archivos.push({ nombre: 'textos-estados.txt', blob: new Blob(['\ufeff' + textos.join('\n\n') + '\n'], { type: 'text/plain' }) });
+    loteArchivos = archivos;
+    $('#loteEst').textContent = (archivos.length === 2 ? 'Lista 1 imagen' : 'Listas ' + (archivos.length - 1) + ' imágenes') + ' + textos-estados.txt.';
+    mostrarSalidaLote();
+  }
+  function mostrarSalidaLote() {
+    const sal = $('#loteSal'); if (!sal || !loteArchivos) return;
+    sal.hidden = false;
+    $('#bLoteZip').onclick = ev => ocupado(ev.target, async () => {
+      const zip = await armarZip(loteArchivos);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = 'publicar-' + new Date().toISOString().slice(0, 10) + '.zip';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    });
+    const fls = loteArchivos.filter(x => /\.jpg$/.test(x.nombre)).map(x => new File([x.blob], x.nombre, { type: 'image/jpeg' }));
+    const s = $('#bLoteComp');
+    s.hidden = !(navigator.canShare && navigator.canShare({ files: fls }));
+    s.onclick = () => navigator.share({ files: fls }).catch(() => { /* cancelado */ });
+  }
+  /** ZIP sin compresión (las fotos JPG ya vienen comprimidas). */
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  async function armarZip(lista) {
+    const partes = [], central = []; let pos = 0;
+    const d = new Date(), hora = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dia = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    for (const f of lista) {
+      const datos = new Uint8Array(await f.blob.arrayBuffer()), nombre = new TextEncoder().encode(f.nombre), crc = crc32(datos);
+      const h = new DataView(new ArrayBuffer(30));
+      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, hora, 2], [12, dia, 2], [14, crc, 4], [18, datos.length, 4], [22, datos.length, 4], [26, nombre.length, 2], [28, 0, 2]]
+        .forEach(x => x[2] === 4 ? h.setUint32(x[0], x[1], true) : h.setUint16(x[0], x[1], true));
+      partes.push(h, nombre, datos);
+      const c = new DataView(new ArrayBuffer(46));
+      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, hora, 2], [14, dia, 2], [16, crc, 4], [20, datos.length, 4], [24, datos.length, 4], [28, nombre.length, 2],
+        [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, pos, 4]].forEach(x => x[2] === 4 ? c.setUint32(x[0], x[1], true) : c.setUint16(x[0], x[1], true));
+      central.push(c, nombre);
+      pos += 30 + nombre.length + datos.length;
+    }
+    const tamCentral = central.reduce((t, x) => t + x.byteLength, 0);
+    const fin = new DataView(new ArrayBuffer(22));
+    [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, lista.length, 2], [10, lista.length, 2], [12, tamCentral, 4], [16, pos, 4], [20, 0, 2]]
+      .forEach(x => x[2] === 4 ? fin.setUint32(x[0], x[1], true) : fin.setUint16(x[0], x[1], true));
+    return new Blob(partes.concat(central, [fin]), { type: 'application/zip' });
+  }
+  // Fondo que no se guarda: la plantilla guarda dónde va cada cosa; la imagen se elige en este equipo y vive solo mientras el panel esté abierto
+  const fondoLocal = {};
+  const necesitaFondo = tpl => !!(tpl && tpl.fondo && tpl.fondo.tipo === 'imagen' && !/^https:\/\//.test(tpl.fondo.img || ''));
+  function elegirFondoLocal(tplId, listo) {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = 'image/jpeg,image/png,image/webp';
+    i.onchange = async () => {
+      if (!i.files[0]) return;
+      try {
+        const im = await prepararImagen(i.files[0], 1920);
+        fotos.set(im.dataUrl, new Promise(ok => { const x = new Image(); x.onload = () => ok(x); x.onerror = () => ok(null); x.src = im.dataUrl; }));
+        fondoLocal[tplId] = im.dataUrl;
+        avisar('Fondo elegido (no se guarda)');
+        listo();
+      } catch (e) { avisar(e.message, true); }
+    };
+    i.click();
   }
   function pintarPub() {
     const v = valores(pubSel), c = D.config;
@@ -513,7 +641,7 @@
     const campoMk = (id, t, val) => '<div class="mk"><span>' + t + '</span><input id="' + id + '" readonly value="' + esc(val) + '"><button class="btn chico" data-copiar="' + id + '">Copiar</button></div>';
     $('#pubR').innerHTML =
       '<div class="tarjeta"><div class="pub-cab"><h3>Imagen con precio</h3><div class="fila-btn"><select id="pubTpl" aria-label="Plantilla"></select>' +
-      '<button class="btn chico" id="bTplEd">Editar</button><button class="btn chico" id="bTplNueva">Nueva</button></div></div>' +
+      '<button class="btn chico" id="bTplEd">Editar</button><button class="btn chico" id="bTplNueva">Nueva</button></div></div><div id="pubFondo"></div>' +
       '<div class="pub-img"><canvas id="pubC"></canvas><p class="nota" id="pubCN">Preparando…</p></div>' +
       '<div class="fila-btn"><button class="btn prim" id="bDesc" disabled>Descargar imagen</button><button class="btn" id="bComp" hidden>Compartir</button></div></div>' +
       caja('tEstado', 'Estado de WhatsApp', rellenar(c.tpl_estado, v)) +
@@ -735,7 +863,8 @@
     const c = D.config, C = colores();
     const W = 1080, H = tpl.fmt === 'v' ? 1920 : 1080;
     try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* letras del sistema */ }
-    const urls = [tpl.fondo && tpl.fondo.tipo === 'imagen' ? tpl.fondo.img : '', v._img, c.logo].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img));
+    const fondoImg = tpl.fondo && tpl.fondo.tipo === 'imagen' ? (/^https:|^data:/.test(tpl.fondo.img || '') ? tpl.fondo.img : fondoLocal[tpl.id] || '') : '';
+    const urls = [fondoImg, v._img, c.logo].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img));
     const ims = await Promise.all(urls.map(cargarFoto));
     const imPor = {}; urls.forEach((u, i) => { if (u) imPor[u] = ims[i]; });
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -745,7 +874,8 @@
     if (f.tipo === 'degradado') { const g = cx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, colorDe(f.a, C) || '#ffffff'); g.addColorStop(1, colorDe(f.b, C) || '#dddddd'); cx.fillStyle = g; }
     else cx.fillStyle = colorDe(f.a, C) || '#ffffff';
     cx.fillRect(0, 0, W, H);
-    if (f.tipo === 'imagen' && imPor[f.img]) dibujarImagen(cx, imPor[f.img], { x: 0, y: 0, w: W, h: H }, 'cubrir');
+    if (f.tipo === 'imagen' && imPor[fondoImg]) dibujarImagen(cx, imPor[fondoImg], { x: 0, y: 0, w: W, h: H }, 'cubrir');
+    else if (f.tipo === 'imagen' && sel !== undefined) { cx.fillStyle = '#9aa3ad'; cx.font = '600 44px ' + FAM.txt; cx.textAlign = 'center'; cx.fillText('(aquí va su imagen de fondo)', W / 2, 60); cx.textAlign = 'left'; }
     let fotoOk = !!imPor[v._img];
     tpl.capas.forEach(cp => {
       if (!seMuestra(cp, v)) return;
@@ -861,6 +991,12 @@
     const mio = ++turno;
     const cv = $('#pubC'); if (!cv) return;
     const tpl = plantillaPorId(tplActual) || BASES[0];
+    const pf = $('#pubFondo');
+    if (pf) {
+      pf.innerHTML = necesitaFondo(tpl) ? '<div class="fila-btn" style="margin:0 0 8px"><button type="button" class="btn chico prim" id="bFondoL">' + (fondoLocal[tpl.id] ? 'Cambiar imagen de fondo' : 'Elegir imagen de fondo') + '</button>' +
+        '<span class="nota" style="margin:0">Esta plantilla guarda solo dónde va cada cosa; la imagen de fondo se elige aquí y no se guarda.</span></div>' : '';
+      const b = $('#bFondoL'); if (b) b.onclick = () => elegirFondoLocal(tpl.id, () => dibujar(v));
+    }
     $('#bDesc').disabled = true; $('#pubCN').textContent = 'Preparando…';
     const r = await renderPlantilla(cv, tpl, v);
     if (mio !== turno) return;
@@ -918,8 +1054,8 @@
         box.className = 'panel';
         box.innerHTML = '<div role="dialog"><h2>Subir imagen</h2><p class="nota">Use PNG con transparencia para marcos o sellos. Se achica a 1920 px.</p>' +
           '<input type="file" accept="image/jpeg,image/png,image/webp" id="suF"><div class="campo" style="margin-top:12px">' +
-          '<label class="check"><input type="radio" name="suM" value="drive" checked> Guardar en Drive (se puede reusar en la plantilla)</label><br>' +
-          '<label class="check"><input type="radio" name="suM" value="ahora"> Solo para ahora (no se guarda en ningún lado)</label></div>' +
+          '<label class="check"><input type="radio" name="suM" value="drive"' + (destino === 'fondo' ? '' : ' checked') + '> Guardar en Drive (queda en la plantilla)</label><br>' +
+          '<label class="check"><input type="radio" name="suM" value="ahora"' + (destino === 'fondo' ? ' checked' : '') + '> ' + (destino === 'fondo' ? 'No guardar la imagen: la plantilla guarda solo dónde va cada cosa y la imagen se elige cada vez en Publicar' : 'Solo para ahora (no se guarda en ningún lado)') + '</label></div>' +
           '<div class="pie"><button type="button" class="btn" data-x>Cancelar</button><button type="button" class="btn prim" data-ok>Subir</button></div></div>';
         document.body.appendChild(box);
         const fin = u => { box.remove(); listo(u); };
@@ -942,7 +1078,7 @@
       box.innerHTML = '<label class="campo">Tipo<select id="fT"><option value="color">Color</option><option value="degradado">Degradado</option><option value="imagen">Imagen</option></select></label>' +
         campoColor('fa', f.tipo === 'degradado' ? 'Color de arriba' : 'Color', f.a) + (f.tipo === 'degradado' ? campoColor('fb', 'Color de abajo', f.b) : '') +
         (f.tipo === 'imagen' ? '<div class="fila-btn"><button type="button" class="btn chico" id="fSub">' + (f.img ? 'Cambiar imagen' : 'Subir imagen') + '</button>' +
-          (/^data:/.test(f.img) ? '<span class="chip poco">solo para ahora</span>' : '') + '</div><p class="nota">Ej.: un diseño hecho en Canva con espacios para la foto y el precio.</p>' : '');
+          (/^data:/.test(f.img) || (!f.img && fondoLocal[tpl.id]) ? '<span class="chip poco">no se guarda</span>' : '') + '</div><p class="nota">Ej.: un diseño hecho en Canva con espacios para la foto y el precio. Si elige "No guardar la imagen", Publicar se la pedirá cada vez.</p>' : '');
       $('#fT', box).value = f.tipo;
       $('#fT', box).onchange = e => { f.tipo = e.target.value; pintarFondo(); redibujar(); };
       box.oninput = box.onchange = e => { if (e.target.id === 'fT') return; f.a = leerColor(box, 'fa'); if ($('[data-colsel="fb"]', box)) f.b = leerColor(box, 'fb'); redibujar(); };
@@ -1038,11 +1174,12 @@
     const cerrar = () => el.remove();
     $('#edCerrar', el).onclick = cerrar;
     const leerNombre = () => { tpl.nombre = $('#edN', el).value.trim() || 'Mi plantilla'; };
-    $('#edAhora', el).onclick = () => { leerNombre(); temporales[tpl.id] = tpl; tplActual = tpl.id; cerrar(); imagenPub(v); avisar('Plantilla usada solo ahora (no se guardó)'); };
+    $('#edAhora', el).onclick = () => { leerNombre(); if (tpl.fondo && /^data:/.test(tpl.fondo.img || '')) { fondoLocal[tpl.id] = tpl.fondo.img; tpl.fondo.img = ''; } temporales[tpl.id] = tpl; tplActual = tpl.id; cerrar(); imagenPub(v); avisar('Plantilla usada solo ahora (no se guardó)'); };
     $('#edGuardar', el).onclick = ev => ocupado(ev.target, async () => {
       leerNombre();
-      const conTemporales = JSON.stringify(tpl).indexOf('"data:') >= 0;
-      if (conTemporales && !confirm('Las imágenes "solo para ahora" no se guardan en la plantilla: hoy se ven, la próxima vez no. ¿Guardar igual?')) return;
+      if (tpl.fondo && /^data:/.test(tpl.fondo.img || '')) { fondoLocal[tpl.id] = tpl.fondo.img; tpl.fondo.img = ''; }
+      const conTemporales = JSON.stringify(tpl.capas).indexOf('"data:') >= 0;
+      if (conTemporales && !confirm('Las imágenes "solo para ahora" que agregó como elementos no se guardan: hoy se ven, la próxima vez no. ¿Guardar igual?')) return;
       const lista = misPlantillas().filter(p => p.id !== tpl.id).concat([tpl]);
       const p2 = Object.assign({}, leerJSON(D.config.tpl_img_pred, {}));
       $$('[data-pred]', el).forEach(c => { if (c.checked) p2[c.dataset.pred] = tpl.id; else if (p2[c.dataset.pred] === tpl.id) delete p2[c.dataset.pred]; });
