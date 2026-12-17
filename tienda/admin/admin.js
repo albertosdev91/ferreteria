@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.1';
+  const VERSION = '11.6.2';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -360,13 +360,19 @@
       campo('dias_nuevo_stock', 'Días del cartel "Nuevo stock"', '', ' inputmode="numeric"') + '</div></div>' +
       '<div class="tarjeta"><h3>Contacto y pedido</h3><div class="fila">' + campo('whatsapp', 'WhatsApp (con 591, sin + ni espacios)', '', ' inputmode="numeric"') + campo('telefono', 'Teléfono') + '</div>' +
       campo('direccion', 'Dirección') + campo('horario', 'Horario') + campo('mensaje_pedido', 'Primera línea del mensaje del pedido') +
-      '<label class="campo">El pedido por WhatsApp lleva<select data-k="pedido_enlace">' + [['texto_enlace', 'La lista de productos + un enlace al pedido'], ['solo_enlace', 'Solo el enlace al pedido (mensaje corto)'], ['solo_texto', 'Solo la lista de productos']]
+      '<label class="campo">Pedido por WhatsApp (el cliente elige en su carrito)<select data-k="pedido_enlace">' + [['texto_enlace', 'Viene marcado: lista de productos + enlace'], ['solo_enlace', 'Viene marcado: solo el enlace (mensaje corto)'], ['solo_texto', 'Sin enlace: solo la lista (el cliente no elige)']]
         .map(o => '<option value="' + o[0] + '"' + ((c.pedido_enlace || 'texto_enlace') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
-      '<p class="nota">El enlace abre la tienda con ese pedido (productos, combos y ofertas, con los precios del día) y un botón para cargarlo al carrito.</p></div>' +
+      '<p class="nota">En su carrito, el cliente elige si manda la lista con el enlace o solo el enlace. El enlace abre la tienda con ese pedido (precios del día) y un botón para cargarlo al carrito.</p></div>' +
       '<div class="tarjeta"><h3>Enlaces</h3>' + campo('url_tienda', 'Dirección de la tienda (para el catálogo de Meta)', '', ' placeholder="https://usuario.github.io/ferreteria/tienda/" inputmode="url"') +
       '<div class="fila">' + campo('facebook', 'Página de Facebook (opcional)', '', ' placeholder="https://facebook.com/…" inputmode="url"') +
       campo('instagram', 'Instagram (opcional)', '', ' placeholder="https://instagram.com/…" inputmode="url"') + '</div>' +
-      '<p class="nota">Facebook e Instagram salen en el pie de la tienda. Déjelos vacíos si todavía no los tiene.</p></div></form>';
+      '<p class="nota">Facebook e Instagram salen en el pie de la tienda. Déjelos vacíos si todavía no los tiene.</p></div></form>' +
+      '<div class="tarjeta"><h3>Imagen de vista previa (WhatsApp y Facebook)</h3>' +
+      '<p class="nota">Es la tarjeta que aparece al pasar el enlace de la tienda o de un pedido. Use los datos <b>guardados</b> (nombre, slogan, logo, colores, WhatsApp, dirección). ' +
+      'Descárguela y súbala a GitHub como <code>tienda/vista-previa.jpg</code>. WhatsApp puede tardar unos días en mostrar la nueva.</p>' +
+      '<div class="pub-img"><canvas id="vpC" width="1200" height="630"></canvas></div><div class="fila-btn"><button type="button" class="btn prim" id="bVp">Descargar vista-previa.jpg</button></div></div>';
+    vistaPrevia($('#vpC'));
+    $('#bVp').onclick = () => $('#vpC').toBlob(bl => { const a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = 'vista-previa.jpg'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }, 'image/jpeg', 0.86);
     const pintarSec = () => {
       $('#aSec').innerHTML = orden.map((s, i) => '<li><input type="checkbox" checked data-sq="' + s + '"> ' + (SECC.find(x => x[0] === s) || [s, s])[1] +
         ' <button type="button" class="btn chico" data-sub="' + i + '"' + (i ? '' : ' disabled') + '>↑</button><button type="button" class="btn chico" data-baj="' + i + '"' + (i < orden.length - 1 ? '' : ' disabled') + '>↓</button></li>').join('') +
@@ -802,6 +808,36 @@
       cx.fillStyle = '#fff'; cx.font = '700 40px Arial'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText('⤡', hx + 28, hy + 28); cx.restore();
     }
     return { fotoOk: fotoOk };
+  }
+
+  /** Imagen 1200×630 para la vista previa del enlace (og:image). */
+  async function vistaPrevia(cv) {
+    const c = D.config, C = colores();
+    try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* letras del sistema */ }
+    const logo = await cargarFoto(c.logo);
+    const cx = cv.getContext('2d'), W = 1200, H = 630;
+    cx.fillStyle = C.c1; cx.fillRect(0, 0, W, H);
+    // franja de seguridad a la derecha (como el aviso de mayoristas de la tienda)
+    cx.save(); cx.beginPath(); cx.moveTo(900, 0); cx.lineTo(W, 0); cx.lineTo(W, H); cx.lineTo(760, H); cx.closePath(); cx.clip();
+    for (let x = 600; x < W + H; x += 70) { cx.fillStyle = C.c2; cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x + 35, 0); cx.lineTo(x + 35 - H, H); cx.lineTo(x - H, H); cx.closePath(); cx.fill(); }
+    cx.restore();
+    cx.fillStyle = C.c1; cx.beginPath(); cx.moveTo(880, 0); cx.lineTo(905, 0); cx.lineTo(765, H); cx.lineTo(740, H); cx.closePath(); cx.fill();
+    let y = 70;
+    if (logo) { const r = Math.min(150 / logo.width, 150 / logo.height); cx.fillStyle = '#ffffff'; redondo(cx, 64, y - 6, logo.width * r + 12, logo.height * r + 12, 16); cx.fill(); cx.drawImage(logo, 70, y, logo.width * r, logo.height * r); y += 150 + 40; }
+    else y += 40;
+    cx.fillStyle = C.t1; cx.textBaseline = 'top';
+    let s = 118; cx.font = '700 ' + s + 'px ' + FAM.tit;
+    let l = partir(cx, (c.nombre_tienda || 'Tienda').toUpperCase(), 700);
+    while ((l.length > 2 || l.some(x => cx.measureText(x).width > 700)) && s > 50) { s -= 6; cx.font = '700 ' + s + 'px ' + FAM.tit; l = partir(cx, (c.nombre_tienda || 'Tienda').toUpperCase(), 700); }
+    l.slice(0, 2).forEach(x => { cx.fillText(x, 70, y); y += s * 1.02; });
+    y += 14;
+    cx.font = '500 40px ' + FAM.txt; cx.globalAlpha = .92;
+    partir(cx, c.slogan || 'Herramientas y ferretería · Ofertas y combos', 680).slice(0, 2).forEach(x => { cx.fillText(x, 70, y); y += 50; });
+    cx.globalAlpha = 1;
+    const tel = String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1');
+    cx.fillStyle = C.c2; redondo(cx, 70, H - 150, 600, 72, 14); cx.fill();
+    cx.fillStyle = C.t2; cx.font = '700 44px ' + FAM.tit; cx.textBaseline = 'middle'; cx.fillText('Pedidos por WhatsApp ' + tel, 92, H - 114, 556);
+    if (c.direccion) { cx.fillStyle = C.t1; cx.globalAlpha = .85; cx.font = '500 32px ' + FAM.txt; cx.fillText(c.direccion, 72, H - 45, 660); cx.globalAlpha = 1; }
   }
 
   // ---------- Publicar: imagen con la plantilla elegida ----------
