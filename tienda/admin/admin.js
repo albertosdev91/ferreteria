@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.5';
+  const VERSION = '11.6.6';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -705,8 +705,11 @@
     dinero: ['Dinero', ['M2 6h20v12H2z', 'M12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z', 'M5.5 9v6', 'M18.5 9v6']],
     calendario: ['Fecha', ['M3 5h18v16H3z', 'M3 10h18', 'M8 3v4', 'M16 3v4']],
     megafono: ['Anuncio', ['M3 10v4h4l8 5V5L7 10z', 'M18 9a4 4 0 0 1 0 6', 'M7 14l1.5 5']],
-    corazon: ['Me gusta', ['M12 20s-8-4.8-8-10.4A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.6C20 15.2 12 20 12 20z']]
+    corazon: ['Me gusta', ['M12 20s-8-4.8-8-10.4A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.6C20 15.2 12 20 12 20z']],
+    web: ['Página web', ['M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z', 'M3.5 9h17', 'M3.5 15h17', 'M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z']]
   };
+  const misIconos = () => leerJSON(D.config.tpl_iconos, []).filter(i => i && i.id && i.url);
+  const miIcono = k => misIconos().find(i => i.id === k);
   const svgIcono = (k, tam) => '<svg viewBox="0 0 24 24" width="' + (tam || 22) + '" height="' + (tam || 22) + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     (ICONOS[k] || ICONOS.telefono)[1].map(d => '<path d="' + d + '"/>').join('') + '</svg>';
   const TIPOS_CAPA = { texto: 'Texto', sello: 'Sello / cinta', icono: 'Ícono', rect: 'Rectángulo', imagen: 'Imagen subida', foto: 'Foto del producto', nombre: 'Nombre del producto',
@@ -891,7 +894,7 @@
     const W = 1080, H = tpl.fmt === 'v' ? 1920 : 1080;
     try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* letras del sistema */ }
     const fondoImg = tpl.fondo && tpl.fondo.tipo === 'imagen' ? (/^https:|^data:/.test(tpl.fondo.img || '') ? tpl.fondo.img : fondoLocal[tpl.id] || '') : '';
-    const urls = [fondoImg, v._img, c.logo].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img));
+    const urls = [fondoImg, v._img, c.logo].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img), tpl.capas.filter(x => x.t === 'icono' && miIcono(x.ico)).map(x => miIcono(x.ico).url));
     const ims = await Promise.all(urls.map(cargarFoto));
     const imPor = {}; urls.forEach((u, i) => { if (u) imPor[u] = ims[i]; });
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -909,10 +912,11 @@
       cx.globalAlpha = cp.op != null && cp.op !== '' ? Math.max(0, Math.min(1, Number(cp.op))) : 1;
       switch (cp.t) {
         case 'icono': {
-          const ic = ICONOS[cp.ico] || ICONOS.telefono, col = colorDe(cp.color, C) || '#1d2733', fondo = colorDe(cp.fondo, C);
+          const mio = miIcono(cp.ico), ic = ICONOS[cp.ico] || ICONOS.telefono, col = colorDe(cp.color, C) || '#1d2733', fondo = colorDe(cp.fondo, C);
           const lado = Math.min(cp.w, cp.h), x0 = cp.x + (cp.w - lado) / 2, y0 = cp.y + (cp.h - lado) / 2;
           if (fondo) { cx.fillStyle = fondo; if (cp.forma === 'cuadro') { redondo(cx, x0, y0, lado, lado, lado * 0.22); cx.fill(); } else { cx.beginPath(); cx.arc(x0 + lado / 2, y0 + lado / 2, lado / 2, 0, Math.PI * 2); cx.fill(); } }
           const dentro = fondo ? lado * 0.62 : lado, k = dentro / 24;
+          if (mio) { const im = imPor[mio.url]; if (im) dibujarImagen(cx, im, { x: x0 + (lado - dentro) / 2, y: y0 + (lado - dentro) / 2, w: dentro, h: dentro, radio: 0 }, 'contener'); break; }
           cx.save(); cx.translate(x0 + (lado - dentro) / 2, y0 + (lado - dentro) / 2); cx.scale(k, k);
           cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.lineWidth = Math.max(0.5, Math.min(4, Number(cp.grosor) || 2));
           ic[1].forEach(d => { const pa = new Path2D(d); if (cp.estilo === 'relleno') { cx.fillStyle = col; cx.fill(pa); } cx.strokeStyle = col; cx.stroke(pa); });
@@ -1125,7 +1129,7 @@
       if (s) s.onclick = async () => { const u = await subirA('fondo'); if (u) { f.img = u; pintarFondo(); redibujar(); } };
     }
     // ----- lista de capas
-    const etiqueta = cp => TIPOS_CAPA[cp.t] + (cp.txt ? ': ' + cp.txt.slice(0, 24) : cp.t === 'icono' ? ': ' + (ICONOS[cp.ico] || ICONOS.telefono)[0] : '');
+    const etiqueta = cp => TIPOS_CAPA[cp.t] + (cp.txt ? ': ' + cp.txt.slice(0, 24) : cp.t === 'icono' ? ': ' + (miIcono(cp.ico) ? miIcono(cp.ico).nombre : (ICONOS[cp.ico] || ICONOS.telefono)[0]) : '');
     function pintarCapas() {
       $('#edCapas', el).innerHTML = tpl.capas.map((cp, i) => '<div class="capa' + (cp === sel ? ' sel' : '') + '" data-i="' + i + '"><span data-elegir="' + i + '">' + esc(etiqueta(cp)) + (cp.vis === false ? ' <small>(oculto)</small>' : '') + '</span>' +
         '<button type="button" class="btn chico" data-sub="' + i + '" title="Más atrás"' + (i ? '' : ' disabled') + '>▲</button><button type="button" class="btn chico" data-baj="' + i + '" title="Más adelante"' + (i < tpl.capas.length - 1 ? '' : ' disabled') + '>▼</button>' +
@@ -1140,7 +1144,10 @@
       const textual = ['texto', 'sello', 'nombre', 'antes'].indexOf(cp.t) >= 0;
       box.innerHTML = '<h3>' + TIPOS_CAPA[cp.t] + '</h3>' +
         (cp.t === 'texto' || cp.t === 'sello' ? '<label class="campo">Texto <small class="nota">({nombre}, {precio}, {desde}, {hasta}, {telefono}, {tienda}…)</small><textarea data-k="txt" rows="2" maxlength="200">' + esc(cp.txt || '') + '</textarea></label>' : '') +
-        (cp.t === 'icono' ? '<div class="campo"><b>Elija el ícono</b><div class="iconos-grilla">' + Object.keys(ICONOS).map(k => '<button type="button" class="ico-op' + (cp.ico === k ? ' activo' : '') + '" data-ico="' + k + '" title="' + ICONOS[k][0] + '" aria-label="' + ICONOS[k][0] + '">' + svgIcono(k, 26) + '</button>').join('') + '</div></div>' +
+        (cp.t === 'icono' ? '<div class="campo"><b>Elija el ícono</b><div class="iconos-grilla">' + Object.keys(ICONOS).map(k => '<button type="button" class="ico-op' + (cp.ico === k ? ' activo' : '') + '" data-ico="' + k + '" title="' + ICONOS[k][0] + '" aria-label="' + ICONOS[k][0] + '">' + svgIcono(k, 26) + '</button>').join('') + '</div>' +
+          '<b style="display:block;margin-top:10px">Mis íconos</b><p class="nota" style="margin:2px 0 4px">Suba una vez el logo de WhatsApp, Facebook u otro (PNG con fondo transparente): queda para todas sus plantillas.</p><div class="iconos-grilla">' +
+          misIconos().map(i => '<span class="ico-mio"><button type="button" class="ico-op' + (cp.ico === i.id ? ' activo' : '') + '" data-ico="' + esc(i.id) + '" title="' + esc(i.nombre) + '" aria-label="' + esc(i.nombre) + '">' + img(i.url) + '</button><button type="button" class="ico-quitar" data-quitar-ico="' + esc(i.id) + '" title="Quitar ' + esc(i.nombre) + '" aria-label="Quitar ' + esc(i.nombre) + '">×</button></span>').join('') +
+          '<button type="button" class="ico-op ico-mas" id="bMiIco" title="Subir ícono propio" aria-label="Subir ícono propio">+</button></div></div>' +
           '<div class="fila"><label class="campo">Estilo<select data-k="estilo"><option value="linea">Línea</option><option value="relleno">Relleno</option></select></label>' + num('grosor', 'Grosor de línea', 0.5, 4, 0.25) +
           '<label class="campo">Forma del fondo<select data-k="forma"><option value="circulo">Círculo</option><option value="cuadro">Cuadro redondeado</option></select></label></div>' +
           campoColor('color', 'Color del ícono', cp.color) + campoColor('fondo', 'Color de fondo', cp.fondo, true) : '') +
@@ -1160,7 +1167,34 @@
       if (s) s.onclick = async () => { const u = await subirA('elemento'); if (u) { cp.img = u; pintarProp(); redibujar(); } };
     }
     const elegir = cp => { sel = cp; pintarCapas(); pintarProp(); redibujar(); };
-    $('#edProp', el).addEventListener('click', e => {
+    $('#edProp', el).addEventListener('click', async e => {
+      if (e.target.closest('#bMiIco')) {
+        const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/webp,image/jpeg';
+        i.onchange = () => ocupado(null, async () => {
+          if (!i.files[0]) return;
+          const nombre = (i.files[0].name.replace(/\.[^.]+$/, '') || 'Mi ícono').slice(0, 30);
+          const im = await prepararImagen(i.files[0], 512);
+          avisar('Subiendo ícono…');
+          const r = await api('subirImagen', { tipo: im.tipo, nombre: 'icono-' + nombre, datos: im.datos });
+          const lista = misIconos().concat([{ id: 'mi-' + Date.now().toString(36), nombre: nombre, url: r.url }]);
+          await api('guardarConfig', { valores: { tpl_iconos: JSON.stringify(lista) } });
+          D.config.tpl_iconos = JSON.stringify(lista);
+          if (sel && sel.t === 'icono') { sel.ico = lista[lista.length - 1].id; if (sel.fondo && sel.fondo === 'c1') sel.fondo = ''; }
+          pintarProp(); pintarCapas(); redibujar(); avisar('Ícono guardado: ya está en todas sus plantillas');
+        });
+        i.click(); return;
+      }
+      const q = e.target.closest('[data-quitar-ico]');
+      if (q) {
+        if (!confirm('¿Quitar este ícono de "Mis íconos"? Las plantillas que lo usan mostrarán el teléfono en su lugar.')) return;
+        await ocupado(null, async () => {
+          const lista = misIconos().filter(x => x.id !== q.dataset.quitarIco);
+          await api('guardarConfig', { valores: { tpl_iconos: JSON.stringify(lista) } });
+          D.config.tpl_iconos = JSON.stringify(lista);
+          pintarProp(); pintarCapas(); redibujar();
+        });
+        return;
+      }
       const b = e.target.closest('[data-ico]'); if (!b || !sel) return;
       sel.ico = b.dataset.ico; pintarProp(); pintarCapas(); redibujar();
     });
