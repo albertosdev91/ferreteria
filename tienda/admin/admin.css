@@ -149,3 +149,9 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .pub-lote { margin-top: 10px; border-color: var(--c1); }
 .pub-lote b { display: block; margin-bottom: 4px; }
 @media (max-width: 760px) { .pub-lista .selector { max-height: 340px; } }
+
+/* Ícono en el editor (11.6.5) */
+.iconos-grilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; margin-top: 6px; }
+.ico-op { display: flex; align-items: center; justify-content: center; height: 44px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; color: #1d2733; cursor: pointer; }
+.ico-op:hover { background: #f3f5f8; }
+.ico-op.activo { border-color: var(--c1); box-shadow: 0 0 0 2px var(--c1) inset; background: #eef2ff; }

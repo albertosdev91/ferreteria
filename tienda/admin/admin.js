@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.4';
+  const VERSION = '11.6.5';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -684,7 +684,32 @@
   // ---------- Imagen con precio: plantillas con capas (11.6) ----------
   //  Una plantilla = { id, nombre, fmt: 'v' (1080×1920) | 'c' (1080×1080), fondo: { tipo, a, b, img }, capas: [...] }
   //  Capa = { t: rect|foto|imagen|logo|nombre|texto|sello|precio|antes, x, y, w, h, ... }. Colores: hex, 'c1'/'c2' (tienda), 't1'/'t2' (texto sobre ellos).
-  const TIPOS_CAPA = { texto: 'Texto', sello: 'Sello / cinta', rect: 'Rectángulo', imagen: 'Imagen subida', foto: 'Foto del producto', nombre: 'Nombre del producto',
+  // Íconos de línea propios (cuadro 24×24). Cada uno: nombre visible + trazos SVG.
+  const ICONOS = {
+    telefono: ['Teléfono', ['M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2C10.2 21 3 13.8 3 5a2 2 0 0 1 2-2z']],
+    chat: ['Mensaje', ['M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-4-.9L3 20l1.1-4.4A8.3 8.3 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z', 'M8 10h8', 'M8 13.5h5']],
+    ubicacion: ['Ubicación', ['M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z', 'M12 7.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z']],
+    reloj: ['Horario', ['M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z', 'M12 7v5l3.5 2']],
+    camion: ['Envío', ['M2 6h11v10H2z', 'M13 9h4l4 4v3h-8', 'M6.5 16a2 2 0 1 1 0 4 2 2 0 0 1 0-4z', 'M17.5 16a2 2 0 1 1 0 4 2 2 0 0 1 0-4z']],
+    carrito: ['Carrito', ['M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6', 'M10 18.6a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8z', 'M17 18.6a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8z']],
+    etiqueta: ['Precio', ['M3 12V4h8l10 10-8 8z', 'M7.5 6.5a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z']],
+    porcentaje: ['Descuento', ['M5 19L19 5', 'M7 4.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4z', 'M17 14.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4z']],
+    fuego: ['Oferta', ['M12 22c4 0 7-2.7 7-6.8 0-3.2-2-5.5-3.5-7.2-.3 1.6-1.2 2.8-2.5 3.3C13.5 7.6 11.8 4.4 9 2.5c.2 3-1.6 5.2-3 7.1C4.8 11.2 5 13 5 15.2 5 19.3 8 22 12 22z']],
+    estrella: ['Estrella', ['M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z']],
+    check: ['Listo', ['M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z', 'M8 12.5l2.7 2.7L16.5 9']],
+    regalo: ['Regalo', ['M3 8h18v4H3z', 'M5 12h14v9H5z', 'M12 8v13', 'M12 8C10.5 4.5 7 4.3 7 6.3S9.5 8 12 8c2.5 0 5-.3 5-1.7S13.5 4.5 12 8']],
+    caja: ['Caja', ['M3 7.5l9-4.5 9 4.5v9l-9 4.5-9-4.5z', 'M3 7.5l9 4.5 9-4.5', 'M12 12v9']],
+    llave: ['Herramienta', ['M14.7 6.3a4 4 0 0 0-5.3 5.3L3 18l3 3 6.4-6.4a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z']],
+    martillo: ['Martillo', ['M13 4.5l3-1.5 5 5-1.5 3-1.5-1.5-1.5 1.5-3.5-3.5 1.5-1.5z', 'M12.5 8.5L3.5 17.5a1.4 1.4 0 0 0 0 2l1 1a1.4 1.4 0 0 0 2 0l9-9']],
+    casa: ['Tienda', ['M3 10l9-7 9 7v11H3z', 'M9 21v-6h6v6']],
+    dinero: ['Dinero', ['M2 6h20v12H2z', 'M12 9.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z', 'M5.5 9v6', 'M18.5 9v6']],
+    calendario: ['Fecha', ['M3 5h18v16H3z', 'M3 10h18', 'M8 3v4', 'M16 3v4']],
+    megafono: ['Anuncio', ['M3 10v4h4l8 5V5L7 10z', 'M18 9a4 4 0 0 1 0 6', 'M7 14l1.5 5']],
+    corazon: ['Me gusta', ['M12 20s-8-4.8-8-10.4A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.6C20 15.2 12 20 12 20z']]
+  };
+  const svgIcono = (k, tam) => '<svg viewBox="0 0 24 24" width="' + (tam || 22) + '" height="' + (tam || 22) + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    (ICONOS[k] || ICONOS.telefono)[1].map(d => '<path d="' + d + '"/>').join('') + '</svg>';
+  const TIPOS_CAPA = { texto: 'Texto', sello: 'Sello / cinta', icono: 'Ícono', rect: 'Rectángulo', imagen: 'Imagen subida', foto: 'Foto del producto', nombre: 'Nombre del producto',
     precio: 'Precio', antes: 'Antes / por separado', logo: 'Logo de la tienda' };
   const MOSTRAR = [['siempre', 'Siempre'], ['oferta', 'Solo con oferta'], ['sin_oferta', 'Solo sin oferta'], ['combo', 'Solo combos'], ['no_combo', 'Solo productos']];
   const T = (o) => Object.assign({ vis: true, mostrar: 'siempre' }, o);
@@ -883,6 +908,17 @@
       if (!seMuestra(cp, v)) return;
       cx.globalAlpha = cp.op != null && cp.op !== '' ? Math.max(0, Math.min(1, Number(cp.op))) : 1;
       switch (cp.t) {
+        case 'icono': {
+          const ic = ICONOS[cp.ico] || ICONOS.telefono, col = colorDe(cp.color, C) || '#1d2733', fondo = colorDe(cp.fondo, C);
+          const lado = Math.min(cp.w, cp.h), x0 = cp.x + (cp.w - lado) / 2, y0 = cp.y + (cp.h - lado) / 2;
+          if (fondo) { cx.fillStyle = fondo; if (cp.forma === 'cuadro') { redondo(cx, x0, y0, lado, lado, lado * 0.22); cx.fill(); } else { cx.beginPath(); cx.arc(x0 + lado / 2, y0 + lado / 2, lado / 2, 0, Math.PI * 2); cx.fill(); } }
+          const dentro = fondo ? lado * 0.62 : lado, k = dentro / 24;
+          cx.save(); cx.translate(x0 + (lado - dentro) / 2, y0 + (lado - dentro) / 2); cx.scale(k, k);
+          cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.lineWidth = Math.max(0.5, Math.min(4, Number(cp.grosor) || 2));
+          ic[1].forEach(d => { const pa = new Path2D(d); if (cp.estilo === 'relleno') { cx.fillStyle = col; cx.fill(pa); } cx.strokeStyle = col; cx.stroke(pa); });
+          cx.restore();
+          break;
+        }
         case 'rect': if (colorDe(cp.fondo, C)) { cx.fillStyle = colorDe(cp.fondo, C); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); } break;
         case 'foto': case 'imagen': case 'logo': {
           const im = cp.t === 'foto' ? imPor[v._img] : cp.t === 'logo' ? imPor[c.logo] : imPor[cp.img];
@@ -1089,7 +1125,7 @@
       if (s) s.onclick = async () => { const u = await subirA('fondo'); if (u) { f.img = u; pintarFondo(); redibujar(); } };
     }
     // ----- lista de capas
-    const etiqueta = cp => TIPOS_CAPA[cp.t] + (cp.txt ? ': ' + cp.txt.slice(0, 24) : '');
+    const etiqueta = cp => TIPOS_CAPA[cp.t] + (cp.txt ? ': ' + cp.txt.slice(0, 24) : cp.t === 'icono' ? ': ' + (ICONOS[cp.ico] || ICONOS.telefono)[0] : '');
     function pintarCapas() {
       $('#edCapas', el).innerHTML = tpl.capas.map((cp, i) => '<div class="capa' + (cp === sel ? ' sel' : '') + '" data-i="' + i + '"><span data-elegir="' + i + '">' + esc(etiqueta(cp)) + (cp.vis === false ? ' <small>(oculto)</small>' : '') + '</span>' +
         '<button type="button" class="btn chico" data-sub="' + i + '" title="Más atrás"' + (i ? '' : ' disabled') + '>▲</button><button type="button" class="btn chico" data-baj="' + i + '" title="Más adelante"' + (i < tpl.capas.length - 1 ? '' : ' disabled') + '>▼</button>' +
@@ -1104,6 +1140,10 @@
       const textual = ['texto', 'sello', 'nombre', 'antes'].indexOf(cp.t) >= 0;
       box.innerHTML = '<h3>' + TIPOS_CAPA[cp.t] + '</h3>' +
         (cp.t === 'texto' || cp.t === 'sello' ? '<label class="campo">Texto <small class="nota">({nombre}, {precio}, {desde}, {hasta}, {telefono}, {tienda}…)</small><textarea data-k="txt" rows="2" maxlength="200">' + esc(cp.txt || '') + '</textarea></label>' : '') +
+        (cp.t === 'icono' ? '<div class="campo"><b>Elija el ícono</b><div class="iconos-grilla">' + Object.keys(ICONOS).map(k => '<button type="button" class="ico-op' + (cp.ico === k ? ' activo' : '') + '" data-ico="' + k + '" title="' + ICONOS[k][0] + '" aria-label="' + ICONOS[k][0] + '">' + svgIcono(k, 26) + '</button>').join('') + '</div></div>' +
+          '<div class="fila"><label class="campo">Estilo<select data-k="estilo"><option value="linea">Línea</option><option value="relleno">Relleno</option></select></label>' + num('grosor', 'Grosor de línea', 0.5, 4, 0.25) +
+          '<label class="campo">Forma del fondo<select data-k="forma"><option value="circulo">Círculo</option><option value="cuadro">Cuadro redondeado</option></select></label></div>' +
+          campoColor('color', 'Color del ícono', cp.color) + campoColor('fondo', 'Color de fondo', cp.fondo, true) : '') +
         (cp.t === 'imagen' ? '<div class="fila-btn"><button type="button" class="btn chico" id="pSub">' + (cp.img ? 'Cambiar imagen' : 'Subir imagen') + '</button>' + (/^data:/.test(cp.img) ? '<span class="chip poco">solo para ahora</span>' : '') + '</div>' : '') +
         '<div class="fila">' + num('x', 'X', -1080, 2160) + num('y', 'Y', -1920, 3840) + num('w', 'Ancho', 20, 2160) + num('h', 'Alto', 20, 3840) + '</div>' +
         (textual ? '<div class="fila">' + num('tam', 'Letra (máx.)', 12, 300) + '<label class="campo">Grosor<select data-k="peso"><option value="400">Normal</option><option value="600">Semi</option><option value="700">Negrita</option></select></label>' +
@@ -1120,6 +1160,10 @@
       if (s) s.onclick = async () => { const u = await subirA('elemento'); if (u) { cp.img = u; pintarProp(); redibujar(); } };
     }
     const elegir = cp => { sel = cp; pintarCapas(); pintarProp(); redibujar(); };
+    $('#edProp', el).addEventListener('click', e => {
+      const b = e.target.closest('[data-ico]'); if (!b || !sel) return;
+      sel.ico = b.dataset.ico; pintarProp(); pintarCapas(); redibujar();
+    });
     $('#edProp', el).addEventListener('input', e => {
       const cp = sel; if (!cp) return;
       const t = e.target;
@@ -1147,7 +1191,8 @@
         sello: { txt: 'NUEVO', w: 300, h: 90, tam: 56, color: '#ffffff', fondo: '#c0392b', peso: 700, fuente: 'tit', al: 'left' },
         rect: { w: 500, h: 200, fondo: 'c1', radio: 0, op: 1 }, imagen: { w: 600, h: 600, img: '', ajuste: 'contener' }, foto: { w: 700, h: 700, fondo: '', radio: 0, ajuste: 'contener' },
         nombre: { w: 900, h: 160, tam: 80, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }, precio: { w: 600, h: 160, fondo: 'c2', color: 't2', radio: 20 },
-        antes: { w: 800, h: 60, tam: 48, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }, logo: { w: 180, h: 180 } }[t];
+        antes: { w: 800, h: 60, tam: 48, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }, logo: { w: 180, h: 180 },
+        icono: { w: 140, h: 140, ico: 'chat', color: 't1', fondo: 'c1', forma: 'circulo', estilo: 'linea', grosor: 2 } }[t];
       const cp = T(Object.assign({ t: t, x: Math.round((1080 - base.w) / 2), y: Math.round((H - base.h) / 2) }, base));
       if (t === 'imagen') { const u = await subirA('elemento'); if (!u) return; cp.img = u; }
       tpl.capas.push(cp); elegir(cp);
