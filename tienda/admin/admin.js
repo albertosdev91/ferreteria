@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.3';
+  const VERSION = '11.6.4';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -482,7 +482,7 @@
     const usos = unicos([].concat.apply([], vis.map(p => String(p.usos || '').split(',').map(x => x.trim()))));
     const opc = (t, l, v) => '<option value="">' + t + '</option>' + l.map(x => '<option' + (x === v ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Publicar</h2><button class="btn" id="bTpl">Editar plantillas de texto</button></div>' +
-      '<p class="nota">Toque un producto para ver sus textos e imagen. Para hacer <b>varios a la vez</b>, márquelos con la casilla y use "Generar imágenes".</p>' +
+      '<p class="nota">Toque un producto para ver sus textos y su imagen, y edite el diseño. Para hacer <b>varios a la vez</b>, márquelos con la casilla: debajo de la imagen aparece "Usar este diseño en los marcados".</p>' +
       (!D.config.url_tienda ? '<p class="nota" style="color:#a3262a">Falta la dirección de la tienda (Apariencia → Enlaces): los textos saldrán sin enlace.</p>' : '') +
       '<div class="pub"><div class="pub-lista"><input id="pubB" placeholder="Buscar…" style="width:100%;padding:8px;border:1px solid var(--linea);border-radius:6px">' +
       '<div class="chips-filtro">' + [['todos', 'Todos'], ['oferta', 'Con oferta'], ['combos', 'Combos']].map(f => '<button type="button" class="chip' + (pubFiltro === f[0] ? ' activo' : '') + '" data-pf="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>' +
@@ -490,7 +490,7 @@
       '<select id="pfUso" aria-label="Uso profesional">' + opc('Todos los usos', usos, pubF.uso) + '</select>' +
       '<select id="pfMarca" aria-label="Marca">' + opc('Todas las marcas', marcas, pubF.marca) + '</select></div>' +
       '<div class="pub-marcar"><button type="button" class="btn chico" id="bMarcarT">Marcar todos</button><button type="button" class="btn chico" id="bDesmarcarT">Desmarcar todos</button><span id="pubCuenta"></span></div>' +
-      '<div class="selector" id="pubL"></div><div id="pubLote" class="tarjeta pub-lote" hidden></div></div>' +
+      '<div class="selector" id="pubL"></div></div>' +
       '<div id="pubR" class="pub-res"><p class="vacio">Elija un producto o combo de la lista.</p></div></div>';
     let visiblesLista = [];
     const lista = () => {
@@ -513,7 +513,12 @@
     };
     const cuenta = () => {
       $('#pubCuenta').textContent = pubMarcados.size ? pubMarcados.size + ' marcado' + (pubMarcados.size === 1 ? '' : 's') : '';
-      pintarLote();
+      if (!pubSel && pubMarcados.size) {
+        const [tipo, id] = Array.from(pubMarcados)[0].split('|');
+        pubSel = { tipo: tipo, id: id };
+        $$('#pubL .pub-fila').forEach(x => x.classList.toggle('sel', !!$('[data-pub="' + tipo + '|' + id + '"]', x)));
+        pintarPub();
+      } else pintarLote();
     };
     lista();
     $('#pubB').oninput = lista;
@@ -535,32 +540,28 @@
   }
   let pubF = { cat: '', uso: '', marca: '' };
   const pubMarcados = new Set();
-  let loteTpl = null, loteArchivos = null;
+  let loteArchivos = null;
   const existe = k => { const [t, id] = k.split('|'); return t === 'combo' ? (D.combos || []).some(x => x.id === id && comboVigente(x)) : !!porId(id); };
   /** Tarjeta "varios a la vez": plantilla + generar + descargar ZIP / compartir. */
+  /** Debajo de la imagen: usar ESTE diseño (la plantilla elegida arriba, con su fondo) en todos los marcados. */
   function pintarLote() {
     const box = $('#pubLote'); if (!box) return;
     Array.from(pubMarcados).forEach(k => { if (!existe(k)) pubMarcados.delete(k); });
     if (!pubMarcados.size) { box.hidden = true; loteArchivos = null; return; }
     box.hidden = false;
-    if (!loteTpl || !plantillaPorId(loteTpl)) loteTpl = tplActual && plantillaPorId(tplActual) ? tplActual : BASES[0].id;
-    const tpl = plantillaPorId(loteTpl);
-    box.innerHTML = '<b>Varios a la vez (' + pubMarcados.size + ')</b><p class="nota">El mismo diseño para todos los marcados. Cada imagen lleva la foto, el nombre y el precio de su producto.</p>' +
-      '<label class="campo">Plantilla<select id="loteTpl">' + opcionesPlantillas(loteTpl) + '</select></label>' +
-      (necesitaFondo(tpl) ? '<p class="nota">Esta plantilla usa una imagen de fondo que no se guarda.</p><div class="fila-btn" style="margin-bottom:8px"><button type="button" class="btn chico" data-fondo-local="' + esc(tpl.id) + '">' + (fondoLocal[tpl.id] ? 'Cambiar imagen de fondo' : 'Elegir imagen de fondo') + '</button>' + (fondoLocal[tpl.id] ? '<span class="chip ok">elegida</span>' : '') + '</div>' : '') +
-      '<div class="fila-btn"><button type="button" class="btn prim" id="bLote"' + (pubMarcados.size > 60 ? ' disabled' : '') + '>Generar ' + pubMarcados.size + ' imagen' + (pubMarcados.size === 1 ? '' : 'es') + '</button></div>' +
-      (pubMarcados.size > 60 ? '<p class="nota" style="color:#a3262a">Máximo 60 por vez: desmarque algunos.</p>' : '') +
-      '<p class="nota" id="loteEst"></p><div class="fila-btn" id="loteSal" hidden><button type="button" class="btn prim" id="bLoteZip">Descargar todo (ZIP)</button><button type="button" class="btn" id="bLoteComp" hidden>Compartir todas</button></div>';
-    $('#loteTpl').onchange = e => { loteTpl = e.target.value; loteArchivos = null; pintarLote(); };
-    const fb = $('[data-fondo-local]', box);
-    if (fb) fb.onclick = () => elegirFondoLocal(fb.dataset.fondoLocal, () => { loteArchivos = null; pintarLote(); });
+    const n = pubMarcados.size;
+    box.innerHTML = '<b>Usar este diseño en los ' + n + ' marcado' + (n === 1 ? '' : 's') + '</b>' +
+      '<p class="nota">Misma plantilla y mismo fondo de arriba; cada imagen lleva la foto, el nombre y el precio de su producto. Cambie el diseño arriba con Editar.</p>' +
+      '<div class="fila-btn"><button type="button" class="btn prim" id="bLote"' + (n > 60 ? ' disabled' : '') + '>Generar ' + n + ' imagen' + (n === 1 ? '' : 'es') + '</button>' +
+      '<button type="button" class="btn prim" id="bLoteZip" hidden>Descargar todo (ZIP)</button><button type="button" class="btn" id="bLoteComp" hidden>Compartir todas</button></div>' +
+      (n > 60 ? '<p class="nota" style="color:#a3262a">Máximo 60 por vez: desmarque algunos.</p>' : '') + '<p class="nota" id="loteEst"></p>';
     $('#bLote').onclick = ev => ocupado(ev.target, generarLote);
-    if (loteArchivos) mostrarSalidaLote();
+    if (loteArchivos && loteArchivos.tpl === tplActual) mostrarSalidaLote(); else loteArchivos = null;
   }
   const aBlob = cv => new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.9));
   async function generarLote() {
-    const tpl = plantillaPorId(loteTpl);
-    if (necesitaFondo(tpl) && !fondoLocal[tpl.id]) throw new Error('Elija primero la imagen de fondo.');
+    const tpl = plantillaPorId(tplActual) || BASES[0];
+    if (necesitaFondo(tpl) && !fondoLocal[tpl.id]) throw new Error('Elija primero la imagen de fondo (arriba, junto a la plantilla).');
     const cv = document.createElement('canvas');
     const claves = Array.from(pubMarcados);
     const archivos = [], textos = [], usados = {};
@@ -575,13 +576,13 @@
       textos.push('=== ' + v.nombre + ' (' + nombre + '.jpg) ===\n' + rellenar(D.config.tpl_estado, v));
     }
     archivos.push({ nombre: 'textos-estados.txt', blob: new Blob(['\ufeff' + textos.join('\n\n') + '\n'], { type: 'text/plain' }) });
-    loteArchivos = archivos;
+    loteArchivos = archivos; loteArchivos.tpl = tpl.id;
     $('#loteEst').textContent = (archivos.length === 2 ? 'Lista 1 imagen' : 'Listas ' + (archivos.length - 1) + ' imágenes') + ' + textos-estados.txt.';
     mostrarSalidaLote();
   }
   function mostrarSalidaLote() {
-    const sal = $('#loteSal'); if (!sal || !loteArchivos) return;
-    sal.hidden = false;
+    if (!loteArchivos || !$('#bLoteZip')) return;
+    $('#bLoteZip').hidden = false;
     $('#bLoteZip').onclick = ev => ocupado(ev.target, async () => {
       const zip = await armarZip(loteArchivos);
       const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = 'publicar-' + new Date().toISOString().slice(0, 10) + '.zip';
@@ -643,7 +644,8 @@
       '<div class="tarjeta"><div class="pub-cab"><h3>Imagen con precio</h3><div class="fila-btn"><select id="pubTpl" aria-label="Plantilla"></select>' +
       '<button class="btn chico" id="bTplEd">Editar</button><button class="btn chico" id="bTplNueva">Nueva</button></div></div><div id="pubFondo"></div>' +
       '<div class="pub-img"><canvas id="pubC"></canvas><p class="nota" id="pubCN">Preparando…</p></div>' +
-      '<div class="fila-btn"><button class="btn prim" id="bDesc" disabled>Descargar imagen</button><button class="btn" id="bComp" hidden>Compartir</button></div></div>' +
+      '<div class="fila-btn"><button class="btn prim" id="bDesc" disabled>Descargar imagen</button><button class="btn" id="bComp" hidden>Compartir</button></div>' +
+      '<div id="pubLote" class="pub-lote" hidden></div></div>' +
       caja('tEstado', 'Estado de WhatsApp', rellenar(c.tpl_estado, v)) +
       caja('tMensaje', 'Mensaje para clientes', rellenar(c.tpl_mensaje, v)) +
       caja('tPub', 'Publicación en Facebook / grupos', rellenar(c.tpl_publicacion, v)) +
@@ -982,10 +984,11 @@
     if (!tplActual || !plantillaPorId(tplActual)) tplActual = predDe(v).id;
     const sel = $('#pubTpl');
     sel.innerHTML = opcionesPlantillas(tplActual);
-    sel.onchange = () => { tplActual = sel.value; dibujar(v); };
+    sel.onchange = () => { tplActual = sel.value; loteArchivos = null; dibujar(v); pintarLote(); };
     $('#bTplEd').onclick = () => abrirEditor(plantillaPorId(tplActual), v);
     $('#bTplNueva').onclick = () => abrirEditor(BASES[0], v, true);
     dibujar(v);
+    pintarLote();
   }
   async function dibujar(v) {
     const mio = ++turno;
@@ -995,7 +998,7 @@
     if (pf) {
       pf.innerHTML = necesitaFondo(tpl) ? '<div class="fila-btn" style="margin:0 0 8px"><button type="button" class="btn chico prim" id="bFondoL">' + (fondoLocal[tpl.id] ? 'Cambiar imagen de fondo' : 'Elegir imagen de fondo') + '</button>' +
         '<span class="nota" style="margin:0">Esta plantilla guarda solo dónde va cada cosa; la imagen de fondo se elige aquí y no se guarda.</span></div>' : '';
-      const b = $('#bFondoL'); if (b) b.onclick = () => elegirFondoLocal(tpl.id, () => dibujar(v));
+      const b = $('#bFondoL'); if (b) b.onclick = () => elegirFondoLocal(tpl.id, () => { loteArchivos = null; dibujar(v); pintarLote(); });
     }
     $('#bDesc').disabled = true; $('#pubCN').textContent = 'Preparando…';
     const r = await renderPlantilla(cv, tpl, v);
