@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.0';
+  const VERSION = '11.6.2';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -264,8 +264,17 @@
         ' unidades) o por caja cerrada, le confirmamos un precio más bajo por WhatsApp.</p>' +
         '<label>Su nombre<input type="text" id="cNombre" autocomplete="name" value="' + esc(datos.nombre) + '"></label>' +
         '<label>Nota (opcional)<input type="text" id="cNota" placeholder="Ej: lo recojo en la tienda, o dirección de entrega" value="' + esc(datos.nota) + '"></label>' +
+        (cfg.pedido_enlace === 'solo_texto' ? '' : '<fieldset class="envio"><legend>¿Cómo enviar su pedido?</legend>' +
+          '<label><input type="radio" name="envio" value="texto_enlace"' + (modoEnvio() === 'texto_enlace' ? ' checked' : '') + '> Con la lista de productos y un enlace</label>' +
+          '<label><input type="radio" name="envio" value="solo_enlace"' + (modoEnvio() === 'solo_enlace' ? ' checked' : '') + '> Solo el enlace (mensaje corto)</label></fieldset>') +
         '<a class="btn-wa" id="enviarPedido" target="_blank" rel="noopener" href="#">Enviar pedido por WhatsApp</a></footer>');
     actualizarEnlacePedido();
+  }
+  /** Forma de envío: la elige el cliente; la tienda decide cuál viene marcada (o que no haya enlace: solo_texto). */
+  function modoEnvio() {
+    if (cfg.pedido_enlace === 'solo_texto') return 'solo_texto';
+    const e = leer('tienda_envio', '');
+    return e === 'texto_enlace' || e === 'solo_enlace' ? e : (cfg.pedido_enlace === 'solo_enlace' ? 'solo_enlace' : 'texto_enlace');
   }
   /** Enlace que abre la tienda con este pedido (#pedido=CODIGO:CANT,...). */
   function enlacePedido() {
@@ -305,7 +314,7 @@
   }
   function textoPedido() {
     const datos = leer('tienda_cliente', { nombre: '', nota: '' });
-    const modo = cfg.pedido_enlace || 'texto_enlace';
+    const modo = modoEnvio();
     const l = [cfg.mensaje_pedido || 'Hola, quiero hacer este pedido:', ''];
     if (modo === 'solo_enlace') {
       const n = carrito.reduce((t, x) => t + x.cant, 0);
@@ -390,7 +399,8 @@
     if (q) { carrito = carrito.filter(y => y.id !== q.dataset.cQuitar); guardar('tienda_carrito', carrito); pintarCuenta(); }
     if (ev.target.closest('#enviarPedido') && !carrito.length) ev.preventDefault();
   });
-  $('#carrito').addEventListener('change', ev => { if (ev.target.dataset.cCant) cambiarCant(ev.target.dataset.cCant, ev.target.value); });
+  $('#carrito').addEventListener('change', ev => {
+    if (ev.target.name === 'envio') { guardar('tienda_envio', ev.target.value); actualizarEnlacePedido(); return; } if (ev.target.dataset.cCant) cambiarCant(ev.target.dataset.cCant, ev.target.value); });
   $('#carrito').addEventListener('input', ev => {
     if (ev.target.id === 'cNombre' || ev.target.id === 'cNota') {
       guardar('tienda_cliente', { nombre: ($('#cNombre') || {}).value || '', nota: ($('#cNota') || {}).value || '' });
