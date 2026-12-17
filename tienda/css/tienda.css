@@ -199,3 +199,9 @@ body.tema-oscuro .enlace { color: var(--c2); }
 .tabla-pedido td:first-child { white-space: nowrap; font-weight: 600; }
 .tabla-pedido .der { text-align: right; white-space: nowrap; }
 .tabla-pedido tfoot td { border-bottom: 0; font-size: 1.1em; }
+
+/* Cómo enviar el pedido (11.6.2) */
+.envio { border: 1px solid #e1e4e8; border-radius: 8px; padding: 8px 12px 10px; margin: 4px 0 10px; }
+.envio legend { font-weight: 600; padding: 0 4px; font-size: .95em; }
+.envio label { display: flex; gap: 8px; align-items: center; margin: 4px 0; font-size: .95em; cursor: pointer; }
+.envio input { width: auto; margin: 0; }
