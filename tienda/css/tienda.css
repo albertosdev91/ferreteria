@@ -219,3 +219,24 @@ body.tema-oscuro .enlace { color: var(--c2); }
 .chip.sello-temp { background: var(--c2); color: #1d2733; border-color: transparent; font-weight: 700; }
 @keyframes aparecer { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .portada .banner.ver { animation: none; } }
+
+/* Carruseles (11.6.8) */
+.carr { position: relative; }
+.carr-pista { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; border-radius: var(--radio); scrollbar-width: none; }
+.carr-pista::-webkit-scrollbar { display: none; }
+.diapo { position: relative; flex: 0 0 100%; scroll-snap-align: start; min-height: 260px; display: flex; align-items: flex-end; background: var(--c1); color: var(--c1-txt); overflow: hidden; }
+.diapo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.diapo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,.65), rgba(0,0,0,0) 60%); }
+.diapo.sin-img::after { display: none; }
+.diapo-txt { position: relative; z-index: 1; padding: 22px 24px; color: #fff; max-width: 640px; }
+.diapo.sin-img .diapo-txt { color: var(--c1-txt); }
+.diapo-txt h3 { margin: 0 0 6px; font: 700 clamp(24px, 4vw, 40px)/1.05 var(--f-tit); }
+.diapo-txt p { margin: 0 0 8px; }
+.diapo-precio b { font: 700 28px/1 var(--f-tit); color: var(--c2); }
+.diapo-precio s { opacity: .8; margin-right: 6px; }
+.diapo-btn { margin-top: 4px; padding: 10px 18px; border: 0; border-radius: 999px; background: var(--c2); color: #1d2733; font-weight: 700; cursor: pointer; }
+.carr-flecha { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.9); color: #1d2733; font-size: 26px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.2); z-index: 2; }
+.carr-flecha.ant { left: 10px; } .carr-flecha.sig { right: 10px; }
+@media (max-width: 600px) { .diapo { min-height: 220px; } .carr-flecha { display: none; } }
+.carr .diapo-txt { padding: 22px 64px; }
+@media (max-width: 600px) { .carr .diapo-txt { padding: 18px 18px; } }
