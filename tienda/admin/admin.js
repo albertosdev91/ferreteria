@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.8';
+  const VERSION = '11.6.9';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -143,9 +143,9 @@
     });
   }
   /** Campo de foto: muestra la actual, botón Subir y enlace. Devuelve el html; conectar con fotoConectar(el, nombre). */
-  const fotoCampo = (id, url, etiqueta) => '<div class="campo"><label class="campo" style="margin-bottom:4px">' + esc(etiqueta) + '</label><div class="foto">' + img(url) +
+  const fotoCampo = (id, url, etiqueta, medida) => '<div class="campo"><label class="campo" style="margin-bottom:4px">' + esc(etiqueta) + '</label><div class="foto">' + img(url) +
     '<div><input type="file" accept="image/jpeg,image/png,image/webp" id="' + id + 'F" hidden><button type="button" class="btn chico" data-subir="' + id + '">Subir foto</button> ' +
-    '<button type="button" class="btn chico peligro" data-quitar-foto="' + id + '">Quitar</button><input type="hidden" id="' + id + '" value="' + esc(url || '') + '"><p class="nota">Se achica sola (máx. 1200 px).</p></div></div></div>';
+    '<button type="button" class="btn chico peligro" data-quitar-foto="' + id + '">Quitar</button><input type="hidden" id="' + id + '" value="' + esc(url || '') + '"><p class="nota">' + (medida ? 'Medida recomendada: <b>' + medida + '</b>. ' : '') + 'Se achica sola (máx. 1200 px).</p></div></div></div>';
   function fotoConectar(el, nombre) {
     $$('[data-subir]', el).forEach(b => {
       const id = b.dataset.subir, f = $('#' + id + 'F', el);
@@ -201,7 +201,7 @@
       '<div id="pAP"><input class="campo" id="pB" placeholder="Buscar producto…" style="width:100%;padding:8px;border:1px solid var(--linea);border-radius:6px;margin-bottom:6px"><div class="selector" id="pL"></div></div>' +
       '<label class="campo" id="pAC">Categoría<select id="pCat">' + cats.map(c => '<option' + (x && x.categoria === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
       '<label class="campo" id="pAM">Marca<select id="pMar">' + marcas.map(c => '<option' + (x && x.marca === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
-      fotoCampo('pImg', x ? x.imagen : '', 'Foto de la promoción (opcional)') +
+      fotoCampo('pImg', x ? x.imagen : '', 'Foto de la promoción (opcional)', '1080 × 1080 px (cuadrada)') +
       '<div class="tarjeta"><b>Vista previa</b><div id="pPrev" class="prev"></div></div>',
       async el2 => {
         const aplica = $('#pA', el2).value;
@@ -268,7 +268,7 @@
       '<label class="campo">Precio del combo (Bs)<input id="cP" inputmode="decimal" required value="' + esc(x ? x.precio : '') + '"></label><p class="nota" id="cSep"></p>' +
       '<div class="fila"><label class="campo">Desde (opcional)<input id="cI" type="datetime-local" value="' + esc(x ? aLocal(x.inicio) : '') + '"></label>' +
       '<label class="campo">Hasta (opcional)<input id="cF" type="datetime-local" value="' + esc(x ? aLocal(x.fin) : '') + '"></label></div>' +
-      fotoCampo('cImg', x ? x.imagen : '', 'Foto del combo (si no sube una, se usa la del primer producto)'),
+      fotoCampo('cImg', x ? x.imagen : '', 'Foto del combo (si no sube una, se usa la del primer producto)', '1080 × 1080 px (cuadrada)'),
       async el2 => {
         await api('guardarCombo', { combo: { id: x ? x.id : '', nombre: $('#cN', el2).value, descripcion: $('#cD', el2).value, precio: $('#cP', el2).value,
           items: items, inicio: deLocal($('#cI', el2).value), fin: deLocal($('#cF', el2).value), imagen: $('#cImg', el2).value } });
@@ -350,11 +350,11 @@
     const color = (k, t) => '<label class="campo">' + t + '<span style="display:flex;gap:8px"><input type="color" data-color="' + k + '" value="' + esc(/^#[0-9a-f]{6}$/i.test(c[k]) ? c[k] : '#000000') + '" style="width:56px;padding:2px">' +
       '<input data-k="' + k + '" value="' + esc(c[k]) + '" maxlength="7"></span></label>';
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Apariencia</h2><button class="btn prim" id="bGuardarA">Guardar apariencia</button></div><form id="fA">' +
-      '<div class="tarjeta"><h3>Tienda</h3>' + campo('nombre_tienda', 'Nombre') + campo('slogan', 'Slogan') + fotoCampo('aLogo', c.logo, 'Logo') + '</div>' +
+      '<div class="tarjeta"><h3>Tienda</h3>' + campo('nombre_tienda', 'Nombre') + campo('slogan', 'Slogan') + fotoCampo('aLogo', c.logo, 'Logo', '500 × 500 px, PNG con fondo transparente') + '</div>' +
       '<div class="tarjeta"><h3>Diseño</h3><div class="fila"><label class="campo">Tema<select data-k="tema">' +
       [['clasico', 'Clásico (claro)'], ['moderno', 'Moderno (bordes redondeados)'], ['oscuro', 'Oscuro']].map(t => '<option value="' + t[0] + '"' + (c.tema === t[0] ? ' selected' : '') + '>' + t[1] + '</option>').join('') +
       '</select></label>' + color('color_principal', 'Color principal (barra y botones)') + color('color_secundario', 'Color de resaltado (precios)') + '</div></div>' +
-      '<div class="tarjeta"><h3>Portada</h3>' + campo('banner_texto', 'Texto grande (vacío = sin portada)') + fotoCampo('aBanner', c.banner_imagen, 'Imagen de portada (opcional)') + '</div>' +
+      '<div class="tarjeta"><h3>Portada</h3>' + campo('banner_texto', 'Texto grande (vacío = sin portada)') + fotoCampo('aBanner', c.banner_imagen, 'Imagen de portada (opcional)', '1200 × 450 px (horizontal)') + '</div>' +
       '<div class="tarjeta"><h3>Secciones de la portada (en este orden)</h3><ul class="secciones" id="aSec"></ul></div>' +
       '<div class="tarjeta"><h3>Mayoristas y stock</h3>' + campo('texto_mayoristas', 'Aviso para revendedores y negocios', 'area') +
       '<div class="fila">' + campo('mayor_desde', 'Precio por mayor desde (unidades)', '', ' inputmode="numeric"') + campo('pocas_unidades', '"Pocas unidades" con este stock o menos', '', ' inputmode="numeric"') +
@@ -374,10 +374,24 @@
       campo('instagram', 'Instagram (opcional)', '', ' placeholder="https://instagram.com/…" inputmode="url"') + '</div>' +
       '<p class="nota">Facebook e Instagram salen en el pie de la tienda. Déjelos vacíos si todavía no los tiene.</p></div></form>' +
       '<div class="tarjeta"><h3>Imagen de vista previa (WhatsApp y Facebook)</h3>' +
-      '<p class="nota">Es la tarjeta que aparece al pasar el enlace de la tienda o de un pedido. Use los datos <b>guardados</b> (nombre, slogan, logo, colores, WhatsApp, dirección). ' +
-      'Descárguela y súbala a GitHub como <code>tienda/vista-previa.jpg</code>. WhatsApp puede tardar unos días en mostrar la nueva.</p>' +
+      '<p class="nota">Es la tarjeta con imagen que aparece cuando alguien pasa el enlace de la tienda (o de un pedido) por WhatsApp o Facebook. ' +
+      'Cámbiele los textos y colores aquí (vacío = lo de Apariencia), descárguela y súbala a GitHub como <code>tienda/vista-previa.jpg</code>. ' +
+      'Lo que escriba aquí se recuerda en este equipo. WhatsApp puede tardar unos días en mostrar la nueva. Medida: 1200 × 630 px (se arma sola).</p>' +
+      '<div class="fila">' + [['titulo', 'Título', c.nombre_tienda], ['frase', 'Frase', c.slogan || 'Herramientas y ferretería · Ofertas y combos'],
+        ['boton', 'Texto del recuadro', 'Pedidos por WhatsApp ' + String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1')], ['abajo', 'Línea de abajo', c.direccion || '']]
+        .map(o => '<label class="campo">' + o[1] + '<input data-vp="' + o[0] + '" maxlength="80" placeholder="' + esc(o[2]) + '" value="' + esc(vpOpc[o[0]] || '') + '"></label>').join('') + '</div>' +
+      '<div class="fila"><label class="campo">Color de fondo<input type="color" data-vp="fondo" value="' + esc(vpOpc.fondo || colores().c1) + '"></label>' +
+      '<label class="campo">Color del recuadro y la franja<input type="color" data-vp="acento" value="' + esc(vpOpc.acento || colores().c2) + '"></label>' +
+      '<label class="check" style="align-self:end"><input type="checkbox" data-vp="franja"' + (vpOpc.franja === false ? '' : ' checked') + '> Franja diagonal</label>' +
+      '<button type="button" class="btn chico" id="bVpReset" style="align-self:end">Volver a lo de Apariencia</button></div>' +
       '<div class="pub-img"><canvas id="vpC" width="1200" height="630"></canvas></div><div class="fila-btn"><button type="button" class="btn prim" id="bVp">Descargar vista-previa.jpg</button></div></div>';
     vistaPrevia($('#vpC'));
+    $$('[data-vp]').forEach(i => i.addEventListener('input', () => {
+      vpOpc[i.dataset.vp] = i.type === 'checkbox' ? i.checked : i.value;
+      try { localStorage.setItem('tienda_vista_previa', JSON.stringify(vpOpc)); } catch (e) { /* sin almacenamiento */ }
+      vistaPrevia($('#vpC'));
+    }));
+    $('#bVpReset').onclick = () => { vpOpc = {}; try { localStorage.removeItem('tienda_vista_previa'); } catch (e) { /* nada */ } pApariencia(); };
     $('#bVp').onclick = () => $('#vpC').toBlob(bl => { const a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = 'vista-previa.jpg'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }, 'image/jpeg', 0.86);
     const pintarSec = () => {
       $('#aSec').innerHTML = orden.map((s, i) => '<li><input type="checkbox" checked data-sq="' + s + '"> ' + (SECC.find(x => x[0] === s) || [s, s])[1] +
@@ -989,33 +1003,40 @@
   }
 
   /** Imagen 1200×630 para la vista previa del enlace (og:image). */
+  let vpOpc = (() => { try { return JSON.parse(localStorage.getItem('tienda_vista_previa') || '{}'); } catch (e) { return {}; } })();
   async function vistaPrevia(cv) {
-    const c = D.config, C = colores();
+    const c = D.config, C0 = colores(), o = vpOpc;
+    const C = Object.assign({}, C0, o.fondo ? { c1: o.fondo, t1: luz(o.fondo) > 0.6 ? '#1d2733' : '#ffffff' } : {}, o.acento ? { c2: o.acento, t2: luz(o.acento) > 0.6 ? '#1d2733' : '#ffffff' } : {});
     try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* letras del sistema */ }
     const logo = await cargarFoto(c.logo);
     const cx = cv.getContext('2d'), W = 1200, H = 630;
     cx.fillStyle = C.c1; cx.fillRect(0, 0, W, H);
     // franja de seguridad a la derecha (como el aviso de mayoristas de la tienda)
-    cx.save(); cx.beginPath(); cx.moveTo(900, 0); cx.lineTo(W, 0); cx.lineTo(W, H); cx.lineTo(760, H); cx.closePath(); cx.clip();
-    for (let x = 600; x < W + H; x += 70) { cx.fillStyle = C.c2; cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x + 35, 0); cx.lineTo(x + 35 - H, H); cx.lineTo(x - H, H); cx.closePath(); cx.fill(); }
-    cx.restore();
-    cx.fillStyle = C.c1; cx.beginPath(); cx.moveTo(880, 0); cx.lineTo(905, 0); cx.lineTo(765, H); cx.lineTo(740, H); cx.closePath(); cx.fill();
+    if (o.franja !== false) {
+      cx.save(); cx.beginPath(); cx.moveTo(900, 0); cx.lineTo(W, 0); cx.lineTo(W, H); cx.lineTo(760, H); cx.closePath(); cx.clip();
+      for (let x = 600; x < W + H; x += 70) { cx.fillStyle = C.c2; cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x + 35, 0); cx.lineTo(x + 35 - H, H); cx.lineTo(x - H, H); cx.closePath(); cx.fill(); }
+      cx.restore();
+      cx.fillStyle = C.c1; cx.beginPath(); cx.moveTo(880, 0); cx.lineTo(905, 0); cx.lineTo(765, H); cx.lineTo(740, H); cx.closePath(); cx.fill();
+    }
+    const ancho = o.franja === false ? 1060 : 700;
     let y = 70;
     if (logo) { const r = Math.min(150 / logo.width, 150 / logo.height); cx.fillStyle = '#ffffff'; redondo(cx, 64, y - 6, logo.width * r + 12, logo.height * r + 12, 16); cx.fill(); cx.drawImage(logo, 70, y, logo.width * r, logo.height * r); y += 150 + 40; }
     else y += 40;
     cx.fillStyle = C.t1; cx.textBaseline = 'top';
     let s = 118; cx.font = '700 ' + s + 'px ' + FAM.tit;
-    let l = partir(cx, (c.nombre_tienda || 'Tienda').toUpperCase(), 700);
-    while ((l.length > 2 || l.some(x => cx.measureText(x).width > 700)) && s > 50) { s -= 6; cx.font = '700 ' + s + 'px ' + FAM.tit; l = partir(cx, (c.nombre_tienda || 'Tienda').toUpperCase(), 700); }
+    const titulo = (o.titulo || c.nombre_tienda || 'Tienda').toUpperCase();
+    let l = partir(cx, titulo, ancho);
+    while ((l.length > 2 || l.some(x => cx.measureText(x).width > ancho)) && s > 50) { s -= 6; cx.font = '700 ' + s + 'px ' + FAM.tit; l = partir(cx, titulo, ancho); }
     l.slice(0, 2).forEach(x => { cx.fillText(x, 70, y); y += s * 1.02; });
     y += 14;
     cx.font = '500 40px ' + FAM.txt; cx.globalAlpha = .92;
-    partir(cx, c.slogan || 'Herramientas y ferretería · Ofertas y combos', 680).slice(0, 2).forEach(x => { cx.fillText(x, 70, y); y += 50; });
+    partir(cx, o.frase || c.slogan || 'Herramientas y ferretería · Ofertas y combos', ancho - 20).slice(0, 2).forEach(x => { cx.fillText(x, 70, y); y += 50; });
     cx.globalAlpha = 1;
     const tel = String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1');
     cx.fillStyle = C.c2; redondo(cx, 70, H - 150, 600, 72, 14); cx.fill();
-    cx.fillStyle = C.t2; cx.font = '700 44px ' + FAM.tit; cx.textBaseline = 'middle'; cx.fillText('Pedidos por WhatsApp ' + tel, 92, H - 114, 556);
-    if (c.direccion) { cx.fillStyle = C.t1; cx.globalAlpha = .85; cx.font = '500 32px ' + FAM.txt; cx.fillText(c.direccion, 72, H - 45, 660); cx.globalAlpha = 1; }
+    cx.fillStyle = C.t2; cx.font = '700 44px ' + FAM.tit; cx.textBaseline = 'middle'; cx.fillText(o.boton || ('Pedidos por WhatsApp ' + tel), 92, H - 114, 556);
+    const abajo = o.abajo || c.direccion;
+    if (abajo) { cx.fillStyle = C.t1; cx.globalAlpha = .85; cx.font = '500 32px ' + FAM.txt; cx.fillText(abajo, 72, H - 45, 660); cx.globalAlpha = 1; }
   }
 
   // ---------- Publicar: imagen con la plantilla elegida ----------
@@ -1101,7 +1122,8 @@
       return new Promise(listo => {
         const box = document.createElement('div');
         box.className = 'panel';
-        box.innerHTML = '<div role="dialog"><h2>Subir imagen</h2><p class="nota">Use PNG con transparencia para marcos o sellos. Se achica a 1920 px.</p>' +
+        box.innerHTML = '<div role="dialog"><h2>Subir imagen</h2><p class="nota">' + (destino === 'fondo' ? 'Medida recomendada: <b>' + (tpl.fmt === 'v' ? '1080 × 1920 px (vertical)' : '1080 × 1080 px (cuadrada)') + '</b>, igual que la plantilla.' :
+          'Use <b>PNG con fondo transparente</b> para marcos, sellos o logos (hasta 1080 px).') + ' Se achica a 1920 px.</p>' +
           '<input type="file" accept="image/jpeg,image/png,image/webp" id="suF"><div class="campo" style="margin-top:12px">' +
           '<label class="check"><input type="radio" name="suM" value="drive"' + (destino === 'fondo' ? '' : ' checked') + '> Guardar en Drive (queda en la plantilla)</label><br>' +
           '<label class="check"><input type="radio" name="suM" value="ahora"' + (destino === 'fondo' ? ' checked' : '') + '> ' + (destino === 'fondo' ? 'No guardar la imagen: la plantilla guarda solo dónde va cada cosa y la imagen se elige cada vez en Publicar' : 'Solo para ahora (no se guarda en ningún lado)') + '</label></div>' +
@@ -1151,7 +1173,7 @@
       box.innerHTML = '<h3>' + TIPOS_CAPA[cp.t] + '</h3>' +
         (cp.t === 'texto' || cp.t === 'sello' ? '<label class="campo">Texto <small class="nota">({nombre}, {precio}, {desde}, {hasta}, {telefono}, {tienda}…)</small><textarea data-k="txt" rows="2" maxlength="200">' + esc(cp.txt || '') + '</textarea></label>' : '') +
         (cp.t === 'icono' ? '<div class="campo"><b>Elija el ícono</b><div class="iconos-grilla">' + Object.keys(ICONOS).map(k => '<button type="button" class="ico-op' + (cp.ico === k ? ' activo' : '') + '" data-ico="' + k + '" title="' + ICONOS[k][0] + '" aria-label="' + ICONOS[k][0] + '">' + svgIcono(k, 26) + '</button>').join('') + '</div>' +
-          '<b style="display:block;margin-top:10px">Mis íconos</b><p class="nota" style="margin:2px 0 4px">Suba una vez el logo de WhatsApp, Facebook u otro (PNG con fondo transparente): queda para todas sus plantillas.</p><div class="iconos-grilla">' +
+          '<b style="display:block;margin-top:10px">Mis íconos</b><p class="nota" style="margin:2px 0 4px">Suba una vez el logo de WhatsApp, Facebook u otro (<b>512 × 512 px, PNG con fondo transparente</b>): queda para todas sus plantillas.</p><div class="iconos-grilla">' +
           misIconos().map(i => '<span class="ico-mio"><button type="button" class="ico-op' + (cp.ico === i.id ? ' activo' : '') + '" data-ico="' + esc(i.id) + '" title="' + esc(i.nombre) + '" aria-label="' + esc(i.nombre) + '">' + img(i.url) + '</button><button type="button" class="ico-quitar" data-quitar-ico="' + esc(i.id) + '" title="Quitar ' + esc(i.nombre) + '" aria-label="Quitar ' + esc(i.nombre) + '">×</button></span>').join('') +
           '<button type="button" class="ico-op ico-mas" id="bMiIco" title="Subir ícono propio" aria-label="Subir ícono propio">+</button></div></div>' +
           '<div class="fila"><label class="campo">Estilo<select data-k="estilo"><option value="linea">Línea</option><option value="relleno">Relleno</option></select></label>' + num('grosor', 'Grosor de línea', 0.5, 4, 0.25) +
@@ -1296,6 +1318,23 @@
     if (secciones) valores.secciones = secciones.join(',');
     await api('guardarConfig', { valores: valores });
   }
+  /** Productos / combos / promociones que se pueden enlazar, con nombre, detalle y foto. */
+  function destinos(tipo) {
+    if (tipo === 'producto') return visibles().map(p => ({ id: p.mid, n: p.n, sub: [p.m, p.c, p.p > 0 ? bs(p.p) : ''].filter(Boolean).join(' · '), img: p.img }));
+    if (tipo === 'combo') return (D.combos || []).filter(comboVigente).map(x => ({ id: x.id, n: x.nombre, sub: bs(x.precio), img: x.imagen || ((porId((itemsCombo(x)[0] || {}).id) || {}).img) }));
+    if (tipo === 'promo') return (D.promociones || []).filter(x => x.estado === 'ACTIVA' && Date.parse(x.fin) > Date.now()).map(x => ({ id: x.id, n: x.nombre, sub: 'hasta el ' + fechaCorta(x.fin), img: x.imagen }));
+    return [];
+  }
+  /** Buscador para elegir el destino del botón (sirve con cientos de productos). */
+  function cajaDestino(tipo, ref) {
+    if (!tipo) return '<div data-ref-box data-tipo=""><input type="hidden" data-d="ref" value=""><p class="nota" style="margin:6px 0">Elija primero "Botón hacia".</p></div>';
+    const o = ref ? destinos(tipo).find(x => x.id === ref) : null;
+    return '<div data-ref-box data-tipo="' + tipo + '" class="ref-box"><input type="hidden" data-d="ref" value="' + esc(ref || '') + '">' +
+      (ref ? '<div class="ref-elegido">' + img(o && o.img) + '<span>' + esc(o ? o.n : '(ya no está disponible: ' + ref + ')') + (o ? '<br><small>' + esc(o.sub) + '</small>' : '') + '</span>' +
+        '<button type="button" class="btn chico" data-ref-cambiar>Cambiar</button></div>' :
+        '<input type="search" data-ref-q placeholder="Buscar ' + (tipo === 'producto' ? 'producto por nombre, marca o código' : tipo === 'combo' ? 'combo' : 'promoción') + '…" autocomplete="off">' +
+        '<div class="ref-res" hidden></div>') + '</div>';
+  }
   function opcionesDestino(tipo, ref) {
     let l = [];
     if (tipo === 'producto') l = visibles().map(p => [p.mid, p.n + (p.m ? ' · ' + p.m : '')]);
@@ -1362,20 +1401,37 @@
       caja.innerHTML = dias.map((d, i) => '<div class="ban-fila" data-dia="' + i + '"><div class="pub-cab"><b>Imagen ' + (i + 1) + '</b><span class="fila-btn">' +
         '<button type="button" class="btn chico" data-mv="' + i + '|-1"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button><button type="button" class="btn chico" data-mv="' + i + '|1"' + (i < dias.length - 1 ? '' : ' disabled') + ' aria-label="Bajar">↓</button>' +
         '<button type="button" class="btn chico peligro" data-q="' + i + '">Quitar</button></span></div>' +
-        fotoCampo('cdImg' + i, d.img, 'Foto (opcional)') +
+        fotoCampo('cdImg' + i, d.img, 'Foto (opcional)', '1200 × 500 px (horizontal; en el celular se recortan los lados: deje lo importante al centro)') +
         '<label class="campo">Texto grande<input data-d="texto" maxlength="120" value="' + esc(d.texto) + '" placeholder="Ej: Herramientas para tu taller"></label>' +
         '<label class="campo">Texto chico (opcional)<input data-d="sub" maxlength="200" value="' + esc(d.sub) + '"></label>' +
         '<div class="fila"><label class="campo">Botón hacia<select data-d="tipo"><option value="">Sin botón</option><option value="producto">Un producto</option><option value="combo">Un combo</option><option value="promo">Una promoción</option></select></label>' +
-        '<label class="campo">Cuál<select data-d="ref"' + (d.tipo ? '' : ' disabled') + '>' + (d.tipo ? opcionesDestino(d.tipo, d.ref) : '<option value=""></option>') + '</select></label></div></div>').join('');
+        '<div class="campo"><span>Cuál</span>' + cajaDestino(d.tipo, d.ref) + '</div></div></div>').join('');
       $$('[data-d="tipo"]', caja).forEach((s, i) => { s.value = dias[i].tipo || ''; });
       fotoConectar(caja, () => 'carrusel-' + ($('#cT', el).value || 'imagen'));
       $('#cMas', el).disabled = dias.length >= 12;
     }
     caja.addEventListener('change', ev => {
       if (ev.target.dataset.d !== 'tipo') return;
-      const r = ev.target.closest('[data-dia]'), ref = $('[data-d="ref"]', r);
-      ref.disabled = !ev.target.value; ref.innerHTML = ev.target.value ? opcionesDestino(ev.target.value, '') : '<option value=""></option>';
+      const r = ev.target.closest('[data-dia]'), box = $('[data-ref-box]', r);
+      box.outerHTML = cajaDestino(ev.target.value, '');
+      const q = $('[data-ref-q]', r); if (q) q.focus();
     });
+    caja.addEventListener('input', ev => {
+      if (!ev.target.matches('[data-ref-q]')) return;
+      const box = ev.target.closest('[data-ref-box]'), res = $('.ref-res', box), tipo = box.dataset.tipo;
+      const q = norm(ev.target.value).split(/\s+/).filter(Boolean);
+      const l = q.length ? destinos(tipo).filter(o => q.every(w => norm(o.n + ' ' + o.sub + ' ' + o.id).indexOf(w) >= 0)).slice(0, 20) : [];
+      res.hidden = !q.length;
+      res.innerHTML = l.map(o => '<button type="button" data-ref-pick="' + esc(o.id) + '">' + img(o.img) + '<span>' + esc(o.n) + '<br><small>' + esc(o.sub) + '</small></span></button>').join('') ||
+        '<p class="nota" style="padding:8px;margin:0">Nada coincide.</p>';
+    });
+    caja.addEventListener('click', ev => {
+      const pick = ev.target.closest('[data-ref-pick]'), cambiar = ev.target.closest('[data-ref-cambiar]');
+      if (!pick && !cambiar) return;
+      const box = ev.target.closest('[data-ref-box]'), fila = box.closest('[data-dia]');
+      box.outerHTML = cajaDestino(box.dataset.tipo, pick ? pick.dataset.refPick : '');
+      if (cambiar) { const nuevo = $('[data-ref-q]', fila); if (nuevo) nuevo.focus(); }
+    }, true);
     caja.addEventListener('click', ev => {
       const q = ev.target.closest('[data-q]'), mv = ev.target.closest('[data-mv]');
       if (!q && !mv) return;
@@ -1481,7 +1537,7 @@
       const caja = $('#tBan', el);
       const actuales = $$('[data-ban]', caja).map(r => ({ img: $('input[type=hidden]', r).value, texto: $('[data-ban-txt]', r).value }));
       if (actuales.length) t.banners = actuales;
-      caja.innerHTML = t.banners.map((b, i) => '<div class="ban-fila" data-ban="' + i + '">' + fotoCampo('tBanImg' + i, b.img, 'Imagen ' + (i + 1)) +
+      caja.innerHTML = t.banners.map((b, i) => '<div class="ban-fila" data-ban="' + i + '">' + fotoCampo('tBanImg' + i, b.img, 'Imagen ' + (i + 1), '1200 × 450 px (horizontal)') +
         '<label class="campo">Texto sobre la imagen (opcional)<input data-ban-txt maxlength="120" value="' + esc(b.texto || '') + '"></label>' +
         '<button type="button" class="btn chico peligro" data-ban-q="' + i + '">Quitar esta imagen</button></div>').join('') || '<p class="nota">Sin imágenes: se usa la portada de Apariencia.</p>';
       fotoConectar(caja, () => 'temporada-' + ($('#tN', el).value || 'portada'));

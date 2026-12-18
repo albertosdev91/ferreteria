@@ -165,3 +165,12 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .ban-fila { border: 1px dashed var(--linea); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
 .item .acc a.btn { text-decoration: none; }
 a.btn { color: inherit; }
+
+/* Buscador del destino del botón (11.6.9) */
+.ref-box input[type=search] { width: 100%; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 6px; font: inherit; }
+.ref-res { border: 1px solid var(--linea); border-radius: 6px; margin-top: 4px; max-height: 260px; overflow-y: auto; background: #fff; }
+.ref-res button { display: flex; gap: 8px; align-items: center; width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid #f0f1f4; background: none; text-align: left; font: inherit; cursor: pointer; }
+.ref-res button:hover, .ref-res button:focus { background: #f3f6fb; }
+.ref-res img, .ref-elegido img { width: 40px; height: 40px; object-fit: contain; background: #f2f4f7; border-radius: 6px; flex: none; }
+.ref-elegido { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--linea); border-radius: 6px; background: #fbfbfc; }
+.ref-elegido span { flex: 1; min-width: 0; }
