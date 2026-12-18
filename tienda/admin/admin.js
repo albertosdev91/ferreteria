@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.7';
+  const VERSION = '11.6.8';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,7 +77,7 @@
   }
 
   // ---------- Estructura ----------
-  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['temporadas', 'Temporadas'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
+  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['carruseles', 'Carruseles'], ['temporadas', 'Temporadas'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
   function pintar() {
     const tabs = PESTANAS.filter(t => t[0] !== 'usuarios' || ses.rol === 'ADMIN');
     $('#app').innerHTML = '<header class="cabeza"><div class="cabeza-in"><h1>' + esc(D.config.nombre_tienda || 'Tienda') + ' · panel</h1>' +
@@ -87,7 +87,7 @@
       '<main id="cuerpo"></main>';
     $('#bSalir').onclick = () => salir(false);
     $$('[data-tab]').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, productos: pProductos, apariencia: pApariencia, temporadas: pTemporadas, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
+    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, productos: pProductos, apariencia: pApariencia, carruseles: pCarruseles, temporadas: pTemporadas, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
   }
   const visibles = () => D.productos.filter(p => p.visible);
   const porId = id => D.productos.find(p => p.id === id);
@@ -339,9 +339,10 @@
   // ============================================================
   //  APARIENCIA
   // ============================================================
-  const SECC = [['promociones', 'Promociones'], ['combos', 'Combos'], ['destacados', 'Destacados'], ['nuevo_stock', 'Llegó nuevo stock'], ['todos', 'Todos los productos']];
+  const SECC_BASE = [['promociones', 'Promociones'], ['combos', 'Combos'], ['destacados', 'Destacados'], ['nuevo_stock', 'Llegó nuevo stock'], ['todos', 'Todos los productos']];
   function pApariencia() {
     const c = D.config;
+    const SECC = SECC_BASE.concat(leerJSON(c.carruseles, []).map(x => ['carrusel:' + x.id, 'Carrusel: ' + (x.titulo || 'sin título')]));
     let orden = String(c.secciones || '').split(',').map(s => s.trim()).filter(s => SECC.some(x => x[0] === s));
     let fuera = SECC.map(x => x[0]).filter(s => orden.indexOf(s) < 0);
     const campo = (k, t, tipo, extra) => '<label class="campo">' + t + (tipo === 'area' ? '<textarea data-k="' + k + '">' + esc(c[k]) + '</textarea>' :
@@ -363,6 +364,11 @@
       '<label class="campo">Pedido por WhatsApp (el cliente elige en su carrito)<select data-k="pedido_enlace">' + [['texto_enlace', 'Viene marcado: lista de productos + enlace'], ['solo_enlace', 'Viene marcado: solo el enlace (mensaje corto)'], ['solo_texto', 'Sin enlace: solo la lista (el cliente no elige)']]
         .map(o => '<option value="' + o[0] + '"' + ((c.pedido_enlace || 'texto_enlace') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
       '<p class="nota">En su carrito, el cliente elige si manda la lista con el enlace o solo el enlace. El enlace abre la tienda con ese pedido (precios del día) y un botón para cargarlo al carrito.</p></div>' +
+      '<div class="tarjeta"><h3>Ficha del producto: precios por mayor y por caja</h3>' +
+      '<p class="nota">Textos que ve el cliente al abrir un producto que tiene precio por mayor o por caja. Marcadores: <code>{desde}</code> (unidades para mayor), ' +
+      '<code>{unidades_caja}</code>, <code>{nombre}</code>, <code>{codigo}</code>. <code>**así**</code> = negrita. Si deja un campo vacío, vuelve el texto original.</p>' +
+      campo('txt_ficha_mayor', 'Línea de precio por mayor') + campo('txt_ficha_caja', 'Línea de caja cerrada') + campo('txt_ficha_negocio', 'Mensaje para negocios') +
+      '<div class="fila">' + campo('txt_ficha_boton', 'Texto del botón') + campo('txt_ficha_wa', 'Mensaje que se manda por WhatsApp') + '</div></div>' +
       '<div class="tarjeta"><h3>Enlaces</h3>' + campo('url_tienda', 'Dirección de la tienda (para el catálogo de Meta)', '', ' placeholder="https://usuario.github.io/ferreteria/tienda/" inputmode="url"') +
       '<div class="fila">' + campo('facebook', 'Página de Facebook (opcional)', '', ' placeholder="https://facebook.com/…" inputmode="url"') +
       campo('instagram', 'Instagram (opcional)', '', ' placeholder="https://instagram.com/…" inputmode="url"') + '</div>' +
@@ -1278,6 +1284,108 @@
       delete temporales[tpl.id]; tplActual = null; cerrar(); imagenPub(v); avisar('Plantilla borrada');
     });
     pintarFondo(); pintarCapas(); pintarProp(); redibujar();
+  }
+
+  // ============================================================
+  //  CARRUSELES (11.6.8): imagen + texto + 1 producto, combo o promoción
+  // ============================================================
+  const listaCarr = () => leerJSON(D.config.carruseles, []).filter(c => c && c.id);
+  const seccionesDe = () => String(D.config.secciones || 'promociones,combos,destacados,nuevo_stock,todos').split(',').map(x => x.trim()).filter(Boolean);
+  async function guardarCarr(lista, secciones) {
+    const valores = { carruseles: JSON.stringify(lista) };
+    if (secciones) valores.secciones = secciones.join(',');
+    await api('guardarConfig', { valores: valores });
+  }
+  function opcionesDestino(tipo, ref) {
+    let l = [];
+    if (tipo === 'producto') l = visibles().map(p => [p.mid, p.n + (p.m ? ' · ' + p.m : '')]);
+    if (tipo === 'combo') l = (D.combos || []).filter(comboVigente).map(x => [x.id, x.nombre]);
+    if (tipo === 'promo') l = (D.promociones || []).filter(x => x.estado === 'ACTIVA' && Date.parse(x.fin) > Date.now()).map(x => [x.id, x.nombre + ' (hasta ' + fechaCorta(x.fin) + ')']);
+    l.sort((a, b) => a[1].localeCompare(b[1], 'es'));
+    if (ref && !l.some(x => x[0] === ref)) l.unshift([ref, '(ya no está disponible: ' + ref + ')']);
+    return '<option value="">Elegir…</option>' + l.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === ref ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
+  }
+  function pCarruseles() {
+    const l = listaCarr(), sec = seccionesDe();
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Carruseles</h2><button class="btn prim" id="bNuevoCarr">Nuevo carrusel</button></div>' +
+      '<p class="nota">Un carrusel es una franja de imágenes que pasan una tras otra en la portada. Cada imagen puede llevar un texto y un botón a un producto, ' +
+      'un combo o una promoción. Puede tener varios carruseles; su lugar en la portada se ordena en <b>Apariencia → Secciones</b>.</p>' +
+      (!l.length ? '<p class="vacio">Todavía no hay carruseles.</p>' : '<div class="lista">' + l.map(c => {
+        const visible = c.activo !== false && sec.indexOf('carrusel:' + c.id) >= 0;
+        return '<div class="item" style="grid-template-columns:auto 1fr auto">' + img((c.diapositivas[0] || {}).img) + '<div><b>' + esc(c.titulo || 'Carrusel sin título') + '</b><small>' +
+          c.diapositivas.length + ' imagen' + (c.diapositivas.length === 1 ? '' : 'es') + ' · ' + (c.auto ? 'pasa solo cada ' + c.auto + ' s' : 'no pasa solo') + '</small> ' +
+          (visible ? '<span class="chip ok">En la portada</span>' : c.activo === false ? '<span class="chip gris">Desactivado</span>' : '<span class="chip poco">No se muestra (actívelo en Apariencia → Secciones)</span>') + '</div>' +
+          '<div class="acc"><button class="btn chico" data-c-ed="' + esc(c.id) + '">Editar</button><button class="btn chico" data-c-act="' + esc(c.id) + '">' + (c.activo === false ? 'Activar' : 'Desactivar') + '</button>' +
+          '<button class="btn chico peligro" data-c-del="' + esc(c.id) + '">Quitar</button></div></div>';
+      }).join('') + '</div>');
+    $('#bNuevoCarr').onclick = () => formCarrusel(null);
+    $('#cuerpo').onclick = ev => {
+      const b = ev.target.closest('[data-c-ed],[data-c-act],[data-c-del]'); if (!b) return;
+      const id = b.dataset.cEd || b.dataset.cAct || b.dataset.cDel, c = l.find(x => x.id === id);
+      if (b.dataset.cEd) return formCarrusel(c);
+      ocupado(b, async () => {
+        if (b.dataset.cDel && !confirm('¿Quitar el carrusel "' + (c.titulo || 'sin título') + '" de la tienda?')) return;
+        const lista = listaCarr().filter(x => x.id !== id);
+        if (b.dataset.cAct) lista.push(Object.assign({}, c, { activo: c.activo === false }));
+        await guardarCarr(lista, b.dataset.cDel ? seccionesDe().filter(x => x !== 'carrusel:' + id) : null);
+        avisar('Listo'); await cargar();
+      });
+    };
+  }
+  function formCarrusel(x) {
+    const c = x ? JSON.parse(JSON.stringify(x)) : { id: '', titulo: '', activo: true, auto: 6, diapositivas: [{ img: '', texto: '', sub: '', tipo: '', ref: '' }] };
+    let dias = c.diapositivas.slice();
+    const el = panel(x ? 'Editar carrusel' : 'Nuevo carrusel',
+      '<label class="campo">Título sobre el carrusel (opcional)<input id="cT" maxlength="60" value="' + esc(c.titulo) + '" placeholder="Ej: Lo más buscado del mes"></label>' +
+      '<div class="fila"><label class="campo">Pasa solo<select id="cAuto">' + [[0, 'No, solo con flechas o el dedo'], [4, 'Cada 4 segundos'], [6, 'Cada 6 segundos'], [8, 'Cada 8 segundos'], [10, 'Cada 10 segundos']]
+        .map(o => '<option value="' + o[0] + '"' + (Number(c.auto) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
+      '<label class="check" style="align-self:end"><input type="checkbox" id="cAct"' + (c.activo !== false ? ' checked' : '') + '> Activo</label></div>' +
+      '<div id="cDias"></div><button type="button" class="btn chico" id="cMas">+ Agregar imagen</button>' +
+      '<p class="nota">Si una imagen lleva un producto o combo y no sube foto, se usa la foto del producto. Si el producto deja de estar en la tienda o la promoción termina, el botón se quita solo.</p>',
+      async el2 => {
+        leer();
+        const nueva = { id: c.id || 'CAR-' + Date.now().toString(36), titulo: $('#cT', el2).value.trim(), activo: $('#cAct', el2).checked, auto: Number($('#cAuto', el2).value), diapositivas: dias };
+        if (!nueva.diapositivas.some(d => d.img || d.texto || d.ref)) throw new Error('Agregue al menos una imagen, un texto o un producto.');
+        const lista = listaCarr().filter(y => y.id !== nueva.id).concat([nueva]);
+        let sec = null;
+        if (!c.id) { sec = seccionesDe(); sec.unshift('carrusel:' + nueva.id); }   // nuevo: va primero en la portada
+        await guardarCarr(lista, sec);
+        avisar(x ? 'Carrusel guardado' : 'Carrusel creado: quedó primero en la portada (puede moverlo en Apariencia)');
+      }, x ? 'Guardar' : 'Crear carrusel');
+    const caja = $('#cDias', el);
+    function leer() {
+      const filas = $$('[data-dia]', caja);
+      if (filas.length) dias = filas.map(r => ({ img: $('input[type=hidden]', r).value, texto: $('[data-d="texto"]', r).value.trim(), sub: $('[data-d="sub"]', r).value.trim(),
+        tipo: $('[data-d="tipo"]', r).value, ref: $('[data-d="ref"]', r).value }));
+    }
+    function pintar() {
+      caja.innerHTML = dias.map((d, i) => '<div class="ban-fila" data-dia="' + i + '"><div class="pub-cab"><b>Imagen ' + (i + 1) + '</b><span class="fila-btn">' +
+        '<button type="button" class="btn chico" data-mv="' + i + '|-1"' + (i ? '' : ' disabled') + ' aria-label="Subir">↑</button><button type="button" class="btn chico" data-mv="' + i + '|1"' + (i < dias.length - 1 ? '' : ' disabled') + ' aria-label="Bajar">↓</button>' +
+        '<button type="button" class="btn chico peligro" data-q="' + i + '">Quitar</button></span></div>' +
+        fotoCampo('cdImg' + i, d.img, 'Foto (opcional)') +
+        '<label class="campo">Texto grande<input data-d="texto" maxlength="120" value="' + esc(d.texto) + '" placeholder="Ej: Herramientas para tu taller"></label>' +
+        '<label class="campo">Texto chico (opcional)<input data-d="sub" maxlength="200" value="' + esc(d.sub) + '"></label>' +
+        '<div class="fila"><label class="campo">Botón hacia<select data-d="tipo"><option value="">Sin botón</option><option value="producto">Un producto</option><option value="combo">Un combo</option><option value="promo">Una promoción</option></select></label>' +
+        '<label class="campo">Cuál<select data-d="ref"' + (d.tipo ? '' : ' disabled') + '>' + (d.tipo ? opcionesDestino(d.tipo, d.ref) : '<option value=""></option>') + '</select></label></div></div>').join('');
+      $$('[data-d="tipo"]', caja).forEach((s, i) => { s.value = dias[i].tipo || ''; });
+      fotoConectar(caja, () => 'carrusel-' + ($('#cT', el).value || 'imagen'));
+      $('#cMas', el).disabled = dias.length >= 12;
+    }
+    caja.addEventListener('change', ev => {
+      if (ev.target.dataset.d !== 'tipo') return;
+      const r = ev.target.closest('[data-dia]'), ref = $('[data-d="ref"]', r);
+      ref.disabled = !ev.target.value; ref.innerHTML = ev.target.value ? opcionesDestino(ev.target.value, '') : '<option value=""></option>';
+    });
+    caja.addEventListener('click', ev => {
+      const q = ev.target.closest('[data-q]'), mv = ev.target.closest('[data-mv]');
+      if (!q && !mv) return;
+      leer();
+      if (q) dias.splice(+q.dataset.q, 1);
+      if (mv) { const [i, d] = mv.dataset.mv.split('|').map(Number); [dias[i], dias[i + d]] = [dias[i + d], dias[i]]; }
+      pintar();
+    });
+    $('#cMas', el).onclick = () => { leer(); if (dias.length < 12) dias.push({ img: '', texto: '', sub: '', tipo: '', ref: '' }); pintar(); };
+    pintar();
   }
 
   // ============================================================
