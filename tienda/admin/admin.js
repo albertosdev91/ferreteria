@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.6';
+  const VERSION = '11.6.7';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,7 +77,7 @@
   }
 
   // ---------- Estructura ----------
-  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
+  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['temporadas', 'Temporadas'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
   function pintar() {
     const tabs = PESTANAS.filter(t => t[0] !== 'usuarios' || ses.rol === 'ADMIN');
     $('#app').innerHTML = '<header class="cabeza"><div class="cabeza-in"><h1>' + esc(D.config.nombre_tienda || 'Tienda') + ' · panel</h1>' +
@@ -87,7 +87,7 @@
       '<main id="cuerpo"></main>';
     $('#bSalir').onclick = () => salir(false);
     $$('[data-tab]').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, productos: pProductos, apariencia: pApariencia, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
+    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, productos: pProductos, apariencia: pApariencia, temporadas: pTemporadas, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
   }
   const visibles = () => D.productos.filter(p => p.visible);
   const porId = id => D.productos.find(p => p.id === id);
@@ -1278,6 +1278,111 @@
       delete temporales[tpl.id]; tplActual = null; cerrar(); imagenPub(v); avisar('Plantilla borrada');
     });
     pintarFondo(); pintarCapas(); pintarProp(); redibujar();
+  }
+
+  // ============================================================
+  //  TEMPORADAS (11.6.7): la tienda cambia sola de aspecto entre dos fechas
+  // ============================================================
+  const SECC_TEMP = [['', 'Igual que siempre'], ['promociones,combos,destacados,nuevo_stock,todos', 'Promociones y combos primero'],
+    ['combos,promociones,destacados,nuevo_stock,todos', 'Combos primero'], ['destacados,promociones,combos,nuevo_stock,todos', 'Destacados primero']];
+  const temporadas = () => leerJSON(D.config.tpl_temporadas, []).filter(t => t && t.id);
+  const urlTienda = () => D.config.url_tienda || location.href.replace(/admin\/.*$/, '');
+  function estadoTemp(t, ganadora) {
+    const ahora = Date.now(), d = Date.parse(t.desde), h = Date.parse(t.hasta);
+    if (t.activa === false) return '<span class="chip gris">Desactivada</span>';
+    if (ahora > h) return '<span class="chip gris">Terminada</span>';
+    if (ahora < d) return '<span class="chip poco">Programada</span>';
+    return ganadora ? '<span class="chip ok">En la tienda ahora</span>' : '<span class="chip poco">Vigente, pero gana otra</span>';
+  }
+  function ganadora(lista) {
+    const ahora = Date.now(); let g = null;
+    lista.filter(t => t.activa !== false && Date.parse(t.desde) <= ahora && ahora <= Date.parse(t.hasta)).forEach(t => { if (!g || Date.parse(t.desde) > Date.parse(g.desde)) g = t; });
+    return g;
+  }
+  async function guardarTemporadas(lista) {
+    await api('guardarConfig', { valores: { tpl_temporadas: JSON.stringify(lista) } });
+  }
+  function pTemporadas() {
+    const l = temporadas().sort((a, b) => String(b.desde).localeCompare(String(a.desde)));
+    const g = ganadora(l);
+    const cruces = l.filter(a => a.activa !== false).some(a => l.some(b => b !== a && b.activa !== false && Date.parse(a.desde) < Date.parse(b.hasta) && Date.parse(b.desde) < Date.parse(a.hasta)));
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Temporadas</h2><button class="btn prim" id="bNuevaT">Nueva temporada</button></div>' +
+      '<p class="nota">Una temporada cambia el aspecto de la tienda entre dos fechas (Navidad, Día del Padre, aniversario…): colores, portada con varias imágenes, ' +
+      'una franja de aviso arriba y un sello en los productos. Empieza y termina <b>sola</b>; fuera de las fechas la tienda se ve como en Apariencia. ' +
+      'El cambio puede tardar hasta 5 minutos en verse.</p>' +
+      (cruces ? '<p class="nota" style="color:#a3262a">Hay temporadas con fechas que se cruzan: en esos días se usa la que empezó último.</p>' : '') +
+      (!l.length ? '<p class="vacio">Todavía no hay temporadas.</p>' : '<div class="lista">' + l.map(t => '<div class="item" style="grid-template-columns:1fr auto"><div><b>' + esc(t.nombre) + '</b>' +
+        '<small>' + fechaTxt(t.desde) + ' → ' + fechaTxt(t.hasta) + '</small><small>' + esc([t.cambios && (t.cambios.color_principal || t.cambios.tema) ? 'colores/tema' : '', (t.banners || []).length ? (t.banners.length + (t.banners.length === 1 ? ' imagen' : ' imágenes') + ' de portada') : '',
+          t.aviso && t.aviso.texto ? 'franja de aviso' : '', t.sello && t.sello.texto ? 'sello "' + t.sello.texto + '"' : ''].filter(Boolean).join(' · ') || 'sin cambios todavía') + '</small> ' + estadoTemp(t, g && g.id === t.id) + '</div>' +
+        '<div class="acc"><button class="btn chico" data-t-ed="' + esc(t.id) + '">Editar</button><a class="btn chico" target="_blank" rel="noopener" href="' + esc(urlTienda() + '?vista=' + encodeURIComponent(t.id)) + '">Ver cómo queda</a>' +
+        '<button class="btn chico" data-t-dup="' + esc(t.id) + '">Duplicar</button><button class="btn chico" data-t-act="' + esc(t.id) + '">' + (t.activa === false ? 'Activar' : 'Desactivar') + '</button>' +
+        '<button class="btn chico peligro" data-t-del="' + esc(t.id) + '">Borrar</button></div></div>').join('') + '</div>');
+    $('#bNuevaT').onclick = () => formTemporada(null);
+    $('#cuerpo').onclick = ev => {
+      const b = ev.target.closest('[data-t-ed],[data-t-dup],[data-t-act],[data-t-del]'); if (!b) return;
+      const id = b.dataset.tEd || b.dataset.tDup || b.dataset.tAct || b.dataset.tDel, t = l.find(x => x.id === id);
+      if (b.dataset.tEd) return formTemporada(t);
+      if (b.dataset.tDup) return formTemporada(Object.assign(JSON.parse(JSON.stringify(t)), { id: '', nombre: t.nombre + ' (copia)' }));
+      ocupado(b, async () => {
+        if (b.dataset.tDel && !confirm('¿Borrar la temporada "' + t.nombre + '"?')) return;
+        const lista = temporadas().filter(x => x.id !== id);
+        if (b.dataset.tAct) lista.push(Object.assign({}, t, { activa: t.activa === false }));
+        await guardarTemporadas(lista); avisar('Listo'); await cargar();
+      });
+    };
+  }
+  function formTemporada(x) {
+    const t = x ? JSON.parse(JSON.stringify(x)) : { nombre: '', desde: '', hasta: '', activa: true, cambios: {}, banners: [], aviso: { texto: '', fondo: '#c0392b', color: '#ffffff' }, sello: { texto: '', a: 'todos' } };
+    const c = t.cambios = t.cambios || {};
+    t.banners = (t.banners || []).slice();
+    const colorOpc = (k, et, def) => '<label class="campo">' + et + '<span class="color-fila"><label class="check" style="margin:0"><input type="checkbox" data-cc="' + k + '"' + (c[k] ? ' checked' : '') + '> cambiar</label>' +
+      '<input type="color" data-cv="' + k + '" value="' + esc(c[k] || def) + '"></span></label>';
+    const el = panel(x && x.id ? 'Editar temporada' : 'Nueva temporada',
+      '<label class="campo">Nombre<input id="tN" required maxlength="40" value="' + esc(t.nombre) + '" placeholder="Ej: Navidad 2026"></label>' +
+      '<div class="fila"><label class="campo">Desde<input id="tD" type="datetime-local" required value="' + esc(aLocal(t.desde)) + '"></label>' +
+      '<label class="campo">Hasta<input id="tH" type="datetime-local" required value="' + esc(aLocal(t.hasta)) + '"></label></div>' +
+      '<label class="check"><input type="checkbox" id="tA"' + (t.activa !== false ? ' checked' : '') + '> Activa (si la desactiva, no se usa aunque esté en fecha)</label>' +
+      '<div class="tarjeta"><h3>Aspecto</h3><p class="nota">Deje en blanco lo que no quiera cambiar: se usa lo de Apariencia.</p>' +
+      '<label class="campo">Tema<select id="tTema"><option value="">Igual que siempre</option><option value="clasico">Clásico</option><option value="moderno">Moderno</option><option value="oscuro">Oscuro</option></select></label>' +
+      '<div class="fila">' + colorOpc('color_principal', 'Color principal', '#b71c1c') + colorOpc('color_secundario', 'Color de resaltado', '#2e7d32') + '</div>' +
+      '<label class="campo">Slogan<input id="tSlo" maxlength="120" value="' + esc(c.slogan || '') + '"></label>' +
+      '<label class="campo">Orden de la portada<select id="tSec">' + SECC_TEMP.map(o => '<option value="' + o[0] + '">' + o[1] + '</option>').join('') + '</select></label>' +
+      '<label class="campo">Aviso para mayoristas<textarea id="tMay" rows="2" maxlength="600">' + esc(c.texto_mayoristas || '') + '</textarea></label></div>' +
+      '<div class="tarjeta"><h3>Imágenes de portada</h3><p class="nota">Hasta 6. Si pone más de una, pasan solas cada 5 segundos. Cada una con su texto (opcional).</p><div id="tBan"></div>' +
+      '<button type="button" class="btn chico" id="tBanMas">+ Agregar imagen</button></div>' +
+      '<div class="tarjeta"><h3>Franja de aviso (arriba de todo)</h3><label class="campo">Texto<input id="tAv" maxlength="160" value="' + esc(t.aviso.texto || '') + '" placeholder="Ej: 🎄 Envío gratis hasta el 24/12"></label>' +
+      '<div class="fila"><label class="campo">Fondo<input type="color" id="tAvF" value="' + esc(t.aviso.fondo || '#c0392b') + '"></label><label class="campo">Letra<input type="color" id="tAvC" value="' + esc(t.aviso.color || '#ffffff') + '"></label></div></div>' +
+      '<div class="tarjeta"><h3>Sello en los productos</h3><div class="fila"><label class="campo">Texto<input id="tSe" maxlength="30" value="' + esc(t.sello.texto || '') + '" placeholder="Ej: 🎄 Navidad"></label>' +
+      '<label class="campo">En<select id="tSeA"><option value="todos">Todos los productos</option><option value="ofertas">Solo los que tienen oferta</option></select></label></div></div>',
+      async el2 => {
+        const leerBanners = () => $$('[data-ban]', el2).map(r => ({ img: $('input[type=hidden]', r).value, texto: $('[data-ban-txt]', r).value.trim() })).filter(b => b.img || b.texto);
+        const cambios = { tema: $('#tTema', el2).value, slogan: $('#tSlo', el2).value.trim(), texto_mayoristas: $('#tMay', el2).value.trim(), secciones: $('#tSec', el2).value };
+        $$('[data-cc]', el2).forEach(ch => { if (ch.checked) cambios[ch.dataset.cc] = $('[data-cv="' + ch.dataset.cc + '"]', el2).value; });
+        const nueva = { id: t.id || 'TEMP-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), nombre: $('#tN', el2).value.trim(),
+          desde: deLocal($('#tD', el2).value), hasta: deLocal($('#tH', el2).value), activa: $('#tA', el2).checked, cambios: cambios, banners: leerBanners(),
+          aviso: { texto: $('#tAv', el2).value.trim(), fondo: $('#tAvF', el2).value, color: $('#tAvC', el2).value },
+          sello: { texto: $('#tSe', el2).value.trim(), a: $('#tSeA', el2).value } };
+        if (nueva.desde && nueva.hasta && Date.parse(nueva.hasta) <= Date.parse(nueva.desde)) throw new Error('La fecha "Hasta" debe ser después de "Desde".');
+        await guardarTemporadas(temporadas().filter(y => y.id !== nueva.id).concat([nueva]));
+        avisar(x && x.id ? 'Temporada guardada' : 'Temporada creada');
+      }, x && x.id ? 'Guardar' : 'Crear temporada');
+    $('#tTema', el).value = c.tema || '';
+    $('#tSec', el).value = SECC_TEMP.some(o => o[0] === (c.secciones || '')) ? (c.secciones || '') : '';
+    $('#tSeA', el).value = t.sello.a === 'ofertas' ? 'ofertas' : 'todos';
+    const pintarBan = () => {
+      const caja = $('#tBan', el);
+      const actuales = $$('[data-ban]', caja).map(r => ({ img: $('input[type=hidden]', r).value, texto: $('[data-ban-txt]', r).value }));
+      if (actuales.length) t.banners = actuales;
+      caja.innerHTML = t.banners.map((b, i) => '<div class="ban-fila" data-ban="' + i + '">' + fotoCampo('tBanImg' + i, b.img, 'Imagen ' + (i + 1)) +
+        '<label class="campo">Texto sobre la imagen (opcional)<input data-ban-txt maxlength="120" value="' + esc(b.texto || '') + '"></label>' +
+        '<button type="button" class="btn chico peligro" data-ban-q="' + i + '">Quitar esta imagen</button></div>').join('') || '<p class="nota">Sin imágenes: se usa la portada de Apariencia.</p>';
+      fotoConectar(caja, () => 'temporada-' + ($('#tN', el).value || 'portada'));
+      $('#tBanMas', el).disabled = t.banners.length >= 6;
+    };
+    $('#tBanMas', el).onclick = () => { pintarBan(); if (t.banners.length < 6) { t.banners.push({ img: '', texto: '' }); $('#tBan', el).innerHTML = ''; pintarBanDesde(); } };
+    const pintarBanDesde = () => { const tmp = t.banners; $('#tBan', el).innerHTML = ''; t.banners = tmp; pintarBan(); };
+    $('#tBan', el).addEventListener('click', ev => { const q = ev.target.closest('[data-ban-q]'); if (!q) return; pintarBan(); t.banners.splice(+q.dataset.banQ, 1); $('#tBan', el).innerHTML = ''; pintarBanDesde(); });
+    pintarBan();
   }
 
   // ============================================================
