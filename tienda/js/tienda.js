@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.8';
+  const VERSION = '11.6.10';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -214,8 +214,11 @@
     return '<section class="seccion carrusel-sec" data-carrusel="' + esc(c.id) + '" data-auto="' + (Number(c.auto) || 0) + '">' + (c.titulo ? '<h2>' + esc(c.titulo) + '</h2>' : '') +
       '<div class="carr"><div class="carr-pista">' + dias.map((d, i) => {
         const de = destinoDiapo(d), p = de && de.p;
-        const img = d.img || (p && p.img) || '';
-        return '<article class="diapo' + (img ? '' : ' sin-img') + '" aria-label="' + (i + 1) + ' de ' + dias.length + '">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+        // Foto propia de la diapositiva = fondo completo. Sin foto propia: la del producto va en un cuadro a la derecha (no se estira).
+        const fondo = d.img || '', foto = !fondo && p && p.img ? p.img : '';
+        return '<article class="diapo' + (fondo ? '' : foto ? ' diapo-prod' : ' sin-img') + '" aria-label="' + (i + 1) + ' de ' + dias.length + '">' +
+          (fondo ? '<img src="' + esc(fondo) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+          (foto ? '<div class="diapo-foto"><img src="' + esc(foto) + '" alt="" loading="lazy" onerror="this.parentNode.remove()"></div>' : '') +
           '<div class="diapo-txt">' + (d.texto ? '<h3>' + esc(d.texto) + '</h3>' : (p ? '<h3>' + esc(p.n) + '</h3>' : '')) + (d.sub ? '<p>' + esc(d.sub) + '</p>' : '') +
           (p && p.p > 0 ? '<p class="diapo-precio">' + (p.pa ? '<s>' + esc(dinero(p.pa)) + '</s> ' : '') + '<b>' + esc(dinero(p.p)) + '</b></p>' : '') +
           (de ? '<button type="button" class="diapo-btn" ' + (p ? 'data-ver-p="' + esc(p.id) + '"' : 'data-ver-promo="' + esc(de.promo) + '"') + '>' + esc(de.txt) + '</button>' : '') + '</div></article>';
