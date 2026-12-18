@@ -241,15 +241,17 @@ body.tema-oscuro .enlace { color: var(--c2); }
 .carr .diapo-txt { padding: 22px 64px; }
 @media (max-width: 600px) { .carr .diapo-txt { padding: 18px 18px; } }
 
-/* Carrusel: foto del producto en un cuadro (11.6.10).
+/* Carrusel: foto del producto (11.6.11).
+   La foto del producto va a la derecha, sin cuadro ni fondo (PNG transparente). Si la diapositiva tiene foto propia, esa va de fondo.
    Para achicar o agrandar la foto del producto cambie "height" y "max-width" de .diapo-foto.
    Para cambiar el alto de todo el carrusel cambie "min-height" de .diapo (más arriba). */
-.diapo-prod::after { display: none; }
-.diapo-prod .diapo-txt { color: var(--c1-txt); max-width: 56%; }
-.diapo-foto { position: absolute; right: 64px; top: 50%; transform: translateY(-50%); height: 78%; max-width: 38%; aspect-ratio: 1; background: #fff; border-radius: 14px; padding: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
-.diapo .diapo-foto img { position: static; width: 100%; height: 100%; object-fit: contain; opacity: 1; }
+.diapo-prod:not(.con-fondo)::after { display: none; }
+.diapo-prod .diapo-txt { max-width: 56%; }
+.diapo-prod:not(.con-fondo) .diapo-txt { color: var(--c1-txt); }
+.diapo-foto { position: absolute; right: 64px; top: 50%; transform: translateY(-50%); height: 86%; max-width: 40%; aspect-ratio: 1; z-index: 1; }
+.diapo .diapo-foto img { position: static; width: 100%; height: 100%; object-fit: contain; opacity: 1; filter: drop-shadow(0 8px 14px rgba(0,0,0,.35)); }
 @media (max-width: 600px) {
   .diapo-prod { flex-direction: column; align-items: stretch; justify-content: flex-end; }
-  .diapo-foto { position: relative; right: auto; top: auto; transform: none; height: 150px; max-width: none; width: 150px; margin: 16px auto 0; }
+  .diapo-foto { position: relative; right: auto; top: auto; transform: none; height: 160px; max-width: none; width: 160px; margin: 14px auto 0; }
   .diapo-prod .diapo-txt { max-width: none; }
 }
