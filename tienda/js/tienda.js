@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.2';
+  const VERSION = '11.6.7';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,16 +37,18 @@
   // ============================================================
   //  DATOS
   // ============================================================
+  // Vista previa de una temporada: tienda/?vista=TEMP-… (no usa ni guarda la copia de este equipo)
+  const VISTA = (/[?&]vista=([\w-]+)/.exec(location.search) || [])[1] || '';
   async function cargar() {
-    const guardado = leer('tienda_datos', null);
+    const guardado = VISTA ? null : leer('tienda_datos', null);
     if (guardado && guardado.productos) { usar(guardado); pintarTodo(); }
     const url = window.TIENDA && TIENDA.API_URL;
     if (!url || /PEGUE_AQUI/.test(url)) { if (!guardado) $('#secciones').innerHTML = '<p class="vacio">Falta configurar la dirección de la tienda (js/config.js).</p>'; return; }
     try {
-      const r = await fetch(url, { cache: 'no-store' });
+      const r = await fetch(url + (VISTA ? (url.indexOf('?') >= 0 ? '&' : '?') + 'temporada=' + encodeURIComponent(VISTA) : ''), { cache: 'no-store' });
       const j = await r.json();
       if (!j || !j.ok) throw new Error(j && j.error || 'Sin datos');
-      guardar('tienda_datos', j);
+      if (!VISTA) guardar('tienda_datos', j);
       usar(j);
       pintarTodo();
     } catch (e) {
@@ -82,11 +84,29 @@
     $('#slogan').textContent = cfg.slogan || '';
     const logo = $('#logo');
     if (cfg.logo) { logo.src = cfg.logo; logo.hidden = false; logo.onerror = () => { logo.hidden = true; }; } else logo.hidden = true;
-    // Portada
+    // Temporada: franja de aviso arriba (y aviso de vista previa)
+    const tmp = cfg.temporada || null;
+    let franja = $('#franjaTemp');
+    if (!franja) { franja = document.createElement('div'); franja.id = 'franjaTemp'; franja.className = 'franja-temp'; document.body.insertBefore(franja, document.body.firstChild); }
+    const textoFranja = tmp && tmp.aviso && tmp.aviso.texto;
+    franja.hidden = !(textoFranja || (tmp && tmp.vista));
+    franja.innerHTML = (tmp && tmp.vista ? '<div class="franja-vista">Vista previa de la temporada <b>' + esc(tmp.nombre) + '</b>: los clientes todavía no la ven.</div>' : '') +
+      (textoFranja ? '<div class="franja-aviso" style="background:' + esc(tmp.aviso.fondo || '#c0392b') + ';color:' + esc(tmp.aviso.color || '#ffffff') + '">' + esc(textoFranja) + '</div>' : '');
+    // Portada: banners de la temporada (pasan solos) o la portada normal
     const port = $('#portada');
-    if (cfg.banner_texto || cfg.banner_imagen) {
+    clearInterval(aplicarApariencia._giro);
+    const banners = tmp && tmp.banners && tmp.banners.length ? tmp.banners : (cfg.banner_texto || cfg.banner_imagen ? [{ img: cfg.banner_imagen, texto: cfg.banner_texto }] : []);
+    if (banners.length) {
       port.hidden = false;
-      port.innerHTML = (cfg.banner_imagen ? '<img src="' + esc(cfg.banner_imagen) + '" alt="">' : '') + (cfg.banner_texto ? '<h1>' + esc(cfg.banner_texto) + '</h1>' : '');
+      port.classList.toggle('carrusel', banners.length > 1);
+      port.innerHTML = banners.map((b, i) => '<div class="banner' + (i ? '' : ' ver') + '">' + (b.img ? '<img src="' + esc(b.img) + '" alt="">' : '') + (b.texto ? '<h1>' + esc(b.texto) + '</h1>' : '') + '</div>').join('') +
+        (banners.length > 1 ? '<div class="puntos">' + banners.map((b, i) => '<button type="button" data-banner="' + i + '"' + (i ? '' : ' aria-current="true"') + ' aria-label="Imagen ' + (i + 1) + '"></button>').join('') + '</div>' : '');
+      if (banners.length > 1) {
+        let i = 0;
+        const ir = n => { i = (n + banners.length) % banners.length; $$('#portada .banner').forEach((b, k) => b.classList.toggle('ver', k === i)); $$('#portada [data-banner]').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); };
+        port.onclick = ev => { const b = ev.target.closest('[data-banner]'); if (b) { ir(+b.dataset.banner); clearInterval(aplicarApariencia._giro); aplicarApariencia._giro = setInterval(() => ir(i + 1), 5000); } };
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) aplicarApariencia._giro = setInterval(() => ir(i + 1), 5000);
+      }
     } else port.hidden = true;
     // Mayoristas
     const may = $('#mayoristas');
@@ -118,11 +138,16 @@
   const precioTag = p => !(p.p > 0) ? '<span class="tag consultar">Consultar precio</span>' :
     '<span class="precio">' + (p.pa ? '<s class="antes">' + esc(dinero(p.pa)) + '</s>' : '') + '<span class="tag' + (p.pa ? ' oferta' : '') + '">' + esc(dinero(p.p)) + (p.u && !p.combo ? '<small>c/u</small>' : '') + '</span></span>';
 
+  function selloTemporada(p) {
+    const se = cfg.temporada && cfg.temporada.sello;
+    if (!se || !se.texto || (se.a === 'ofertas' && !p.pa)) return '';
+    return '<span class="chip sello-temp">' + esc(se.texto) + '</span>';
+  }
   function tarjeta(p) {
     const ag = !disponible(p);
     return '<article class="prod' + (ag ? ' agotado' : '') + '" data-p="' + esc(p.id) + '" tabindex="0" aria-label="' + esc(p.n) + '">' +
       '<div class="foto"><img src="' + esc(p.img || SIN_IMG) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"></div>' +
-      '<div class="estado">' + (p.combo ? '<span class="chip combo">Combo</span>' : '') + (p.pa ? '<span class="chip oferta">Oferta' + (p.promo && p.promo.fin ? ' hasta el ' + diaMes(p.promo.fin) : '') + '</span>' : '') +
+      '<div class="estado">' + selloTemporada(p) + (p.combo ? '<span class="chip combo">Combo</span>' : '') + (p.pa ? '<span class="chip oferta">Oferta' + (p.promo && p.promo.fin ? ' hasta el ' + diaMes(p.promo.fin) : '') + '</span>' : '') +
       (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
       '<div class="info">' + (p.m ? '<span class="m">' + esc(p.m) + '</span>' : '') + '<span class="n">' + esc(p.n) + '</span>' +
       (p.combo && p.sep > p.p ? '<span class="mayor">Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></span>' : '') +
@@ -148,7 +173,7 @@
     const filtrando = f.q || f.cat || f.marca || f.soloDisp;
     $('#filtros').hidden = !D.productos.length;
     $('#limpiar').hidden = !filtrando;
-    $('#portada').hidden = !!filtrando || !(cfg.banner_texto || cfg.banner_imagen);
+    $('#portada').hidden = !!filtrando || !(cfg.banner_texto || cfg.banner_imagen || (cfg.temporada && cfg.temporada.banners && cfg.temporada.banners.length));
     let html = '';
     if (!D.productos.length) html = '<p class="vacio">Todavía no hay productos en la tienda.</p>';
     else if (filtrando) {
