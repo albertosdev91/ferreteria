@@ -58,7 +58,7 @@
     pc = n0(pc);
     if (!(pc > 0)) return '<span class="suave">Sin precio de caja</span>';
     const upc = n0(p && p.unidades_por_caja);
-    return upc > 1 ? 'Caja de ' + fmt(upc) + ': <b>' + bs(pc) + '</b> = <b>' + bs(red(pc / upc, 2)) + '</b> c/u' : 'Caja cerrada: <b>' + bs(pc) + '</b> c/u';
+    return upc > 1 ? esc(Catalogo.textoEmpaque('Caja', upc, p)) + ': <b>' + bs(pc) + '</b> = <b>' + bs(red(pc / upc, 2)) + '</b> c/u' : 'Caja cerrada: <b>' + bs(pc) + '</b> c/u';
   }
   async function errorApi(e) {
     if (e && e.codigo === 'SESION_INVALIDA') { try { await Sesion.marcarSesionVencida(); window.dispatchEvent(new CustomEvent('sync-estado')); } catch (x) { /* nada */ } }

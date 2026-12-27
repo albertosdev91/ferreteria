@@ -184,8 +184,68 @@
     return abiertas[usuarioId];
   }
 
+  // ---------- Fase 12.5: copia en memoria de las pestañas ya leídas (abrir ventas y cotizaciones sin esperar) ----------
+  // Cada pestaña tiene un número de versión que cambia al escribir en ella: así nunca se muestra un dato viejo.
+  const MAX_EN_MEMORIA = 60000;         // filas por pestaña; las más grandes se leen siempre del disco
+  const memoria = new Map();            // "usuario|tabla" → { filas, mapa } o { promesa }
+  const versiones = new Map();
+  const claveMem = (u, t) => u + '|' + t;
+  function tocar(u, tablas) {
+    tablas.forEach(t => { const k = claveMem(u, t); versiones.set(k, (versiones.get(k) || 0) + 1); memoria.delete(k); });
+  }
+  function tocarTodo(u) {
+    const ini = u + '|';
+    versiones.set(ini, (versiones.get(ini) || 0) + 1);
+    Array.from(memoria.keys()).forEach(k => { if (k.indexOf(ini) === 0) memoria.delete(k); });
+  }
+  const versionDe = (u, t) => (versiones.get(u + '|') || 0) + '.' + (versiones.get(claveMem(u, t)) || 0);
+  // Si la app está abierta en otra pestaña del navegador, se avisan los cambios
+  let canal = null;
+  try {
+    canal = new BroadcastChannel('ferreteria_datos');
+    canal.onmessage = e => { const d = e.data || {}; if (d.tablas) tocar(d.u, d.tablas); else tocarTodo(d.u); };
+  } catch (e) { canal = null; }
+  const avisarPestanas = (u, tablas) => { if (canal) { try { canal.postMessage({ u: u, tablas: tablas || null }); } catch (e) { /* nada */ } } };
+
   function Local(usuarioId) {
+    /** Ejecuta una escritura y olvida la copia en memoria de esas pestañas (antes y después). */
+    async function escribiendo(tablas, fn) {
+      const olvidar = () => tablas ? tocar(usuarioId, tablas) : tocarTodo(usuarioId);
+      olvidar();
+      try { return await fn(); } finally { olvidar(); avisarPestanas(usuarioId, tablas); }
+    }
+    /** Filas de una pestaña, de memoria o del disco. NO modificar lo que devuelve. */
+    async function filasDe(tabla) {
+      const k = claveMem(usuarioId, tabla);
+      const m = memoria.get(k);
+      if (m) return m.filas || m.promesa;
+      const v = versionDe(usuarioId, tabla);
+      const promesa = (async () => {
+        const db = await L.base();
+        const r = await req(db.transaction('datos').objectStore('datos').index('tabla').getAll(tabla));
+        return r.map(x => x.fila);
+      })();
+      const marca = { promesa: promesa };
+      memoria.set(k, marca);
+      try {
+        const filas = await promesa;
+        if (memoria.get(k) === marca) {
+          if (versionDe(usuarioId, tabla) === v && filas.length <= MAX_EN_MEMORIA) memoria.set(k, { filas: filas, mapa: null });
+          else memoria.delete(k);
+        }
+        return filas;
+      } catch (e) {
+        if (memoria.get(k) === marca) memoria.delete(k);
+        throw e;
+      }
+    }
+
     const L = {
+      /** Fase 12.5: número que cambia cuando cambia alguna de esas pestañas. */
+      version: tablas => usuarioId + ':' + tablas.map(t => versionDe(usuarioId, t)).join(','),
+      enMemoria: tabla => !!(memoria.get(claveMem(usuarioId, tabla)) || {}).filas,
+      /** Llamar después de escribir en la base sin usar las funciones de aquí. */
+      olvidar() { tocarTodo(usuarioId); avisarPestanas(usuarioId, null); },
       usuarioId: usuarioId,
       base: () => baseUsuario(usuarioId),
 
@@ -201,13 +261,19 @@
       },
 
       /** Todas las filas de una pestaña (opcional: filtro). */
-      async listar(tabla, filtro) {
-        const db = await L.base();
-        const filas = await req(db.transaction('datos').objectStore('datos').index('tabla').getAll(tabla));
-        const r = filas.map(x => x.fila);
-        return filtro ? r.filter(filtro) : r;
+      async listar(tabla, filtro, soloLeer) {
+        const filas = await filasDe(tabla);
+        const r = filtro ? filas.filter(filtro) : filas;
+        // Se entregan copias: una pantalla puede cambiarlas sin dañar la memoria (soloLeer = sin copiar)
+        return soloLeer ? r.slice() : r.map(f => Object.assign({}, f));
       },
       async obtener(tabla, clave) {
+        const m = memoria.get(claveMem(usuarioId, tabla));
+        if (m && m.filas) {
+          if (!m.mapa) m.mapa = new Map(m.filas.map(f => [String(claveDe(tabla, f)), f]));
+          const x = m.mapa.get(String(clave));
+          return x ? Object.assign({}, x) : null;
+        }
         const db = await L.base();
         const r = await req(db.transaction('datos').objectStore('datos').get([tabla, String(clave)]));
         return r ? r.fila : null;
@@ -221,7 +287,10 @@
        * Guarda filas hechas en ESTE equipo: quedan en la base local y en "salida"
        * para enviarse al servidor. registros = [{ tabla, fila }]. Todo o nada.
        */
-      async guardarLocal(registros) {
+      guardarLocal(registros) {
+        return escribiendo(Array.from(new Set(registros.map(r => r.tabla))), () => L._guardarLocal(registros));
+      },
+      async _guardarLocal(registros) {
         const db = await L.base();
         const tx = db.transaction(['datos', 'salida', 'meta'], 'readwrite');
         const datos = tx.objectStore('datos');
@@ -253,6 +322,8 @@
         let total = 0;
         for (const tabla of Object.keys(tablas || {})) {
           const filas = tablas[tabla] || [];
+          if (!filas.length && !completo) continue;      // nada nuevo en esta pestaña
+          await escribiendo([tabla], async () => {
           const tx = db.transaction(['datos', 'salida'], 'readwrite');
           const datos = tx.objectStore('datos');
           const salida = tx.objectStore('salida');
@@ -269,6 +340,7 @@
             total++;
           }
           await fin(tx);
+          });
         }
         return total;
       },
@@ -318,7 +390,8 @@
         lista.filter(x => x && x.estado !== 'PENDIENTE').forEach(x => { x.estado = 'PENDIENTE'; x.error = ''; st.put(x); });
         return fin(tx);
       },
-      async descartar(tabla, clave) {
+      descartar(tabla, clave) { return escribiendo([tabla], () => L._descartar(tabla, clave)); },
+      async _descartar(tabla, clave) {
         const db = await L.base();
         const tx = db.transaction(['salida', 'datos'], 'readwrite');
         tx.objectStore('salida').delete([tabla, clave]);
@@ -337,7 +410,8 @@
       },
 
       /** Borra la copia local (lo pendiente NO se borra). */
-      async vaciarDatos() {
+      vaciarDatos() { return escribiendo(null, () => L._vaciarDatos()); },
+      async _vaciarDatos() {
         const db = await L.base();
         const tx = db.transaction(['datos', 'meta', 'salida'], 'readwrite');
         const pend = new Set((await req(tx.objectStore('salida').getAll())).map(p => p.tabla + '|' + p.clave));
@@ -351,6 +425,7 @@
   }
 
   async function borrarBaseUsuario(usuarioId) {
+    tocarTodo(usuarioId);
     if (abiertas[usuarioId]) { abiertas[usuarioId].close(); delete abiertas[usuarioId]; }
     await new Promise(ok => {
       const r = indexedDB.deleteDatabase('ferreteria_u_' + usuarioId);

@@ -851,7 +851,7 @@
   function opcionesPresLista(p) {
     if (!p) return [['UNIDAD', 'Unidades'], ['CAJA', 'Cajas']];
     const upp = n0(p.unidades_por_paquete), upc = n0(p.unidades_por_caja);
-    return [['UNIDAD', 'Unidades (' + unidadTxt(p) + ')']].concat(upc > 1 ? [['CAJA', 'Cajas de ' + fmt(upc)]] : [['CAJA', 'Cajas']], upp > 1 ? [['PAQUETE', 'Paquetes de ' + fmt(upp)]] : []);
+    return [['UNIDAD', 'Unidades (' + unidadTxt(p) + ')']].concat(upc > 1 ? [['CAJA', Catalogo.textoEmpaque('Cajas', upc, p)]] : [['CAJA', 'Cajas']], upp > 1 ? [['PAQUETE', Catalogo.textoEmpaque('Paquetes', upp, p)]] : []);
   }
   const factorDe = (p, pres) => !p ? 1 : pres === 'CAJA' ? (n0(p.unidades_por_caja) || 1) : pres === 'PAQUETE' ? (n0(p.unidades_por_paquete) || 1) : 1;
   const EST_LISTA = { BORRADOR: ['amarilla', 'Borrador'], TERMINADA: ['verde', 'Terminada'] };

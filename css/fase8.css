@@ -97,8 +97,8 @@
 .f8-chk { width: 1%; white-space: nowrap; }
 .f8-check-ap { display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; font-size: 10.5px; color: var(--suave); margin: 0; }
 .f8-check-ap input { width: 24px; height: 24px; accent-color: var(--verde, #1e8e3e); cursor: pointer; margin: 0; }
-.f8-ubic { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 6px; background: #eef1fb; color: var(--azul); font-size: 12px; font-weight: 600; }
-.f8-ubic.vacia { background: transparent; color: var(--suave); font-weight: 400; padding: 0; }
+.f8-ubic { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 6px; background: #fff3c4; border: 1px solid #f0cf63; color: #3d2f00; font-size: 17px; line-height: 1.5; font-weight: 700; }
+.f8-ubic.vacia { background: transparent; border: 0; font-size: 12px; color: var(--suave); font-weight: 400; padding: 0; }
 .f8-motivo { min-width: 190px; }
 .f8-motivo select.entrada, .f8-obs-item { width: 100%; min-height: 34px; padding: 4px 8px; font-size: 13px; }
 .f8-obs-item { margin-top: 4px; }
@@ -121,3 +121,21 @@
 /* ===== Fase 8.2: traspaso directo, botón para intercambiar origen y destino ===== */
 .f8-cambiar { align-self: end; margin-bottom: 14px; min-width: 44px; font-size: 18px; font-weight: 700; }
 @media (max-width: 640px) { .f8-cambiar { justify-self: center; margin: -4px 0 4px; transform: rotate(90deg); } }
+
+/* ===== Fase 12.5: ubicación en grande y presentación más clara ===== */
+.ubic-g { display: block; width: fit-content; margin-top: 4px; padding: 1px 9px; border-radius: 7px; background: #fff3c4; border: 1px solid #f0cf63; color: #3d2f00; font-size: 17px; font-weight: 700; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+.ficha-ubic { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border-radius: 12px; background: #fff3c4; border: 1px solid #f0cf63; color: #3d2f00; }
+.ficha-ubic span { font-size: 12.5px; }
+.ficha-ubic b { font-size: 24px; line-height: 1.2; overflow-wrap: anywhere; }
+.dv-cant .dv-fila { flex-wrap: wrap; }
+.dv-cant .dv-fila select.entrada { max-width: 100%; }
+.f8-cant { flex-wrap: wrap; }
+.f8-cant select.entrada { max-width: 230px; }
+.tabla td .ubic-g, .tabla td .f8-ubic:not(.vacia) { min-width: 150px; }
+@media (max-width: 640px) {
+  .ps-cabeza { flex-wrap: wrap; }
+  .ps-cabeza > div:not(.ps-stock) { flex: 1; }
+  .ps-stock { flex: 1 1 100%; margin-left: 0; text-align: left; }
+  .ps-botones { justify-content: flex-start; }
+}
+.cant-in small { white-space: normal; max-width: 130px; }

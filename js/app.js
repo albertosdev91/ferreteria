@@ -128,7 +128,20 @@
     setTimeout(() => a.remove(), (segundos || 4) * 1000);
   }
 
-  /** Ventana modal. botones: [{ t, clase, accion(modalEl) → false para no cerrar }] */
+  /** Fase 12.5: ¿la ventana tiene algo escrito o cambiado? */
+  function modalCambiado(f) {
+    return Array.from(f.querySelectorAll('.cuerpo input, .cuerpo select, .cuerpo textarea')).some(i => {
+      if (i.disabled || i.type === 'hidden') return false;
+      if (i.type === 'checkbox' || i.type === 'radio') return i.checked !== i.defaultChecked;
+      if (i.tagName === 'SELECT') {
+        const ini = Array.from(i.options).findIndex(o => o.defaultSelected);
+        return i.selectedIndex !== (ini < 0 ? 0 : ini) && i.options.length > 0;
+      }
+      return i.value !== i.defaultValue;
+    });
+  }
+
+  /** Ventana modal. op.alCerrar: se llama si se cierra con la ✕ o tocando afuera. botones: [{ t, clase, accion(modalEl) → false para no cerrar }] */
   function modal(op) {
     const f = document.createElement('div');
     f.className = 'modal-fondo';
@@ -148,8 +161,13 @@
       pie.appendChild(el);
     });
     if (op.cerrable !== false) {
-      $('[data-cerrar]', f).onclick = cerrar;
-      f.addEventListener('click', e => { if (e.target === f) cerrar(); });
+      const cerrarSolo = () => { cerrar(); if (op.alCerrar) op.alCerrar(); };
+      $('[data-cerrar]', f).onclick = async () => {
+        if (modalCambiado(f) && !(await confirmar('Salir sin guardar', 'Escribió datos en esta ventana. Si sale ahora, se pierden.', 'Salir', 'btn-peligro'))) return;
+        cerrarSolo();
+      };
+      // Fase 12.5: una ventana con datos para llenar NO se cierra al tocar afuera (solo con la ✕ o sus botones)
+      f.addEventListener('click', e => { if (e.target === f && !$('.cuerpo input, .cuerpo select, .cuerpo textarea', f)) cerrarSolo(); });
     }
     document.body.appendChild(f);
     const primero = $('input, select', f);
@@ -159,7 +177,7 @@
 
   function confirmar(titulo, texto, botonSi, clase) {
     return new Promise(ok => {
-      modal({ titulo: titulo, html: '<p style="margin:0;line-height:1.5">' + esc(texto) + '</p>', botones: [
+      modal({ titulo: titulo, html: '<p style="margin:0;line-height:1.5">' + esc(texto) + '</p>', alCerrar: () => ok(false), botones: [
         { t: 'Cancelar', accion: () => ok(false) },
         { t: botonSi || 'Sí', clase: clase || 'btn-principal', accion: () => ok(true) }
       ] });
@@ -196,7 +214,7 @@
 
   const App = {
     MENU: MENU, ROLES: { AG, ADM, ALM, VEN, CON }, NOMBRE_ROL: NOMBRE_ROL,
-    ico: ico, aviso: aviso, modal: modal, confirmar: confirmar, cargando: cargando, urlImagen: urlImagen,
+    ico: ico, aviso: aviso, modal: modal, modalCambiado: modalCambiado, confirmar: confirmar, cargando: cargando, urlImagen: urlImagen,
     colorValido: colorValido, textoSobre: textoSobre,
     contexto: { empresa: null, sucursal: null, empresas: [], sucursales: [] },
 

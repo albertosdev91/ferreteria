@@ -227,14 +227,37 @@
   //  CATALOGO: datos compartidos (también para las próximas fases)
   // ============================================================
   let cache = null;
-  window.addEventListener('datos-actualizados', () => { cache = null; });
-  window.addEventListener('pendientes-cambiaron', () => { cache = null; });
+  // Fase 12.5: el catálogo se vuelve a armar solo si cambió alguna de estas pestañas (antes: después de cada sincronización)
+  const TABLAS_CATALOGO = ['PRODUCTOS', 'MARCAS', 'CATEGORIAS', 'PRODUCTO_IMAGENES', 'ARCHIVOS', 'LISTAS'];
+  let firmaCache = '', armando = null, firmaArmando = '';
+  const firmaCatalogo = () => Sesion.local ? Sesion.local.version(TABLAS_CATALOGO) : '';
 
   const PRESENTACIONES = [['codigo_barras_unidad', 'UNIDAD'], ['codigo_barras_paquete', 'PAQUETE'], ['codigo_barras_caja', 'CAJA']];
   const NOMBRE_PRES = { UNIDAD: 'unidad', PAQUETE: 'paquete', CAJA: 'caja' };
 
+  /** Nombre de la unidad en plural: 288 → "unidades", "docenas", "pares"… */
+  const PLURAL = { UNIDAD: 'unidades', UND: 'unidades', UNI: 'unidades', U: 'unidades', DOCENA: 'docenas', PAR: 'pares', ROLLO: 'rollos', KILO: 'kilos', KIT: 'kits',
+    SET: 'sets', BOTE: 'botes', COMBO: 'combos', PAQUETE: 'paquetes', CAJA: 'cajas', PIEZA: 'piezas', METRO: 'metros', BOLSA: 'bolsas', JUEGO: 'juegos' };
+  const plural = p => { const u = txt(p && p.unidad); return !u ? 'unidades' : PLURAL[u.toUpperCase()] || u.toLowerCase(); };
+  /** Fase 12.5: "Caja (contiene 288 unidades)". */
+  const textoEmpaque = (nombre, n, p) => nombre + ' (contiene ' + fmt(n) + ' ' + plural(p) + ')';
+  /** Opciones de presentación para vender, comprar, pedir…: la unidad del producto / paquete / caja. */
+  function opcionesPres(p) {
+    const upp = n0(p.unidades_por_paquete), upc = n0(p.unidades_por_caja);
+    return [['UNIDAD', p.unidad || 'Unidad']].concat(upp > 1 ? [['PAQUETE', textoEmpaque('Paquete', upp, p)]] : [], upc > 1 ? [['CAJA', textoEmpaque('Caja', upc, p)]] : []);
+  }
+  /** Fase 12.5: ubicación en grande. */
+  const ubicHtml = u => txt(u) ? '<span class="ubic-g" title="Ubicación en la sucursal">📍 ' + esc(u) + '</span>' : '';
+
   async function cargar() {
-    if (cache) return cache;
+    const firma = firmaCatalogo();
+    if (cache && firmaCache === firma) return cache;
+    if (armando && firmaArmando === firma) return armando;
+    const mia = armando = armarCatalogo().then(c => { cache = c; firmaCache = firma; return c; });
+    firmaArmando = firma;
+    try { return await mia; } finally { if (armando === mia) armando = null; }
+  }
+  async function armarCatalogo() {
     const [productos, marcas, categorias, imagenes, archivos, usosLista] = await Promise.all([
       Datos.listar('PRODUCTOS'), Datos.listar('MARCAS'), Datos.listar('CATEGORIAS'), Datos.listar('PRODUCTO_IMAGENES', activo),
       Datos.listar('ARCHIVOS', activo), Datos.listar('LISTAS', l => l.lista === 'USO')
@@ -276,13 +299,12 @@
       while (x && g++ < 10) { partes.unshift(x.nombre); x = x.categoria_padre_id ? catPorId.get(String(x.categoria_padre_id)) : null; }
       return partes.join(' › ');
     };
-    cache = {
+    return {
       productos: productos, porId: porId, marcas: marcas, categorias: categorias, marcaPorId: marcaPorId, catPorId: catPorId,
       codigos: codigos, internos: internos, texto: texto, indice: indice, imagenes: imgs, rutas: rutas, rutaCategoria: rutaCategoria,
       nombreMarca: id => { const m = marcaPorId.get(String(id)); return m ? m.nombre : ''; },
       usos: usosLista, nombreUso: cod => { const u = usoPorCod.get(String(cod)); return u ? u.nombre : cod; }
     };
-    return cache;
   }
 
   function factor(p, presentacion) {
@@ -353,7 +375,7 @@
   async function stocks(sucursalId) {
     const m = new Map();
     const clave = f => sucursalId ? String(f.producto_id) : f.sucursal_id + '|' + f.producto_id;
-    (await Datos.listar('STOCK_ACTUAL', s => !sucursalId || mismo(s.sucursal_id, sucursalId)))
+    (await Sesion.local.listar('STOCK_ACTUAL', s => !sucursalId || mismo(s.sucursal_id, sucursalId), true))
       .forEach(s => m.set(clave(s), Number(s.stock) || 0));
     (await Sesion.local.salida()).forEach(x => {
       if (x.tabla !== 'MOVIMIENTOS' || (sucursalId && !mismo(x.fila.sucursal_id, sucursalId))) return;
@@ -370,7 +392,7 @@
   async function ingresos(sucursalId) {
     const m = new Map();
     const poner = (k, fe) => { if (fe && (!m.get(k) || Date.parse(fe) > Date.parse(m.get(k)))) m.set(k, fe); };
-    (await Datos.listar('STOCK_ACTUAL', x => mismo(x.sucursal_id, sucursalId))).forEach(x => poner(String(x.producto_id), txt(x.ultimo_ingreso_en)));
+    (await Sesion.local.listar('STOCK_ACTUAL', x => mismo(x.sucursal_id, sucursalId), true)).forEach(x => poner(String(x.producto_id), txt(x.ultimo_ingreso_en)));
     (await Sesion.local.salida()).forEach(x => {
       const f = x.fila;
       if (x.tabla === 'MOVIMIENTOS' && mismo(f.sucursal_id, sucursalId) && Number(f.cantidad) > 0 && TIPOS_INGRESO.indexOf(f.tipo) >= 0) {
@@ -543,6 +565,7 @@
 
   window.Catalogo = {
     cargar: cargar, porCodigo: porCodigo, buscar: buscar, stocks: stocks, ingresos: ingresos, diasNuevoStock: diasNuevoStock, factor: factor, textoStock: textoStock,
+    opcionesPres: opcionesPres, textoEmpaque: textoEmpaque, plural: plural, ubicHtml: ubicHtml,   // Fase 12.5
     imagen: imagenDe, urlImagen: urlDe, partirConsulta: partirConsulta, normalizar: norm, codigoClave: codigoClave,
     prepararImagen: prepararImagen, SIN_IMAGEN: IMG_SIN       // Fase 7.9
   };
@@ -1437,8 +1460,7 @@
               (i.activo && i.sinPrecio ? ' <span class="etiqueta">Sin precio</span>' : '') + etiquetaEnvio(pend[ps.id]) + (window.F106 ? F106.etiqueta(i) : '');
             return '<tr class="clic' + (i.activo ? '' : ' inactivo') + '" data-acc="editar" data-id="' + esc(ps.id) + '">' +
               '<td style="width:52px">' + miniatura(p, c) + '</td>' +
-              '<td><b>' + esc(p.nombre) + '</b>' + etq + '<span class="sub">' + subConMarca(c, p, [p.codigo]) +
-              (txt(ps.ubicacion) ? ' · 📍 ' + esc(ps.ubicacion) : '') + '</span></td>' +
+              '<td><b>' + esc(p.nombre) + '</b>' + etq + '<span class="sub">' + subConMarca(c, p, [p.codigo]) + '</span>' + ubicHtml(ps.ubicacion) + '</td>' +
               '<td class="num"><b class="' + (i.cero ? 'txt-rojo' : i.bajo ? 'txt-amarillo' : '') + '">' + fmt(i.stock) + '</b><span class="sub">' + esc(p.unidad || '') + '</span></td>' +
               '<td class="num">' + (n0(ps.stock_minimo) ? fmt(ps.stock_minimo) : '—') + '</td>' +
               (costos ? '<td class="num">' + (n0(ps.costo_promedio) ? U.bs(redondear(n0(ps.costo_promedio), 2)) : '—') + '</td>' : '') +
@@ -1527,8 +1549,8 @@
     const NOMBRE_CAMPO = { ubicacion: 'Ubicación', stock_minimo: 'Stock mínimo', producto_especial: 'Especial', costo_promedio: 'Costo',
       precio_unidad: 'Precio unidad', precio_mayor: 'Precio mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Precio caja' };
     const dis = precios ? '' : ' disabled';
-    const presIni = [['UNIDAD', 'Unidades (' + (p.unidad || 'UND') + ')']].concat(upp > 1 ? [['PAQUETE', 'Paquetes de ' + fmt(upp)]] : [])
-      .concat(upc > 1 ? [['CAJA', 'Cajas de ' + fmt(upc)]] : []);
+    const presIni = [['UNIDAD', 'Unidades (' + (p.unidad || 'UND') + ')']].concat(upp > 1 ? [['PAQUETE', textoEmpaque('Paquetes', upp, p)]] : [])
+      .concat(upc > 1 ? [['CAJA', textoEmpaque('Cajas', upc, p)]] : []);
 
     const html =
       '<div class="ps-cabeza">' + miniatura(p, c, 'grande') + '<div style="min-width:0"><b>' + esc(p.nombre) + '</b>' +
@@ -1580,6 +1602,9 @@
       html: html,
       botones: [{ t: 'Cancelar' }, { t: 'Guardar', clase: 'btn-principal', accion: m => guardarPS(m, ps, p, { suc: suc, precios: precios, costoEditable: costoEditable, stock: stock, puedeInicial: puedeInicial }) }]
     });
+
+    // Fase 12.5: avisa a fase6-almacen.js ("Ajustar stock" y "Compra") y a fase10-documentos.js ("Kardex") para que pongan sus botones
+    window.dispatchEvent(new CustomEvent('ferreteria:form-ps', { detail: { modal: f, ps: ps, producto: p, sucursal: suc } }));
 
     // Ganancia en vivo
     const ganancia = (precioUnidad, costo) => {
@@ -2477,7 +2502,7 @@
       (pu ? '<span>Unidad <b>' + U.bs(pu) + '</b></span>' : '') +
       (pm ? '<span>Mayor <b>' + U.bs(pm) + '</b>' + (n0(ps.cantidad_min_mayor) ? ' (' + fmt(ps.cantidad_min_mayor) + '+)' : '') + '</span>' : '') +
       (pc ? (upc > 1
-        ? '<span class="pc-caja">Caja de ' + fmt(upc) + ' <b>' + U.bs(pc) + '</b> = <b>' + U.bs(redondear(pc / upc, 2)) + '</b> c/u</span>'
+        ? '<span class="pc-caja">' + esc(textoEmpaque('Caja', upc, p)) + ' <b>' + U.bs(pc) + '</b> = <b>' + U.bs(redondear(pc / upc, 2)) + '</b> c/u</span>'
         : '<span class="pc-caja">Caja cerrada <b>' + U.bs(pc) + '</b> c/u</span>') : '') +
       '</span>';
   }
@@ -2570,7 +2595,7 @@
             '<span class="prod-info"><b>' + esc(p.nombre) + (aqui && esNuevo(ing.get(String(p.id)), diasNuevo) ? ETQ_NUEVO : '') + '</b>' +
             '<small>' + subConMarca(c, p, [p.codigo]) + '</small>' +
             (otra ? '<small class="otra-etq">En ' + esc(nomSuc.get(otra.suc) || 'otra sucursal') + ' · con sus precios</small>' : '') +
-            (ps && txt(ps.ubicacion) ? '<small>📍 ' + esc(ps.ubicacion) + '</small>' : '') +
+            (ps ? ubicHtml(ps.ubicacion) : '') +
             (ps ? preciosTarjeta(p, ps) : '') + '</span>' +
             (suc || otra ? '<span class="prod-stock ' + clase + '"><b>' + simbolo + (ps ? fmt(s) : '—') + '</b><small>' + esc(p.unidad || 'UND') + '</small></span>' : '') +
             '</button>';
@@ -2637,7 +2662,7 @@
       const x = todosPS.find(y => mismo(y.sucursal_id, s.id));
       const v = st.get(s.id + '|' + p.id) || 0;
       return '<tr' + (suc && mismo(s.id, suc.id) ? ' class="resaltada"' : '') + '><td><b>' + esc(s.nombre) + '</b>' + (s.es_central === 'SI' ? ' <span class="etiqueta naranja">Central</span>' : '') +
-        (x && txt(x.ubicacion) ? '<span class="sub">📍 ' + esc(x.ubicacion) + '</span>' : '') + '</td>' +
+        (x ? ubicHtml(x.ubicacion) : '') + '</td>' +
         '<td class="num">' + (activo(x) ? '<b>' + fmt(v) + '</b>' + (upc > 1 && Math.abs(v) >= upc ? '<span class="sub">' + esc(textoStock(v, p).split(' · ')[1] || '') + '</span>' : '')
           : '<span class="suave">No asignado</span>') + '</td></tr>';
     }).join('');
@@ -2657,7 +2682,7 @@
       (suc ? '<div class="ficha-stock ' + (!asig ? 'gris' : (st.get(suc.id + '|' + p.id) || 0) <= 0 ? 'roja' : '') + '"><span>Stock en ' + esc(suc.nombre) +
         (asig && nuevoAqui ? ETQ_NUEVO : '') + '</span>' +
         '<b>' + (asig ? esc(textoStock(st.get(suc.id + '|' + p.id) || 0, p)) : 'No asignado') + '</b>' +
-        (asig && txt(ps.ubicacion) ? '<small>📍 ' + esc(ps.ubicacion) + '</small>' : '') + '</div>' : '') +
+        '</div>' + (asig && txt(ps.ubicacion) ? '<div class="ficha-ubic"><span>Ubicación</span><b>📍 ' + esc(ps.ubicacion) + '</b></div>' : '') : '') +
       (asig ? '<div class="ficha-precios">' +
         precioFila('Precio unidad', ps.precio_unidad, margen(ps.precio_unidad)) +
         precioFila('Precio por mayor', ps.precio_mayor, (n0(ps.cantidad_min_mayor) ? ' <small>desde ' + fmt(ps.cantidad_min_mayor) + '</small>' : '') + margen(ps.precio_mayor)) +

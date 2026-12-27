@@ -362,10 +362,7 @@
   }
 
   /** Opciones de presentación: unidad / paquete de N / caja de N. */
-  function opcionesPres(p) {
-    const upp = n0(p.unidades_por_paquete), upc = n0(p.unidades_por_caja);
-    return [['UNIDAD', p.unidad || 'Unidad']].concat(upp > 1 ? [['PAQUETE', 'Paquete de ' + fmt(upp)]] : [], upc > 1 ? [['CAJA', 'Caja de ' + fmt(upc)]] : []);
-  }
+  const opcionesPres = p => Catalogo.opcionesPres(p);   // Fase 12.5
   const textoPres = (p, pres, cant) => pres === 'CAJA' ? fmt(cant) + (n0(cant) === 1 ? ' caja de ' : ' cajas de ') + fmt(n0(p.unidades_por_caja)) :
     pres === 'PAQUETE' ? fmt(cant) + (n0(cant) === 1 ? ' paquete de ' : ' paquetes de ') + fmt(n0(p.unidades_por_paquete)) : fmt(cant) + ' ' + unidadTxt(p);
 
@@ -1473,7 +1470,7 @@
       const conUbic = ['PENDIENTE', 'ACEPTADO'].indexOf(p.estado) >= 0;   // 8.1: hoja para alistar, con la ubicación en la sucursal que envía
       const asig = conUbic ? await asignadosDe(p.sucursal_atiende_id) : new Map();
       const motE = await lista2('MOTIVO_ENVIO', MOTIVO_ENVIO_DEF);
-      const cols = [{ t: '#', w: 20, a: 'r' }, { t: 'Código', w: 64 }, { t: 'Producto', w: 0 }].concat(conUbic ? [{ t: 'Ubicación', w: 70 }] : [],
+      const cols = [{ t: '#', w: 20, a: 'r' }, { t: 'Código', w: 64 }, { t: 'Producto', w: 0 }].concat(conUbic ? [{ t: 'Ubicación', w: 96 }] : [],
         [{ t: 'Pedido', w: 100 }, { t: 'Unidades', w: 50, a: 'r' }], conEnv ? [{ t: 'Enviado', w: 48, a: 'r' }, { t: 'Recibido', w: 50, a: 'r' }] : [],
         conUbic ? [{ t: 'Listo', w: 34, a: 'c' }] : []);
       const filas = det.map((d, k) => {
@@ -1482,7 +1479,7 @@
         const porque = t ? motivoEnvioTxt(t, motE) : '';
         return [String(k + 1), [{ t: pr.codigo, s: 7.5 }], [{ t: pr.nombre, b: true }, { t: [c.nombreMarca(pr.marca_id), pr.unidad].filter(Boolean).join(' · '), s: 7.5, c: H.gris }]
           .concat(porque ? [{ t: 'Motivo: ' + porque, s: 7, i: true, c: H.gris }] : [])]
-          .concat(conUbic ? [[{ t: (asig.get(String(d.producto_id)) || {}).ubicacion || '—', s: 8 }]] : [],
+          .concat(conUbic ? [[{ t: (asig.get(String(d.producto_id)) || {}).ubicacion || '—', s: 11, b: true }]] : [],
             [textoPres(pr, d.presentacion || 'UNIDAD', d.cantidad || d.cantidad_solicitada), fmt(d.cantidad_solicitada)],
             conEnv ? [t ? fmt(t.cantidad_enviada) : '—', t && txt(t.cantidad_recibida) !== '' ? fmt(t.cantidad_recibida) : '—'] : [],
             conUbic ? [d.apartado === 'SI' ? 'Si' : '[   ]'] : []);

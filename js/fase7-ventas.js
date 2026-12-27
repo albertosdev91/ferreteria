@@ -305,10 +305,7 @@
   const nuevoUid = () => 'L' + (++uidN);
   const factorL = l => l.p ? Catalogo.factor(l.p, l.presentacion) : 1;
   /** Opciones de presentación del producto: unidad / paquete / caja. */
-  function opcionesPres(p) {
-    const upp = n0(p.unidades_por_paquete), upc = n0(p.unidades_por_caja);
-    return [['UNIDAD', (p.unidad || 'Unidad')]].concat(upp > 1 ? [['PAQUETE', 'Paquete de ' + fmt(upp)]] : [], upc > 1 ? [['CAJA', 'Caja de ' + fmt(upc)]] : []);
-  }
+  const opcionesPres = p => Catalogo.opcionesPres(p);   // Fase 12.5
   /** Precios POR UNIDAD de la sucursal. precio_caja en la hoja es el total de la caja. */
   const tienePrecio = x => !!x && (n0(x.precio_unidad) > 0 || n0(x.precio_mayor) > 0 || n0(x.precio_caja) > 0);
   /** Fase 7.2: precios de la sucursal; si aquí no tiene, los de la otra sucursal de donde vino el producto. */
@@ -476,18 +473,55 @@
   //  EDITOR DE COTIZACIÓN / NOTA DE VENTA
   //  op: { tipo: 'COT'|'VENTA', suc, base (cotización a editar o convertir), detalle, modo: 'NUEVO'|'EDITAR'|'CONVERTIR' }
   // ============================================================
+  // Fase 12.5: aviso "Abriendo…" al instante y un solo formulario aunque se toque el botón varias veces
+  let abriendoEditor = false;
   async function editorDocumento(op) {
+    if (abriendoEditor) return;
+    abriendoEditor = true;
+    const listo = ['PRODUCTOS', 'PRODUCTOS_SUCURSAL', 'STOCK_ACTUAL', 'CLIENTES'].every(t => Sesion.local.enMemoria(t));
+    try {
+      if (!listo) {
+        App.cargando(op.tipo === 'COT' ? 'Abriendo la cotización…' : 'Abriendo la nota de venta…');
+        await new Promise(r => setTimeout(r, 30));      // deja que se dibuje el aviso
+      }
+      return await abrirEditor(op);
+    } catch (e) {
+      console.error(e);
+      App.aviso('No se pudo abrir el formulario: ' + (e.message || e), 'error', 7);
+    } finally {
+      abriendoEditor = false;
+      if (!listo) App.cargando(null);
+    }
+  }
+  /** Deja listos en memoria los datos del formulario de venta / cotización mientras el usuario mira la pantalla. */
+  let tPreparar = null;
+  function prepararEditor() {
+    clearTimeout(tPreparar);
+    tPreparar = setTimeout(async () => {
+      if (!Sesion.actual || !Sesion.local || document.hidden || Sync.corriendo) return;
+      if (['inicio', 'ventas', 'cotizaciones'].indexOf(App.actual()) < 0 || [AG, ADM, VEN, CAJ].indexOf(rol()) < 0) return;
+      try {
+        await Catalogo.cargar();
+        for (const t of ['PRODUCTOS_SUCURSAL', 'STOCK_ACTUAL', 'CLIENTES']) if (Sesion.local) await Sesion.local.listar(t, () => false, true);
+      } catch (e) { console.warn('Preparar ventas:', e); }
+    }, 1200);
+  }
+  ['hashchange', 'datos-actualizados'].forEach(ev => window.addEventListener(ev, prepararEditor));
+  setTimeout(prepararEditor, 1500);
+
+  async function abrirEditor(op) {
     const esCot = op.tipo === 'COT';
     const suc = op.suc;
     const base = op.base || null;
     const modo = op.modo || 'NUEVO';
     const empresa = await Datos.obtener('EMPRESAS', suc.empresa_id) || {};
     const c = await Catalogo.cargar();
-    const stock = await Catalogo.stocks(suc.id);
+    const stockTodas = await Catalogo.stocks();
+    const stock = new Map(), iniSuc = suc.id + '|';
+    stockTodas.forEach((v, k) => { if (k.indexOf(iniSuc) === 0) stock.set(k.slice(iniSuc.length), v); });
     const psMap = new Map((await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, suc.id) && x.estado !== 'INACTIVO')).map(x => [String(x.producto_id), x]));
     // Fase 7.1: productos de las OTRAS sucursales de la misma empresa (nunca del catálogo general ni de otras empresas)
     const sucsEmp = new Map((await Datos.listar('SUCURSALES', s => mismo(s.empresa_id, suc.empresa_id) && s.estado !== 'INACTIVO' && !mismo(s.id, suc.id))).map(s => [String(s.id), s]));
-    const stockTodas = await Catalogo.stocks();
     const otras = new Map();   // producto_id → [{ suc, stock }]
     (await Datos.listar('PRODUCTOS_SUCURSAL', x => sucsEmp.has(String(x.sucursal_id)) && x.estado !== 'INACTIVO')).forEach(x => {
       const k = String(x.producto_id);
@@ -830,7 +864,7 @@
       const k = calcLinea(l);
       $('[data-sub]', div).textContent = bs(k.subtotal);
       $('[data-etq-precio]', div).textContent = 'Precio por ' + String(l.unidad || 'unidad').toLowerCase();
-      $('[data-und]', div).innerHTML = k.fac > 1 ? NOMBRE_PRES[l.presentacion] + ' de ' + fmt(k.fac) + ' ' + esc(l.unidad) + ' · total <b>' + fmt(k.unidades) + '</b>' : '';
+      $('[data-und]', div).innerHTML = k.fac > 1 ? 'Total: <b>' + fmt(k.unidades) + '</b> ' + esc(Catalogo.plural(l.p)) : '';
       const inP = $('[data-c="precio"]', div);
       inP.classList.toggle('precio-bajo', k.bajo);
       const sel = $('[data-c="tipoPrecio"]', div);

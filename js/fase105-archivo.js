@@ -235,6 +235,7 @@
       tx.onerror = () => mal(tx.error);
       tx.onabort = () => mal(tx.error || new Error('Operación cancelada'));
     });
+    if (L.olvidar) L.olvidar();   // Fase 12.5
     return n;
   }
 

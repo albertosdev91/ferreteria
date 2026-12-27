@@ -305,10 +305,7 @@
   }
 
   /** Opciones de presentación de un producto: [[UNIDAD, 'Unidad'], [CAJA, 'Caja de 100']] */
-  function opcionesPres(p) {
-    const upp = n0(p.unidades_por_paquete), upc = n0(p.unidades_por_caja);
-    return [['UNIDAD', textoUnid(p)]].concat(upp > 1 ? [['PAQUETE', 'Paquete de ' + fmt(upp)]] : [], upc > 1 ? [['CAJA', 'Caja de ' + fmt(upc)]] : []);
-  }
+  const opcionesPres = p => Catalogo.opcionesPres(p);   // Fase 12.5
 
   // ============================================================
   //  PANTALLA: PROVEEDORES
@@ -1761,11 +1758,11 @@
           const p = l.p, upc = n0(p.unidades_por_caja), upp = n0(p.unidades_por_paquete);
           const ps = est.ps.get(String(p.id));
           const ent = (k, ph, etq) => '<label class="cant-in"><input class="entrada num-in" data-campo="' + k + '" inputmode="decimal" placeholder="' + ph + '" value="' + esc(fmtNum(l[k])) + '"><small>' + etq + '</small></label>';
-          return '<tr data-i="' + i + '"><td class="prod"><b>' + esc(p.nombre) + '</b><span class="sub">' + esc(p.codigo) + (ps && txt(ps.ubicacion) ? ' · 📍 ' + esc(ps.ubicacion) : '') +
-            (!ps || ps.estado === 'INACTIVO' ? ' · <span class="txt-amarillo">no asignado a la sucursal</span>' : '') + '</span></td>' +
+          return '<tr data-i="' + i + '"><td class="prod"><b>' + esc(p.nombre) + '</b><span class="sub">' + esc(p.codigo) +
+            (!ps || ps.estado === 'INACTIVO' ? ' · <span class="txt-amarillo">no asignado a la sucursal</span>' : '') + '</span>' + (ps ? Catalogo.ubicHtml(ps.ubicacion) : '') + '</td>' +
             '<td class="num" data-sis></td>' +
             (conteo ? '' : '<td>' + lista('', [['+', '+ Entra'], ['-', '− Sale']], l.signo, ' data-campo="signo"') + '</td>') +
-            '<td><div class="cant-pres">' + (upc > 1 ? ent('cajas', '0', 'cajas de ' + fmt(upc)) : '') + (upp > 1 ? ent('paquetes', '0', 'paq. de ' + fmt(upp)) : '') +
+            '<td><div class="cant-pres">' + (upc > 1 ? ent('cajas', '0', esc(Catalogo.textoEmpaque('Caja', upc, p))) : '') + (upp > 1 ? ent('paquetes', '0', esc(Catalogo.textoEmpaque('Paquete', upp, p))) : '') +
             ent('unid', '0', esc(textoUnid(p)).toLowerCase()) + '</div></td>' +
             '<td class="num" data-dif></td><td class="num" data-val></td>' +
             '<td class="acc"><button type="button" class="btn btn-icono" data-quitar="' + i + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button></td></tr>';
@@ -2154,7 +2151,7 @@
         '<div class="tabla-env f6-tabla-revisar"><table class="tabla"><thead><tr><th></th><th>Producto</th><th class="num">Stock</th>' +
         (costos ? '<th class="num">P. adquisición</th>' : '') + '<th class="num">P. unidad</th><th class="num">P. mayor</th><th class="num">P. caja</th><th></th></tr></thead><tbody>' +
         filas.map(x => '<tr class="clic" data-acc="editar" data-id="' + esc(x.ps.id) + '"><td style="width:52px">' + miniatura(x.p) + '</td>' +
-          '<td><b>' + esc(x.p.nombre) + '</b> ' + ETQ_REVISAR + '<span class="sub">' + esc(x.p.codigo) + (txt(x.ps.ubicacion) ? ' · 📍 ' + esc(x.ps.ubicacion) : '') + '</span></td>' +
+          '<td><b>' + esc(x.p.nombre) + '</b> ' + ETQ_REVISAR + '<span class="sub">' + esc(x.p.codigo) + '</span>' + Catalogo.ubicHtml(x.ps.ubicacion) + '</td>' +
           '<td class="num"><b>' + fmt(stock.get(String(x.p.id)) || 0) + '</b><span class="sub">' + esc(textoUnid(x.p)) + '</span></td>' +
           (costos ? '<td class="num">' + (n0(x.ps.costo_promedio) ? bs(red(n0(x.ps.costo_promedio), 2)) : '—') + '</td>' : '') +
           '<td class="num">' + precio(x.ps.precio_unidad) + '</td><td class="num">' + precio(x.ps.precio_mayor) + '</td><td class="num">' + precio(x.ps.precio_caja) + '</td>' +
@@ -2194,9 +2191,11 @@
     div.innerHTML = '<button type="button" class="btn btn-chico btn-azul" data-f6="ajuste">' + ico('sliders') + 'Ajustar stock</button>' +
       '<button type="button" class="btn btn-chico btn-borde" data-f6="compra">' + ico('download') + 'Compra</button>';
     caja.appendChild(div);
-    div.addEventListener('click', e => {
+    div.addEventListener('click', async e => {
       const b = e.target.closest('[data-f6]');
       if (!b) return;
+      if (App.modalCambiado && App.modalCambiado(d.modal) && !(await App.confirmar('Hay cambios sin guardar',
+        'Cambió datos de este producto y todavía no pulsó Guardar. Si continúa, esos cambios se pierden.', 'Continuar', 'btn-peligro'))) return;
       d.modal.remove();
       if (b.dataset.f6 === 'ajuste') formAjuste({ sucursalId: d.sucursal.id, tipo: 'CONTEO', productos: [d.producto], fija: true });
       else formCompra({ sucursalId: d.sucursal.id, productos: [d.producto] });
