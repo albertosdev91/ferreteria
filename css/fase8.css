@@ -140,3 +140,4 @@
 }
 .cant-in small { white-space: normal; max-width: 130px; }
 .prod-stock b.pz { font-size: 15px; line-height: 1.25; }
+.dv-precio .dv-fila select.entrada { max-width: 175px; }

@@ -236,18 +236,18 @@
   const NOMBRE_PRES = { UNIDAD: 'unidad', PAQUETE: 'paquete', CAJA: 'caja', PIEZA: 'pieza' };
 
   /** Nombre de la unidad en plural: 288 → "unidades", "docenas", "pares"… */
-  const PLURAL = { UNIDAD: 'unidades', UND: 'unidades', UNI: 'unidades', U: 'unidades', DOCENA: 'docenas', PAR: 'pares', ROLLO: 'rollos', KILO: 'kilos', KIT: 'kits',
+  const PLURAL = { DOC: 'docenas', UNIDAD: 'unidades', UND: 'unidades', UNI: 'unidades', U: 'unidades', DOCENA: 'docenas', PAR: 'pares', ROLLO: 'rollos', KILO: 'kilos', KIT: 'kits',
     SET: 'sets', BOTE: 'botes', COMBO: 'combos', PAQUETE: 'paquetes', CAJA: 'cajas', PIEZA: 'piezas', METRO: 'metros', BOLSA: 'bolsas', JUEGO: 'juegos' };
   const plural = p => { const u = txt(p && p.unidad); return !u ? 'unidades' : PLURAL[u.toUpperCase()] || u.toLowerCase(); };
+  const singular = p => { const u = txt(p && p.unidad); return !u ? 'unidad' : u.toUpperCase() === 'DOC' ? 'docena' : u.toLowerCase(); };
   /** Fase 12.5: "Caja (contiene 288 unidades)". */
   const textoEmpaque = (nombre, n, p) => nombre + ' (contiene ' + fmt(n) + ' ' + plural(p) + ')';
   // ---------- Fase 12.5.1: vender por PIEZA un producto cuya unidad es DOCENA (u otra parecida) ----------
   // El stock sigue en la unidad del catálogo (docenas): 1 pieza = 1/12. Se guarda con 6 decimales y se MUESTRA en docenas + piezas.
-  /** Piezas que trae UNA unidad en esta sucursal (0 = no se vende por pieza). Vacío en una DOCENA = 12. */
+  /** Piezas que trae UNA unidad en esta sucursal (0 = la casilla "Se vende también por pieza" está apagada). No depende del nombre de la unidad. */
   function piezas(ps, p) {
-    const v = txt(ps && ps.piezas_por_unidad);
-    if (v !== '') return n0(v) > 1 ? n0(v) : 0;
-    return txt(p && p.unidad).toUpperCase() === 'DOCENA' ? 12 : 0;
+    const v = n0(ps && ps.piezas_por_unidad);
+    return v > 1 ? v : 0;
   }
   const textoUnidadPz = (p, pz) => { const u = txt(p.unidad) || 'Unidad'; return u + ' (contiene ' + fmt(pz) + ' piezas)'; };
   /** 39,833333 docenas → "39 docenas + 10 piezas". '' si el producto no se vende por pieza. */
@@ -255,7 +255,7 @@
     const pz = piezas(ps, p);
     if (!pz) return '';
     const t = Math.round((Number(u) || 0) * pz), a = Math.abs(t), e = Math.floor(a / pz), r = a - e * pz;
-    const uno = (txt(p && p.unidad) || 'unidad').toLowerCase();
+    const uno = singular(p);
     const partes = [];
     if (e || !r) partes.push(fmt(e) + ' ' + (e === 1 ? uno : plural(p)));
     if (r) partes.push(fmt(r) + (r === 1 ? ' pieza' : ' piezas'));
@@ -267,7 +267,7 @@
   // ---------- Fase 12.5.1: otros precios (los administran ADMIN_GENERAL y ADMINISTRADOR) ----------
   // LISTAS: PRECIO_VENTA = se eligen al vender o cotizar · PRECIO_INFO = solo información.
   // Los valores van en PRODUCTOS_SUCURSAL.precios_extra: {"FACTURA": 150} (por unidad del catálogo).
-  const PRECIOS_DEF = [['FACTURA', 'Precio con factura', 'PRECIO_VENTA'], ['LISTA', 'Precio de lista', 'PRECIO_INFO'], ['COMPETENCIA', 'Precio de competencia', 'PRECIO_INFO']];
+  const PRECIOS_DEF = [['FACTURA', 'Precio con factura', 'PRECIO_VENTA'], ['LISTA', 'Precio de lista', 'PRECIO_VENTA'], ['COMPETENCIA', 'Precio de competencia', 'PRECIO_VENTA']];
   const COD_RESERVADOS = ['UNIDAD', 'PIEZA', 'MAYOR', 'CAJA', 'MANUAL'];
   const MAX_PRECIOS = 10;
   let tiposPrecio = [];
@@ -1599,8 +1599,7 @@
     const upc = n0(p.unidades_por_caja), upp = n0(p.unidades_por_paquete);
     const NOMBRE_CAMPO = { ubicacion: 'Ubicación', stock_minimo: 'Stock mínimo', producto_especial: 'Especial', costo_promedio: 'Costo',
       precio_unidad: 'Precio unidad', precio_mayor: 'Precio mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Precio caja', piezas_por_unidad: 'Piezas por unidad', precio_pieza: 'Precio por pieza', precios_extra: 'Otros precios' };
-    const conPz = ['', 'UNIDAD', 'UND', 'PIEZA'].indexOf(txt(p.unidad).toUpperCase()) < 0;   // Fase 12.5.1
-    const nomU1 = txt(p.unidad).toLowerCase();
+    const nomU1 = singular(p), pzIni = piezas(ps, p);   // Fase 12.5.2
     const dis = precios ? '' : ' disabled';
     const presIni = [['UNIDAD', 'Unidades (' + (p.unidad || 'UND') + ')']].concat(upp > 1 ? [['PAQUETE', textoEmpaque('Paquetes', upp, p)]] : [])
       .concat(upc > 1 ? [['CAJA', textoEmpaque('Cajas', upc, p)]] : []);
@@ -1629,10 +1628,12 @@
       // Fase 7.9: el precio de caja cerrada se puede cargar aunque el producto no tenga "unidades por caja"
       campoNum('sPC', 'Precio por caja cerrada (por unidad)', n0(ps.precio_caja) > 0 ? redondear(n0(ps.precio_caja) / (upc > 1 ? upc : 1), 4) : ps.precio_caja,
         { attrs: dis, idAyuda: 'mPC', ayuda: '&nbsp;' }) +
-      (conPz ? '<div class="seccion-form">Vender por pieza</div>' +
-        '<div class="msg msg-info todo">La unidad del catálogo sigue siendo <b>' + esc(p.unidad) + '</b>. Aquí indica cuántas piezas trae, para vender o cotizar piezas sueltas.</div>' +
-        campoNum('sPz', 'Piezas que trae 1 ' + nomU1, ps.piezas_por_unidad, { attrs: dis, ph: piezas({}, p) ? 'Vacío = ' + piezas({}, p) : 'Ej. 6', ayuda: 'Escriba 1 si NO se vende por pieza.' }) +
-        campoNum('sPPz', 'Precio por pieza', ps.precio_pieza, { attrs: dis, idAyuda: 'mPPz', ayuda: '&nbsp;' }) : '') +
+      '<div class="seccion-form">Vender en otra unidad</div>' +
+      '<div class="campo todo"><label class="check"><input type="checkbox" id="sPzOn"' + (pzIni ? ' checked' : '') + dis + '><span><b>Se vende también por pieza</b>' +
+        '<small>Para vender o cotizar piezas sueltas de este producto. La unidad del catálogo (' + esc(p.unidad || 'UNIDAD') + ') y el stock no cambian.</small></span></label></div>' +
+      '<div class="todo' + (pzIni ? '' : ' oculto') + '" id="sPzCampos"><div class="form-2">' +
+        campoNum('sPz', '¿Cuántas piezas trae 1 ' + nomU1 + '?', pzIni || '', { attrs: dis, ph: 'Ej. 12', req: true }) +
+        campoNum('sPPz', 'Precio por pieza (Bs)', ps.precio_pieza, { attrs: dis, idAyuda: 'mPPz', ayuda: '&nbsp;' }) + '</div><div id="sPzTabla"></div></div>' +
       '<div class="seccion-form">Otros precios (Bs, por ' + esc(nomU1 || 'unidad') + ')</div><div class="todo" id="sExtras"></div>' +
       campo('sMotivo', 'Motivo del cambio', '', { clase: 'todo', ph: 'Opcional. Ej. Subió el precio del proveedor', attrs: ' maxlength="120"',
         ayuda: 'Queda en el historial de cambios de precio y ubicación.' }) +
@@ -1662,17 +1663,19 @@
     });
 
     // Fase 12.5.1: otros precios
+    let alCambiarExtras = null;
     const pintarExtras = () => {
       const caja = $('#sExtras', f);
       const escritos = {};
       $$('[data-extra]', caja).forEach(i => { escritos[i.dataset.extra] = i.value; });
       const val = preciosExtra(ps), l = otrosPrecios();
       caja.innerHTML = '<div class="form-2">' + l.map((t, i) => campoNum('sEx' + i, t.nombre, val[t.codigo] == null ? '' : val[t.codigo],
-        { attrs: dis + ' data-extra="' + esc(t.codigo) + '"', ayuda: t.lista === 'PRECIO_VENTA' ? 'Se puede elegir al vender o cotizar.' : 'Solo información: no se usa al vender.' })).join('') + '</div>' +
+        { attrs: dis + ' data-extra="' + esc(t.codigo) + '"', ayuda: '<span data-ex-pz></span>' + (t.lista === 'PRECIO_VENTA' ? 'Se elige al vender o cotizar.' : 'Solo información: no se usa al vender.') })).join('') + '</div>' +
         (precios ? '<button type="button" class="btn btn-chico btn-borde" data-tipos-precio>' + icoX('etiqueta') + 'Agregar o cambiar tipos de precio</button>' : '');
       $$('[data-extra]', caja).forEach(i => { if (escritos[i.dataset.extra] != null) i.value = escritos[i.dataset.extra]; });
       const b = $('[data-tipos-precio]', caja);
       if (b) b.onclick = () => administrarPrecios(pintarExtras);
+      if (alCambiarExtras) alCambiarExtras();
     };
     pintarExtras();
 
@@ -1698,15 +1701,32 @@
     };
     ['sCosto', 'sPU', 'sPM', 'sPC'].forEach(id => { $('#' + id, f).addEventListener('input', margenes); });
     margenes();
-    if (conPz) {
-      const ayudaPz = () => {
-        const pz = piezas({ piezas_por_unidad: $('#sPz', f).value }, p), pu = num($('#sPU', f).value) || 0, pp = num($('#sPPz', f).value) || 0, co = (num($('#sCosto', f).value) || 0) / (pz || 1);
-        $('#mPPz', f).innerHTML = !pz ? 'No se vende por pieza.' : pp > 0 ? (ganancia(pp, co).replace('por unidad', 'por pieza')) :
-          pu > 0 ? 'Vacío = se cobra ' + U.bs(redondear(pu / pz, 2)) + ' por pieza (' + U.bs(pu) + ' ÷ ' + fmt(pz) + ').' : 'Vacío = precio por unidad ÷ ' + fmt(pz) + '.';
-      };
-      ['sPz', 'sPPz', 'sPU', 'sCosto'].forEach(id => { $('#' + id, f).addEventListener('input', ayudaPz); });
-      ayudaPz();
-    }
+    // Fase 12.5.2: vender también por pieza (casilla) y cálculo de todos los precios por pieza
+    const v0 = id => num(($('#' + id, f) || {}).value) || 0;
+    const calcularPz = () => {
+      const on = $('#sPzOn', f).checked, pz = on && v0('sPz') > 1 ? v0('sPz') : 0;
+      $('#sPzCampos', f).classList.toggle('oculto', !on);
+      $$('[data-extra]', f).forEach(i => {
+        const el = $('[data-ex-pz]', i.closest('.campo'));
+        if (el) el.innerHTML = pz && num(i.value) > 0 ? '<b>' + U.bs(redondear(num(i.value) / pz, 2)) + ' por pieza.</b> ' : '';
+      });
+      if (!on) return;
+      const auto = pz ? redondear(v0('sPU') / pz, 2) : 0, costo = pz ? v0('sCosto') / pz : 0, pp = v0('sPPz') || auto;
+      $('#sPPz', f).placeholder = auto > 0 ? 'Automático: ' + fmt(auto, 2) : '';
+      $('#mPPz', f).innerHTML = !pz ? 'Escriba primero cuántas piezas trae.' : (v0('sPPz') > 0 ? '' : 'Vacío = se calcula solo (' + U.bs(v0('sPU')) + ' ÷ ' + fmt(pz) + '). ') + ganancia(pp, costo).replace('por unidad', 'por pieza');
+      const filas = [['Adquisición', v0('sCosto')], ['Precio por ' + nomU1, v0('sPU')], ['Por mayor', v0('sPM')], ['Caja cerrada', v0('sPC')]].filter(x => x[1] > 0);
+      $('#sPzTabla', f).innerHTML = pz && filas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Precio</th><th class="num">Por ' + esc(nomU1) + '</th><th class="num">Por pieza</th></tr></thead><tbody>' +
+        filas.map(x => '<tr><td>' + esc(x[0]) + '</td><td class="num">' + U.bs(x[1]) + '</td><td class="num"><b>' + U.bs(redondear(x[1] / pz, 2)) + '</b></td></tr>').join('') +
+        '<tr class="resaltada"><td><b>Se cobra por pieza suelta</b></td><td class="num">—</td><td class="num"><b>' + (pp > 0 ? U.bs(pp) : '—') + '</b></td></tr></tbody></table></div>' : '';
+    };
+    f.addEventListener('input', calcularPz);
+    $('#sPzOn', f).addEventListener('change', () => {
+      if ($('#sPzOn', f).checked && !txt($('#sPz', f).value)) $('#sPz', f).value = '12';
+      calcularPz();
+      if ($('#sPzOn', f).checked) { $('#sPz', f).focus(); $('#sPz', f).select(); }
+    });
+    alCambiarExtras = calcularPz;
+    calcularPz();
     const bCalc = $('#sCalcular', f);
     if (bCalc) bCalc.onclick = () => calcularPrecios(f, p, { costoEditable: costoEditable });
 
@@ -1926,12 +1946,12 @@
         const pcUnidad = leerNumero(f, 'sPC', 'el precio por caja cerrada', { dec: 4 });
         nuevo.precio_caja = pcUnidad === '' ? '' : redondear(pcUnidad * upcG, 2);
         // Fase 12.5.1: pieza y otros precios
-        if ($('#sPz', f)) {
-          const pz = leerNumero(f, 'sPz', 'las piezas', { dec: 3 });
-          if (pz !== '' && (pz < 1 || pz !== Math.round(pz))) return mensaje(f, 'Las piezas deben ser un número entero (ej. 12). Escriba 1 si no se vende por pieza.');
+        nuevo.piezas_por_unidad = ''; nuevo.precio_pieza = '';
+        if ($('#sPzOn', f).checked) {
+          const pz = leerNumero(f, 'sPz', 'cuántas piezas trae', { dec: 3, req: true });
+          if (!(pz >= 2) || pz !== Math.round(pz)) return mensaje(f, 'Las piezas deben ser un número entero de 2 o más (ej. 12).');
           nuevo.piezas_por_unidad = pz;
           nuevo.precio_pieza = leerNumero(f, 'sPPz', 'el precio por pieza');
-          if (n0(nuevo.precio_pieza) > 0 && !piezas(nuevo, p)) return mensaje(f, 'Escribió un precio por pieza: indique cuántas piezas trae la unidad.');
         }
         const ex = preciosExtra(ps);
         $$('[data-extra]', f).forEach(i => {

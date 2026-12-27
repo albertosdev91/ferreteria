@@ -116,6 +116,13 @@
   const horaCorta = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }); };
   const NOMBRE_PRES = { UNIDAD: 'Unidad', PAQUETE: 'Paquete', CAJA: 'Caja', PIEZA: 'Pieza' };
   const NOMBRE_TIPO_PRECIO = { UNIDAD: 'P. unidad', MAYOR: 'P. mayor', CAJA: 'P. caja', MANUAL: 'Otro precio', PIEZA: 'P. pieza' };
+  /** Fase 12.5.2: en la lista salen TODOS los otros precios; los que no tienen monto en este producto, apagados. */
+  const listaPrecios = (l, tipos) => {
+    const sin = l.p ? Catalogo.otrosPrecios('PRECIO_VENTA').filter(t => tipos.indexOf(t.codigo) < 0) : [];
+    if (!tipos.length && !sin.length) return '';
+    return lista('', tipos.map(t => [t, nombreTipoP(t)]).concat([['MANUAL', NOMBRE_TIPO_PRECIO.MANUAL]]), l.tipoPrecio || 'MANUAL', ' data-c="tipoPrecio" aria-label="Qué precio usar"')
+      .replace('</select>', sin.map(t => '<option disabled>' + esc(t.nombre) + ' (sin precio)</option>').join('') + '</select>');
+  };
   const nombreTipoP = t => NOMBRE_TIPO_PRECIO[t] || (window.Catalogo ? Catalogo.nombrePrecio(t) : t);   // Fase 12.5.1
   const METODOS_DEF = [['EFECTIVO', 'Efectivo'], ['QR', 'QR'], ['TRANSFERENCIA', 'Transferencia'], ['TARJETA', 'Tarjeta']];
   const CAMPO_CAJA = { EFECTIVO: 'total_efectivo', QR: 'total_qr', TRANSFERENCIA: 'total_transferencia', TARJETA: 'total_tarjeta' };
@@ -850,7 +857,7 @@
         '<div class="dv-cant"><label>Cantidad</label><div class="dv-fila"><input class="entrada num-in" data-c="cantidad" inputmode="decimal" value="' + esc(fmtNum(l.cantidad)) + '">' +
         (opP && opP.length > 1 ? lista('', opP, l.presentacion, ' data-c="presentacion" aria-label="Presentación"') : '<span class="dv-unid">' + esc(l.unidad) + '</span>') + '</div><small data-und></small></div>' +
         '<div class="dv-precio"><label data-etq-precio></label><div class="dv-fila">' +
-        (tipos.length ? lista('', tipos.map(t => [t, nombreTipoP(t)]).concat([['MANUAL', NOMBRE_TIPO_PRECIO.MANUAL]]), l.tipoPrecio || 'MANUAL', ' data-c="tipoPrecio" aria-label="Qué precio usar"') : '') +
+        listaPrecios(l, tipos) +
         '<input class="entrada num-in" data-c="precio" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.precio === '' ? '' : red(n0(l.precio), 2))) + '"></div><small data-aviso></small></div>' +
         '<div class="dv-sub"><label>Subtotal</label><b data-sub></b></div>' +
         '<button type="button" class="btn btn-icono dv-quitar" data-quitar="' + l.uid + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button>' +
