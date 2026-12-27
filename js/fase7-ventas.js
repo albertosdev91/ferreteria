@@ -114,8 +114,9 @@
   const textoSemana = lunes => dm(lunes) + ' – ' + dm(sumarDias(lunes, 6)) + '/' + String(sumarDias(lunes, 6)).slice(0, 4);
   const diasHasta = d => Math.round((Date.parse(String(d).slice(0, 10) + 'T12:00:00') - Date.parse(hoy() + 'T12:00:00')) / 86400000);
   const horaCorta = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' }); };
-  const NOMBRE_PRES = { UNIDAD: 'Unidad', PAQUETE: 'Paquete', CAJA: 'Caja' };
-  const NOMBRE_TIPO_PRECIO = { UNIDAD: 'P. unidad', MAYOR: 'P. mayor', CAJA: 'P. caja', MANUAL: 'Otro precio' };
+  const NOMBRE_PRES = { UNIDAD: 'Unidad', PAQUETE: 'Paquete', CAJA: 'Caja', PIEZA: 'Pieza' };
+  const NOMBRE_TIPO_PRECIO = { UNIDAD: 'P. unidad', MAYOR: 'P. mayor', CAJA: 'P. caja', MANUAL: 'Otro precio', PIEZA: 'P. pieza' };
+  const nombreTipoP = t => NOMBRE_TIPO_PRECIO[t] || (window.Catalogo ? Catalogo.nombrePrecio(t) : t);   // Fase 12.5.1
   const METODOS_DEF = [['EFECTIVO', 'Efectivo'], ['QR', 'QR'], ['TRANSFERENCIA', 'Transferencia'], ['TARJETA', 'Tarjeta']];
   const CAMPO_CAJA = { EFECTIVO: 'total_efectivo', QR: 'total_qr', TRANSFERENCIA: 'total_transferencia', TARJETA: 'total_tarjeta' };
   const PREF_IMG = 'ferreteria_pdf_imagenes';
@@ -303,9 +304,13 @@
   // ============================================================
   let uidN = 0;
   const nuevoUid = () => 'L' + (++uidN);
-  const factorL = l => l.p ? Catalogo.factor(l.p, l.presentacion) : 1;
+  // Fase 12.5.1: por PIEZA, l.precio es el precio de UNA pieza y el stock baja 1/piezas de la unidad
+  const psL = l => l.ps || l.psPrecios || null;
+  const piezasL = l => l.p && psL(l) ? Catalogo.piezas(psL(l), l.p) : 0;
+  const enPiezas = l => l.presentacion === 'PIEZA';
+  const factorL = l => l.p ? Catalogo.factor(l.p, l.presentacion, psL(l)) : 1;
   /** Opciones de presentación del producto: unidad / paquete / caja. */
-  const opcionesPres = p => Catalogo.opcionesPres(p);   // Fase 12.5
+  const opcionesPres = (p, ps) => Catalogo.opcionesPres(p, ps);   // Fase 12.5
   /** Precios POR UNIDAD de la sucursal. precio_caja en la hoja es el total de la caja. */
   const tienePrecio = x => !!x && (n0(x.precio_unidad) > 0 || n0(x.precio_mayor) > 0 || n0(x.precio_caja) > 0);
   /** Fase 7.2: precios de la sucursal; si aquí no tiene, los de la otra sucursal de donde vino el producto. */
@@ -314,29 +319,36 @@
     const ps = fuentePrecio(l);
     if (!ps || !l.p) return { UNIDAD: 0, MAYOR: 0, CAJA: 0, min: 0 };
     const upc = n0(l.p.unidades_por_caja) > 1 ? n0(l.p.unidades_por_caja) : 1;
-    return { UNIDAD: n0(ps.precio_unidad), MAYOR: n0(ps.precio_mayor), CAJA: n0(ps.precio_caja) > 0 ? n0(ps.precio_caja) / upc : 0, min: n0(ps.cantidad_min_mayor) };
+    const pz = enPiezas(l) ? piezasL(l) || 1 : 1;     // por pieza: todos los precios se dividen entre las piezas
+    const r = { UNIDAD: n0(ps.precio_unidad) / pz, MAYOR: n0(ps.precio_mayor) / pz, CAJA: n0(ps.precio_caja) > 0 ? n0(ps.precio_caja) / upc / pz : 0, min: n0(ps.cantidad_min_mayor),
+      PIEZA: enPiezas(l) ? Catalogo.precioPieza(ps, l.p) : 0 };
+    const ex = Catalogo.preciosExtra(ps);
+    Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { r[t.codigo] = n0(ex[t.codigo]) / pz; });
+    return r;
   }
   /** Etiqueta de stock (verde / amarilla / roja). */
   /** Fase 7.7: verde = hay stock; amarillo ⚠ = en el stock mínimo o por debajo; rojo ⊘ = sin stock. Sin mínimo: verde / rojo. */
-  function etqStock(cant, unidad, extra, minimo) {
+  function etqStock(cant, unidad, extra, minimo, ps, p) {
+    const enPz = p ? Catalogo.textoPiezas(cant, ps, p) : '';   // Fase 12.5.1: "39 docenas + 10 piezas"
     const c = n0(cant), min = n0(minimo);
     const cls = c <= 0 ? 'cero' : min > 0 && c <= min ? 'poco' : 'ok';
     const sim = cls === 'cero' ? '⊘ ' : cls === 'poco' ? '⚠ ' : '';
     const tit = cls === 'cero' ? 'Sin stock' : cls === 'poco' ? 'En el stock mínimo (' + fmt(min) + ') o por debajo' : 'Hay stock';
-    return '<span class="stk ' + cls + '" title="' + esc(tit) + '">' + sim + (extra ? esc(extra) + ': ' : 'Stock ') + '<b>' + fmt(c) + '</b>' + (unidad ? ' ' + esc(String(unidad).toLowerCase()) : '') + '</span>';
+    return '<span class="stk ' + cls + '" title="' + esc(tit) + '">' + sim + (extra ? esc(extra) + ': ' : 'Stock ') + '<b>' + (enPz || fmt(c)) + '</b>' + (unidad && !enPz ? ' ' + esc(String(unidad).toLowerCase()) : '') + '</span>';
   }
   /** Fase 7.1: el precio de la línea es SIEMPRE POR UNIDAD (unidad, mayor o caja cerrada c/u). La caja = c/u × unidades por caja. */
   function precioDeTipo(l, tipo) {
     const pu = preciosUnidad(l);
-    return pu[tipo] > 0 ? red(pu[tipo], 4) : 0;
+    return pu[tipo] > 0 ? red(pu[tipo], enPiezas(l) ? 2 : 4) : 0;
   }
-  const tiposDisponibles = l => { const pu = preciosUnidad(l); return ['UNIDAD', 'MAYOR', 'CAJA'].filter(t => pu[t] > 0); };
+  const tiposDisponibles = l => { const pu = preciosUnidad(l); return ['PIEZA', 'UNIDAD', 'MAYOR', 'CAJA'].concat(Catalogo.otrosPrecios('PRECIO_VENTA').map(t => t.codigo)).filter(t => pu[t] > 0 && !(t === 'UNIDAD' && pu.PIEZA > 0)); };
   /** Precio sugerido: caja si se vende por caja; mayor si llega a la cantidad mínima; si no, unidad. */
   function tipoAuto(l) {
     const pu = preciosUnidad(l);
     const und = n0(l.cantidad) * factorL(l);
     if (l.presentacion === 'CAJA' && pu.CAJA > 0) return 'CAJA';
     if (pu.MAYOR > 0 && pu.min > 0 && und >= pu.min) return 'MAYOR';
+    if (pu.PIEZA > 0) return 'PIEZA';
     if (pu.UNIDAD > 0) return 'UNIDAD';
     if (pu.MAYOR > 0) return 'MAYOR';
     if (pu.CAJA > 0) return 'CAJA';
@@ -360,8 +372,8 @@
   function calcLinea(l) {
     const fac = factorL(l), cant = n0(l.cantidad), pUnit = n0(l.precio), extra = l.extraOn ? n0(l.extra) : 0;
     const ref = referenciaBaja(l);
-    const unidades = red(cant * fac, 3);
-    return { fac: fac, cant: cant, unidades: unidades, precio: red(pUnit * fac, 2), extra: extra, subtotal: red(unidades * pUnit + extra, 2),
+    const unidades = red(cant * fac, 6), mult = enPiezas(l) ? 1 : fac;
+    return { fac: fac, cant: cant, unidades: unidades, precio: red(pUnit * mult, 2), extra: extra, subtotal: red(red(cant * mult, 6) * pUnit + extra, 2),
       ref: ref, pUnit: pUnit, bajo: !!ref && pUnit > 0 && pUnit < ref.v - 0.005 };
   }
   /** Línea a partir de una fila de detalle guardada (para editar o convertir). */
@@ -372,15 +384,18 @@
     let tipo = d.tipo_item || (p ? (ps ? 'SUCURSAL' : 'PEDIDO') : 'LIBRE');
     if (!p) tipo = 'LIBRE';
     else if (!ps) tipo = 'PEDIDO';
-    const pres = p && opcionesPres(p).some(o => o[0] === d.presentacion) ? d.presentacion : 'UNIDAD';
+    const psD = ps || (otra ? otra.ps : null);
+    let pres = p && opcionesPres(p, psD).some(o => o[0] === d.presentacion) ? d.presentacion : 'UNIDAD';
+    if (d.presentacion === 'PIEZA' && pres !== 'PIEZA') d = Object.assign({}, d, { cantidad: n0(d.cantidad_unidades), tipo_precio: 'MANUAL' });   // ya no se vende por pieza
+    const facD = pres === 'PIEZA' ? 1 : (n0(d.factor) > 0 ? n0(d.factor) : 1);
     return { uid: nuevoUid(), p: p, ps: ps, psPrecios: otra ? otra.ps : null, sucPrecios: otra ? otra.suc : null, tipoItem: tipo, codigo: p ? p.codigo : txt(d.codigo), descripcion: p ? p.nombre : txt(d.descripcion),
       unidad: p ? (p.unidad || 'UNIDAD') : (txt(d.unidad) || 'UNIDAD'), presentacion: pres, cantidad: n0(d.cantidad) || 1,
-      tipoPrecio: d.tipo_precio || 'MANUAL', precio: red(n0(d.precio_unitario) / (n0(d.factor) > 0 ? n0(d.factor) : 1), 4), precioTocado: true,
+      tipoPrecio: d.tipo_precio || 'MANUAL', precio: red(n0(d.precio_unitario) / facD, 4), precioTocado: true,
       extraOn: n0(d.precio_extra) > 0, extra: n0(d.precio_extra) > 0 ? n0(d.precio_extra) : '', extraDesc: txt(d.extra_descripcion) };
   }
   /** Fila de detalle (COTIZACIONES_DETALLE / VENTAS_DETALLE). */
   function filaDetalle(l, k, i, campoPadre, padreId) {
-    const f = { id: U.uuid(), producto_id: l.p ? l.p.id : '', presentacion: l.p ? l.presentacion : 'UNIDAD', cantidad: k.cant, factor: k.fac,
+    const f = { id: U.uuid(), producto_id: l.p ? l.p.id : '', presentacion: l.p ? l.presentacion : 'UNIDAD', cantidad: k.cant, factor: red(k.fac, 8),
       cantidad_unidades: k.unidades, tipo_precio: l.tipoPrecio || 'MANUAL', precio_unitario: k.precio, descuento_monto: 0, subtotal: k.subtotal,
       codigo: l.codigo || '', descripcion: l.descripcion, unidad: l.unidad || '', precio_extra: l.extraOn && k.extra ? k.extra : '',
       extra_descripcion: txt(l.extraDesc), tipo_item: l.tipoItem, orden: i + 1 };
@@ -395,7 +410,7 @@
       : { id: U.uuid(), empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: p.id, ubicacion: '', stock_minimo: '', producto_especial: 'NO', estado: 'ACTIVO' };
     // Fase 7.2: si no tiene precios aquí, copia los de la otra sucursal
     const copia = otra && tienePrecio(otra.ps) && !tienePrecio(ant);
-    if (copia) ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'].forEach(k => { fila[k] = otra.ps[k] == null ? '' : otra.ps[k]; });
+    if (copia) Catalogo.CAMPOS_PRECIO.forEach(k => { fila[k] = otra.ps[k] == null ? '' : otra.ps[k]; });
     await Datos.guardar('PRODUCTOS_SUCURSAL', fila);
     App.aviso('«' + p.nombre + '» asignado a ' + suc.nombre + (copia ? ' con los precios de ' + otra.suc.nombre + '.' : '. Cargue sus precios en Productos de la sucursal.'), 'ok', 6);
     return await Datos.obtener('PRODUCTOS_SUCURSAL', fila.id);
@@ -710,10 +725,10 @@
       const und = p.unidad || '';
       let info;
       if (ps) {
-        info = '<small class="bp-stk">' + etqStock(stock.get(String(p.id)) || 0, und, '', ps.stock_minimo) + ' ' + (n0(ps.precio_unidad) > 0 ? '<b>' + bs(ps.precio_unidad) + '</b>' : '<span class="txt-amarillo">sin precio</span>') + '</small>';
+        info = '<small class="bp-stk">' + etqStock(stock.get(String(p.id)) || 0, und, '', ps.stock_minimo, ps, p) + ' ' + (Catalogo.precioPieza(ps, p) > 0 ? '<b>' + bs(Catalogo.precioPieza(ps, p)) + '</b> <span class="suave">pieza</span>' : n0(ps.precio_unidad) > 0 ? '<b>' + bs(ps.precio_unidad) + '</b>' : '<span class="txt-amarillo">sin precio</span>') + '</small>';
       } else {
         const o = mejorOtra(p.id);
-        info = '<small class="bp-otra-etq">Otra sucursal</small><small class="bp-stk">' + (otras.get(String(p.id)) || []).map(x => etqStock(x.stock, '', x.suc.nombre, x.ps.stock_minimo)).join(' ') + '</small>' +
+        info = '<small class="bp-otra-etq">Otra sucursal</small><small class="bp-stk">' + (otras.get(String(p.id)) || []).map(x => etqStock(x.stock, '', x.suc.nombre, x.ps.stock_minimo, x.ps, p)).join(' ') + '</small>' +
           (o && tienePrecio(o.ps) ? '<small>' + (n0(o.ps.precio_unidad) > 0 ? '<b>' + bs(o.ps.precio_unidad) + '</b>' : 'con precio') + ' <span class="suave">(precio de ' + esc(o.suc.nombre) + ')</span></small>' : '<small class="txt-amarillo">sin precio</small>');
       }
       return '<button type="button" class="bp-tarjeta' + (ps ? '' : ' otra') + (ya ? ' agregado' : '') + '" data-agregar="' + esc(p.id) + '" title="Agregar">' +
@@ -797,7 +812,9 @@
         if (r.ps) { ps = r.ps; psMap.set(String(p.id), ps); }
         tipo = 'PEDIDO';
       } else if (!ps || (yaLinea && yaLinea.tipoItem === 'PEDIDO')) tipo = 'PEDIDO';
-      pres = opcionesPres(p).some(o => o[0] === pres) ? pres : 'UNIDAD';
+      const opsP = opcionesPres(p, ps || (otra && otra.ps));
+      if (pres === 'UNIDAD' && opsP[0][0] === 'PIEZA') pres = 'PIEZA';     // Fase 12.5.1: lo normal es vender piezas sueltas
+      pres = opsP.some(o => o[0] === pres) ? pres : 'UNIDAD';
       const ya = est.lineas.find(l => l.p && mismo(l.p.id, p.id) && l.presentacion === pres);
       if (ya) {
         ya.cantidad = red(n0(ya.cantidad) + 1, 3);
@@ -817,7 +834,7 @@
     // ---------- Líneas ----------
     const lineaHtml = (l, i) => {
       const p = l.p;
-      const opP = p ? opcionesPres(p) : null;
+      const opP = p ? opcionesPres(p, psL(l)) : null;
       const img = p ? Catalogo.imagen(p, c) : '';
       const marca = p ? c.nombreMarca(p.marca_id) : '';
       const tipos = tiposDisponibles(l);
@@ -833,7 +850,7 @@
         '<div class="dv-cant"><label>Cantidad</label><div class="dv-fila"><input class="entrada num-in" data-c="cantidad" inputmode="decimal" value="' + esc(fmtNum(l.cantidad)) + '">' +
         (opP && opP.length > 1 ? lista('', opP, l.presentacion, ' data-c="presentacion" aria-label="Presentación"') : '<span class="dv-unid">' + esc(l.unidad) + '</span>') + '</div><small data-und></small></div>' +
         '<div class="dv-precio"><label data-etq-precio></label><div class="dv-fila">' +
-        (tipos.length ? lista('', tipos.map(t => [t, NOMBRE_TIPO_PRECIO[t]]).concat([['MANUAL', NOMBRE_TIPO_PRECIO.MANUAL]]), l.tipoPrecio || 'MANUAL', ' data-c="tipoPrecio" aria-label="Qué precio usar"') : '') +
+        (tipos.length ? lista('', tipos.map(t => [t, nombreTipoP(t)]).concat([['MANUAL', NOMBRE_TIPO_PRECIO.MANUAL]]), l.tipoPrecio || 'MANUAL', ' data-c="tipoPrecio" aria-label="Qué precio usar"') : '') +
         '<input class="entrada num-in" data-c="precio" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(l.precio === '' ? '' : red(n0(l.precio), 2))) + '"></div><small data-aviso></small></div>' +
         '<div class="dv-sub"><label>Subtotal</label><b data-sub></b></div>' +
         '<button type="button" class="btn btn-icono dv-quitar" data-quitar="' + l.uid + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button>' +
@@ -863,7 +880,7 @@
       if (!div) return;
       const k = calcLinea(l);
       $('[data-sub]', div).textContent = bs(k.subtotal);
-      $('[data-etq-precio]', div).textContent = 'Precio por ' + String(l.unidad || 'unidad').toLowerCase();
+      $('[data-etq-precio]', div).textContent = 'Precio por ' + (enPiezas(l) ? 'pieza' : String(l.unidad || 'unidad').toLowerCase());
       $('[data-und]', div).innerHTML = k.fac > 1 ? 'Total: <b>' + fmt(k.unidades) + '</b> ' + esc(Catalogo.plural(l.p)) : '';
       const inP = $('[data-c="precio"]', div);
       inP.classList.toggle('precio-bajo', k.bajo);
@@ -878,14 +895,14 @@
       if (l.p && l.ps) {
         const hay = stock.get(String(l.p.id)) || 0;
         const pide = usados.get(String(l.p.id)) || 0;
-        const falta = l.tipoItem === 'SUCURSAL' && pide > hay + 1e-9;
-        st.innerHTML = etqStock(hay, l.unidad, '', l.ps.stock_minimo) + (falta ? ' <span class="txt-rojo"><b>no alcanza</b></span>' : '') +
+        const falta = l.tipoItem === 'SUCURSAL' && pide > hay + 1e-4;
+        st.innerHTML = etqStock(hay, l.unidad, '', l.ps.stock_minimo, l.ps, l.p) + (falta ? ' <span class="txt-rojo"><b>no alcanza</b></span>' : '') +
           (l.tipoItem === 'PEDIDO' ? ' <span class="suave">(no se descuenta)</span>' : '');
         const ns = $('[data-nostock]', div);
         if (ns) ns.classList.toggle('oculto', !(falta || l.tipoItem === 'PEDIDO'));
       } else if (l.p) {
         const ots = otras.get(String(l.p.id)) || [];
-        st.innerHTML = ots.length ? ots.map(x => etqStock(x.stock, l.unidad, x.suc.nombre, x.ps.stock_minimo)).join(' ') : etqStock(0, l.unidad, 'Aquí');
+        st.innerHTML = ots.length ? ots.map(x => etqStock(x.stock, l.unidad, x.suc.nombre, x.ps.stock_minimo, x.ps, l.p)).join(' ') : etqStock(0, l.unidad, 'Aquí');
       } else st.innerHTML = '';
     };
     const refrescarTodo = () => {
@@ -922,10 +939,14 @@
       const k = ev.target.dataset.c;
       if (!l || !k) return;
       if (k === 'presentacion') {
+        const eraPz = enPiezas(l), pz = piezasL(l) || 1;
         l.presentacion = ev.target.value;
+        if (eraPz !== enPiezas(l) && l.precioTocado) {      // Fase 12.5.1: de pieza a docena (o al revés) cambia el precio
+          if (l.tipoPrecio === 'PIEZA' || (l.tipoPrecio === 'UNIDAD' && enPiezas(l))) l.precioTocado = false;
+          else l.precio = l.tipoPrecio !== 'MANUAL' && precioDeTipo(l, l.tipoPrecio) > 0 ? precioDeTipo(l, l.tipoPrecio) : red(eraPz ? n0(l.precio) * pz : n0(l.precio) / pz, 2);
+        }
         if (!l.precioTocado) aplicarAuto(l);   // el precio por unidad no cambia si el usuario ya lo eligió
-        ponerPrecio(l);
-        refrescarTodo();
+        pintarLineas();
       } else if (k === 'tipoPrecio') {
         l.precioTocado = true;
         l.tipoPrecio = ev.target.value;
@@ -1047,7 +1068,7 @@
         regs.push({ tabla: 'VENTAS_DETALLE', fila: det });
         if (l.p && l.tipoItem === 'SUCURSAL' && k.unidades > 0) {
           regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: fecha, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: l.p.id, tipo: 'VENTA',
-            cantidad: red(-k.unidades, 3), costo_unitario: '', precio_unitario: red(k.subtotal / k.unidades, 4), documento_tipo: 'VENTA', documento_id: id,
+            cantidad: red(-k.unidades, 6), costo_unitario: '', precio_unitario: red(k.subtotal / k.unidades, 4), documento_tipo: 'VENTA', documento_id: id,
             documento_numero: numero, detalle_id: det.id, anula_movimiento_id: '', observacion: cli.nombre } });
         }
       });
@@ -1087,7 +1108,7 @@
       const porProd = new Map();
       est.lineas.forEach((l, i) => { if (l.p && l.tipoItem === 'SUCURSAL') porProd.set(String(l.p.id), { l: l, u: ((porProd.get(String(l.p.id)) || {}).u || 0) + t.calc[i].unidades }); });
       const faltan = [];
-      porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-9) faltan.push(o.l.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
+      porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-4) faltan.push(o.l.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
       if (faltan.length && !(await App.confirmar('Vender sin stock suficiente', 'No alcanza el stock de: ' + faltan.join('; ') +
         '. El stock quedará negativo y se avisará al administrador. Si lo consiguió para este cliente, marque "No descontar del stock" en ese producto. ¿Vender igual?', 'Vender igual'))) return false;
       if (esSemanal(cli.cliente)) return await guardarACuentaSemanal(m, t, cli, textos);
@@ -1108,7 +1129,7 @@
         regs.push({ tabla: 'VENTAS_DETALLE', fila: det });
         if (l.p && l.tipoItem === 'SUCURSAL' && k.unidades > 0) {
           regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: fecha, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: l.p.id, tipo: 'VENTA',
-            cantidad: red(-k.unidades, 3), costo_unitario: '', precio_unitario: red(k.subtotal / k.unidades, 4), documento_tipo: 'VENTA', documento_id: id,
+            cantidad: red(-k.unidades, 6), costo_unitario: '', precio_unitario: red(k.subtotal / k.unidades, 4), documento_tipo: 'VENTA', documento_id: id,
             documento_numero: numero, detalle_id: det.id, anula_movimiento_id: '', observacion: cli.nombre } });
         }
       });
@@ -1437,7 +1458,7 @@
       '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>#</th><th>Producto</th><th class="num">Cantidad</th><th class="num">Precio</th><th class="num">Extra</th><th class="num">Subtotal</th></tr></thead><tbody>' +
       d.det.map((x, i) => '<tr><td>' + (i + 1) + '</td><td><b>' + esc(x.descripcion) + '</b><span class="sub">' + esc(x.codigo || '') +
         (x.tipo_item === 'LIBRE' ? ' · no registrado' : x.tipo_item === 'PEDIDO' ? ' · conseguido para este documento' : '') +
-        (x.tipo_precio && x.tipo_precio !== 'MANUAL' ? ' · ' + esc(NOMBRE_TIPO_PRECIO[x.tipo_precio] || x.tipo_precio) : x.tipo_precio === 'MANUAL' ? ' · precio manual' : '') + '</span>' +
+        (x.tipo_precio && x.tipo_precio !== 'MANUAL' ? ' · ' + esc(nombreTipoP(x.tipo_precio)) : x.tipo_precio === 'MANUAL' ? ' · precio manual' : '') + '</span>' +
         (x.extra_descripcion ? '<span class="sub">Comentario: ' + esc(x.extra_descripcion) + '</span>' : '') + '</td>' +
         '<td class="num">' + fmt(x.cantidad) + ' ' + esc(x.presentacion === 'UNIDAD' || !x.presentacion ? (x.unidad || '') : NOMBRE_PRES[x.presentacion].toLowerCase() + '(s)') +
         (n0(x.factor) > 1 ? '<span class="sub">= ' + fmt(x.cantidad_unidades) + ' ' + esc(x.unidad || '') + '</span>' : '') + '</td>' +
@@ -1507,7 +1528,7 @@
     const porProd = new Map();
     det.forEach(x => { if (x.producto_id && x.tipo_item === 'SUCURSAL') porProd.set(String(x.producto_id), { x: x, u: ((porProd.get(String(x.producto_id)) || {}).u || 0) + n0(x.cantidad_unidades) }); });
     const faltan = [];
-    porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-9) faltan.push(o.x.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
+    porProd.forEach((o, pid) => { const hay = stock.get(pid) || 0; if (o.u > hay + 1e-4) faltan.push(o.x.descripcion + ' (hay ' + fmt(hay) + ', se venden ' + fmt(o.u) + ')'); });
     if (faltan.length && !(await App.confirmar('Stock insuficiente', 'No alcanza el stock de: ' + faltan.join('; ') +
       '. El stock quedará negativo y se avisará al administrador. ¿Cobrar igual?', 'Cobrar igual'))) return false;
     const cobro = await formCobro({ total: n0(v.total), cliente: cliente, suc: suc, numero: v.numero });
@@ -1521,7 +1542,7 @@
       const und = n0(x.cantidad_unidades);
       if (!x.producto_id || x.tipo_item !== 'SUCURSAL' || !(und > 0)) return;
       regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: fecha, empresa_id: v.empresa_id || suc.empresa_id, sucursal_id: v.sucursal_id, producto_id: x.producto_id,
-        tipo: 'VENTA', cantidad: red(-und, 3), costo_unitario: '', precio_unitario: red(n0(x.subtotal) / und, 4), documento_tipo: 'VENTA', documento_id: v.id,
+        tipo: 'VENTA', cantidad: red(-und, 6), costo_unitario: '', precio_unitario: red(n0(x.subtotal) / und, 4), documento_tipo: 'VENTA', documento_id: v.id,
         documento_numero: v.numero, detalle_id: x.id, anula_movimiento_id: '', observacion: v.cliente_nombre || '' } });
     });
     cobro.pagos.forEach(p => regs.push({ tabla: 'VENTAS_PAGOS', fila: { id: U.uuid(), venta_id: v.id, caja_id: cajaId, metodo_pago: p.metodo, monto: p.monto, referencia: p.referencia } }));
@@ -1674,7 +1695,7 @@
     const regs = [{ tabla: 'VENTAS', fila: { id: v.id, estado: 'ANULADO', motivo_anulacion: r.motivo, anulado_por: Sesion.actual.usuario_id, anulado_en: ahora } }]
       .concat(movs.filter(mm => mm.tipo !== 'ANULACION' && !yaAnulados.has(String(mm.id))).map(mm => ({ tabla: 'MOVIMIENTOS', fila: {
         id: U.uuid(), fecha: ahora, empresa_id: mm.empresa_id, sucursal_id: mm.sucursal_id, producto_id: mm.producto_id, tipo: 'ANULACION',
-        cantidad: red(-Number(mm.cantidad), 3), costo_unitario: mm.costo_unitario == null ? '' : mm.costo_unitario, precio_unitario: mm.precio_unitario == null ? '' : mm.precio_unitario,
+        cantidad: red(-Number(mm.cantidad), 6), costo_unitario: mm.costo_unitario == null ? '' : mm.costo_unitario, precio_unitario: mm.precio_unitario == null ? '' : mm.precio_unitario,
         documento_tipo: 'VENTA', documento_id: v.id, documento_numero: v.numero, detalle_id: mm.detalle_id, anula_movimiento_id: mm.id, observacion: 'Anulación: ' + r.motivo } })));
     if (egreso) regs.push({ tabla: 'CAJA_MOVIMIENTOS', fila: { id: U.uuid(), caja_id: cajaHoy.id, tipo: 'EGRESO', concepto: 'Devolución por anulación de ' + v.numero,
       metodo_pago: 'EFECTIVO', monto: efectivo, referencia: v.numero, estado: 'ACTIVO' } });

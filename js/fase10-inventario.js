@@ -288,9 +288,9 @@
   // ============================================================
   //  CAMBIOS DE PRECIO Y UBICACIÓN
   // ============================================================
-  const CAMPOS = { precio_unidad: 'Precio unidad', precio_mayor: 'Precio mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Precio caja', costo_promedio: 'Precio de adquisición',
+  const CAMPOS = { precio_unidad: 'Precio unidad', precio_mayor: 'Precio mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Precio caja', piezas_por_unidad: 'Piezas por unidad', precio_pieza: 'Precio por pieza', precios_extra: 'Otros precios', costo_promedio: 'Precio de adquisición',
     ubicacion: 'Ubicación', stock_minimo: 'Stock mínimo', producto_especial: 'Especial' };
-  const GRUPO_CAMPO = { PRECIOS: ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'], COSTO: ['costo_promedio'], UBICACION: ['ubicacion'], MINIMO: ['stock_minimo', 'producto_especial'] };
+  const GRUPO_CAMPO = { PRECIOS: ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja', 'piezas_por_unidad', 'precio_pieza', 'precios_extra'], COSTO: ['costo_promedio'], UBICACION: ['ubicacion'], MINIMO: ['stock_minimo', 'producto_especial'] };
   async function repCambios(rep, al) {
     const r = F10.rango();
     const c = await Catalogo.cargar();
@@ -299,7 +299,7 @@
     const campos = g === 'TODOS' ? Object.keys(CAMPOS) : GRUPO_CAMPO[g] || [];
     const h = (await Datos.listar('HISTORIAL_CAMBIOS', x => al.ids.has(String(x.sucursal_id)) && campos.indexOf(String(x.campo)) >= 0 && T.enRango(x.creado_en, r)))
       .sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
-    const val = (campo, v) => v === '' || v == null ? '—' : /precio|costo/.test(campo) && !/min/.test(campo) ? bs(v) : String(v);
+    const val = (campo, v) => campo === 'precios_extra' ? Catalogo.textoExtras(v) : v === '' || v == null ? '—' : /precio|costo/.test(campo) && !/min/.test(campo) ? bs(v) : String(v);
     const sube = x => /precio|costo/.test(x.campo) && n0(x.valor_nuevo) > n0(x.valor_anterior);
     const acc = T.acumulador({ n: 0, prods: {} });
     h.forEach(x => { const a = acc.get(x.campo, CAMPOS[x.campo] || x.campo); a.n++; a.prods[x.producto_id] = 1; });

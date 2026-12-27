@@ -114,6 +114,10 @@
   // ============================================================
   //  DEVOLUCIONES: datos
   // ============================================================
+  // Fase 12.5.1: líneas devueltas por pieza
+  const esPz = x => x.presentacion === 'PIEZA' && n0(x.factor) > 0;
+  const cantDev = x => esPz(x) ? n0(x.cantidad) : n0(x.cantidad_unidades);
+  const precioDev = x => esPz(x) ? red(n0(x.precio_unitario) * n0(x.factor), 2) : n0(x.precio_unitario);
   /** Devoluciones de una nota de venta (también las anuladas), de la más nueva a la más vieja. */
   async function devolucionesDeVenta(ventaId) {
     return (await Datos.listar('DEVOLUCIONES', d => mismo(d.documento_origen_id, ventaId)))
@@ -126,7 +130,7 @@
     if (!ids.size) return m;
     (await Datos.listar('DEVOLUCIONES_DETALLE', x => ids.has(String(x.devolucion_id)))).forEach(x => {
       const k = String(x.venta_detalle_id || '');
-      if (k) m.set(k, red((m.get(k) || 0) + n0(x.cantidad_unidades), 3));
+      if (k) m.set(k, red((m.get(k) || 0) + n0(x.cantidad_unidades), 6));
     });
     return m;
   }
@@ -362,11 +366,12 @@
     // Líneas: desde la nota (cada producto vendido) o agregadas a mano (sin nota)
     let lin = det.map(d => {
       const p = d.producto_id ? c.porId.get(String(d.producto_id)) : null;
-      const vendidas = n0(d.cantidad_unidades);
-      const disp = red(Math.max(vendidas - (ya.get(String(d.id)) || 0), 0), 3);
+      const fz = d.presentacion === 'PIEZA' && n0(d.factor) > 0 ? n0(d.factor) : 1;      // Fase 12.5.1: vendido por pieza → se devuelve por pieza
+      const vendidas = fz !== 1 ? n0(d.cantidad) : n0(d.cantidad_unidades), yaD = red((ya.get(String(d.id)) || 0) / fz, 3);
+      const disp = red(Math.max(vendidas - yaD, 0), 3);
       const alStock = d.tipo_item === 'SUCURSAL' && !!d.producto_id;
-      return { d: d, p: p, codigo: d.codigo || (p && p.codigo) || '', desc: d.descripcion || (p && p.nombre) || '(producto)', unidad: d.unidad || (p && p.unidad) || '',
-        vendidas: vendidas, ya: ya.get(String(d.id)) || 0, disp: disp, precio: precioPagado(v, d), cant: 0, alStock: alStock, estado: 'NO', tipo: d.tipo_item || 'SUCURSAL' };
+      return { d: d, p: p, codigo: d.codigo || (p && p.codigo) || '', desc: d.descripcion || (p && p.nombre) || '(producto)', unidad: d.unidad || (p && p.unidad) || '', fz: fz,
+        vendidas: vendidas, ya: yaD, disp: disp, precio: red(precioPagado(v, d) * fz, 4), cant: 0, alStock: alStock, estado: 'NO', tipo: d.tipo_item || 'SUCURSAL' };
     });
     let uid = 0;
 
@@ -395,6 +400,7 @@
     $('.modal', f).classList.add('extra-ancho');
 
     const unidades = l => red(n0(l.cant), 3);
+    const enBase = l => red(unidades(l) * (l.fz || 1), 6);   // en la unidad del catálogo (para el stock)
     const subtotal = l => red(unidades(l) * n0(l.precio), 2);
     const total = () => red(lin.reduce((s, l) => s + subtotal(l), 0), 2);
     const reparto = () => {
@@ -408,7 +414,7 @@
       return '<tr data-k="' + k + '" class="' + (u > 0 ? (l.estado === 'SI' ? 'f9-buen' : 'f9-mal') : '') + '">' +
         '<td><b>' + esc(l.desc) + '</b><span class="sub mono">' + esc(l.codigo) + '</span>' +
         (l.tipo === 'PEDIDO' ? '<span class="sub">' + (v ? 'Conseguido para la venta' : 'De otra sucursal · no entra al stock') + '</span>' : l.tipo === 'LIBRE' ? '<span class="sub">No registrado</span>' : '') + '</td>' +
-        (v ? '<td class="num">' + fmt(l.vendidas) + ' <small class="suave">' + esc(String(l.unidad).toLowerCase()) + '</small>' +
+        (v ? '<td class="num">' + fmt(l.vendidas) + ' <small class="suave">' + (l.fz && l.fz !== 1 ? 'pieza(s)' : esc(String(l.unidad).toLowerCase())) + '</small>' +
           (l.ya ? '<span class="sub txt-amarillo">Ya devuelto: ' + fmt(l.ya) + '</span>' : '') + '</td>' : '') +
         '<td class="num">' + (v ? bs(l.precio) : '<input class="entrada num-in" inputmode="decimal" data-precio value="' + esc(l.precio === '' ? '' : String(l.precio)) + '" placeholder="Bs">') + '</td>' +
         '<td><input class="entrada num-in" inputmode="decimal" data-cant value="' + (n0(l.cant) ? esc(fmt(l.cant)) : '') + '" placeholder="0"' + (v && !(l.disp > 0) ? ' disabled' : '') + '>' +
@@ -553,7 +559,7 @@
         const fila = ant ? { id: ant.id, estado: 'ACTIVO', _origen: 'MANUAL', _motivo: 'Asignado desde una devolución' }
           : { id: U.uuid(), empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: p.id, ubicacion: '', stock_minimo: '', producto_especial: 'NO', estado: 'ACTIVO' };
         const copia = otra && tienePrecio(otra.ps) && !tienePrecio(ant);
-        if (copia) ['precio_unidad', 'precio_mayor', 'cantidad_min_mayor', 'precio_caja'].forEach(k => { fila[k] = otra.ps[k] == null ? '' : otra.ps[k]; });
+        if (copia) Catalogo.CAMPOS_PRECIO.forEach(k => { fila[k] = otra.ps[k] == null ? '' : otra.ps[k]; });
         await Datos.guardar('PRODUCTOS_SUCURSAL', fila);
         App.aviso('«' + p.nombre + '» asignado a ' + suc.nombre + (copia ? ' con los precios de ' + otra.suc.nombre + '.' : '. Cargue sus precios en Productos de la sucursal.'), 'ok', 6);
         return await Datos.obtener('PRODUCTOS_SUCURSAL', fila.id);
@@ -645,7 +651,7 @@
           forma_reembolso: forma, estado: 'ACTIVO', venta_numero: v ? v.numero : '', cliente_nombre: cliNom, observacion: obs, monto_deuda: r.deuda, monto_caja: r.caja,
           metodo_devolucion: r.caja > 0 ? metodo : '', referencia: r.caja > 0 ? referencia : '', pago_id: pagoId, caja_mov_id: movCajaId,
           dias_venta: v ? dias : '', fuera_plazo: fuera ? 'SI' : 'NO', sin_nota: v ? 'NO' : 'SI' } }];
-        if (v) regs.push({ tabla: 'VENTAS', fila: { id: v.id, devolucion: await estadoDevolucionVenta(v.id, new Map(usar.map(l => [String(l.d.id), unidades(l)]))) } });
+        if (v) regs.push({ tabla: 'VENTAS', fila: { id: v.id, devolucion: await estadoDevolucionVenta(v.id, new Map(usar.map(l => [String(l.d.id), enBase(l)]))) } });
         if (pagoId) {
           regs.push({ tabla: 'PAGOS_CLIENTES', fila: { id: pagoId, numero: await Datos.numero('PCL', suc.id), empresa_id: suc.empresa_id, sucursal_id: suc.id, caja_id: '',
             cliente_id: v.cliente_id, fecha: ahora, monto: r.deuda, metodo_pago: 'DEVOLUCION', referencia: numero, observacion: 'Descuento por la devolución ' + numero,
@@ -656,15 +662,15 @@
           concepto: 'Devolución ' + numero + (v ? ' · nota ' + v.numero : ' · sin nota') + ' · ' + cliNom, metodo_pago: metodo, monto: r.caja,
           referencia: referencia || numero, estado: 'ACTIVO' } });
         usar.forEach((l, k) => {
-          const detId = U.uuid(), u = unidades(l);
+          const detId = U.uuid(), pzL = !!l.fz && l.fz !== 1, u = enBase(l), precioB = pzL ? red(n0(l.precio) / l.fz, 4) : n0(l.precio);
           const vuelve = l.alStock && l.estado === 'SI' && !!(l.p || (l.d && l.d.producto_id));
           const prodId = l.d ? (l.d.producto_id || '') : (l.p ? l.p.id : '');
-          regs.push({ tabla: 'DEVOLUCIONES_DETALLE', fila: { id: detId, devolucion_id: id, producto_id: prodId, cantidad_unidades: u, precio_unitario: n0(l.precio),
+          regs.push({ tabla: 'DEVOLUCIONES_DETALLE', fila: { id: detId, devolucion_id: id, producto_id: prodId, cantidad_unidades: u, precio_unitario: precioB,
             subtotal: subtotal(l), reingresa_stock: vuelve ? 'SI' : 'NO', observacion: vuelve ? 'Buen estado: vuelve al stock' : (l.alStock ? 'Mal estado: no vuelve al stock' : 'No entra al stock'),
             venta_detalle_id: l.d ? l.d.id : '', codigo: l.codigo, descripcion: l.desc, unidad: l.unidad, tipo_item: l.tipo,
-            costo_unitario: l.d && txt(l.d.costo_unitario) !== '' ? n0(l.d.costo_unitario) : '', orden: k + 1, presentacion: 'UNIDAD', cantidad: u, factor: 1 } });
+            costo_unitario: l.d && txt(l.d.costo_unitario) !== '' ? n0(l.d.costo_unitario) : '', orden: k + 1, presentacion: pzL ? 'PIEZA' : 'UNIDAD', cantidad: pzL ? unidades(l) : u, factor: pzL ? l.fz : 1 } });
           if (vuelve) regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: ahora, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: prodId,
-            tipo: 'DEVOLUCION_CLIENTE', cantidad: u, costo_unitario: '', precio_unitario: n0(l.precio), documento_tipo: 'DEVOLUCION', documento_id: id,
+            tipo: 'DEVOLUCION_CLIENTE', cantidad: u, costo_unitario: '', precio_unitario: precioB, documento_tipo: 'DEVOLUCION', documento_id: id,
             documento_numero: numero, detalle_id: detId, anula_movimiento_id: '', observacion: 'Devolución de ' + cliNom } });
         });
         await Datos.guardarVarios(regs);
@@ -715,9 +721,9 @@
       (valorMal > 0 ? '<div class="dato"><span>Mal estado (al costo)</span><b class="txt-rojo">' + bs(red(valorMal, 2)) + '</b></div>' : '') + '</div></div>' +
       '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>#</th><th>Producto</th><th class="num">Unidades</th><th>Estado</th><th class="num">Precio c/u</th><th class="num">Subtotal</th></tr></thead><tbody>' +
       lineas.map((x, k) => '<tr class="' + (x.reingresa_stock === 'SI' ? 'f9-buen' : 'f9-mal') + '"><td>' + (k + 1) + '</td><td><b>' + esc(x.descripcion) + '</b><span class="sub mono">' + esc(x.codigo || '') + '</span></td>' +
-        '<td class="num">' + fmt(x.cantidad_unidades) + ' <small class="suave">' + esc(String(x.unidad || '').toLowerCase()) + '</small></td>' +
+        '<td class="num">' + fmt(cantDev(x)) + ' <small class="suave">' + esc(esPz(x) ? 'pieza(s)' : String(x.unidad || '').toLowerCase()) + '</small></td>' +
         '<td>' + (x.reingresa_stock === 'SI' ? '<span class="etiqueta verde">Buen estado · volvió al stock</span>' : x.tipo_item && x.tipo_item !== 'SUCURSAL' ? '<span class="etiqueta">No entra al stock</span>' :
-          '<span class="etiqueta roja">Mal estado</span>') + '</td><td class="num">' + bs(x.precio_unitario) + '</td><td class="num"><b>' + bs(x.subtotal) + '</b></td></tr>').join('') +
+          '<span class="etiqueta roja">Mal estado</span>') + '</td><td class="num">' + bs(precioDev(x)) + '</td><td class="num"><b>' + bs(x.subtotal) + '</b></td></tr>').join('') +
       '</tbody></table></div>';
     const b = [{ t: 'Cerrar' }, { t: 'PDF', clase: 'btn-borde', accion: () => { pdfDevolucion(d.id); return false; } }];
     if (d.documento_origen_id) b.push({ t: 'Ver nota de venta', clase: 'btn-borde', accion: () => { F7.verDocumento('VENTA', d.documento_origen_id); return true; } });
@@ -752,7 +758,7 @@
         metodo_pago: d.metodo_devolucion || 'EFECTIVO', monto: n0(d.monto_caja), referencia: d.numero, estado: 'ACTIVO' } });
     }
     aStock.forEach(x => regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: ahora, empresa_id: x.empresa_id, sucursal_id: x.sucursal_id, producto_id: x.producto_id,
-      tipo: 'ANULACION', cantidad: red(-Number(x.cantidad), 3), costo_unitario: x.costo_unitario == null ? '' : x.costo_unitario, precio_unitario: '',
+      tipo: 'ANULACION', cantidad: red(-Number(x.cantidad), 6), costo_unitario: x.costo_unitario == null ? '' : x.costo_unitario, precio_unitario: '',
       documento_tipo: 'DEVOLUCION', documento_id: d.id, documento_numero: d.numero, detalle_id: x.detalle_id, anula_movimiento_id: x.id, observacion: 'Anulación: ' + r.texto } }));
     await Datos.guardarVarios(regs);
     App.aviso('Devolución ' + d.numero + ' anulada', 'ok');
@@ -779,8 +785,8 @@
       M.datos(H, [['Cliente', d.cliente_nombre || 'Cliente general'], ['NIT / CI', (cli && cli.nit_ci) || '—'], ['Nota de venta', d.venta_numero ? corto(d.venta_numero) : 'Sin nota'],
         ['Motivo', nombreDe(motivos, d.motivo)], ['Registró', nomU(d.creado_por)], ['Forma', FORMAS[d.forma_reembolso] || '']]);
       M.tabla(H, [{ t: '#', w: 20, a: 'r' }, { t: 'Código', w: 64 }, { t: 'Producto', w: 0 }, { t: 'Unidades', w: 54, a: 'r' }, { t: 'Estado', w: 92 }, { t: 'P. unit.', w: 62, a: 'r' }, { t: 'Subtotal', w: 66, a: 'r' }],
-        lineas.map((x, k) => [String(k + 1), [{ t: x.codigo || '', s: 7.5 }], [{ t: x.descripcion, b: true }], fmt(x.cantidad_unidades),
-          x.reingresa_stock === 'SI' ? 'Buen estado' : x.tipo_item && x.tipo_item !== 'SUCURSAL' ? 'No entra al stock' : 'Mal estado', bs(x.precio_unitario), [{ t: bs(x.subtotal), b: true }]]), { cebra: true });
+        lineas.map((x, k) => [String(k + 1), [{ t: x.codigo || '', s: 7.5 }], [{ t: x.descripcion, b: true }], fmt(cantDev(x)) + (esPz(x) ? ' pza.' : ''),
+          x.reingresa_stock === 'SI' ? 'Buen estado' : x.tipo_item && x.tipo_item !== 'SUCURSAL' ? 'No entra al stock' : 'Mal estado', bs(precioDev(x)), [{ t: bs(x.subtotal), b: true }]]), { cebra: true });
       H.parrafo('Total devuelto: ' + bs(d.total) + ' (' + F7.enLetras(d.total) + ')', M.MARGEN, M.ANCHO - 2 * M.MARGEN, 10, H.f.b);
       const partes = [];
       if (n0(d.monto_deuda)) partes.push('Descontado de la deuda de la nota: ' + bs(d.monto_deuda));

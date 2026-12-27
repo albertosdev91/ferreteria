@@ -796,7 +796,7 @@
     const ahora = U.ahoraISO();
     return todos.filter(m => m.tipo !== 'ANULACION' && !yaAnulados.has(String(m.id))).map(m => ({ tabla: 'MOVIMIENTOS', fila: {
       id: U.uuid(), fecha: ahora, empresa_id: m.empresa_id, sucursal_id: m.sucursal_id, producto_id: m.producto_id, tipo: 'ANULACION',
-      cantidad: red(-Number(m.cantidad), 3), costo_unitario: m.costo_unitario == null ? '' : m.costo_unitario, precio_unitario: '',
+      cantidad: red(-Number(m.cantidad), 6), costo_unitario: m.costo_unitario == null ? '' : m.costo_unitario, precio_unitario: '',
       documento_tipo: m.documento_tipo, documento_id: docId, documento_numero: m.documento_numero, detalle_id: m.detalle_id,
       anula_movimiento_id: m.id, observacion: 'Anulación: ' + motivo } }));
   }
@@ -1592,12 +1592,12 @@
       motivo: op.motivo, observacion: op.observacion || '', estado: 'ACTIVO' } }];
     op.lineas.forEach(l => {
       const detId = U.uuid();
-      regs.push({ tabla: 'AJUSTES_DETALLE', fila: { id: detId, ajuste_id: id, producto_id: l.p.id, stock_sistema: red(l.stockSistema, 3),
-        cantidad_contada: op.tipo === 'CONTEO' ? red(l.contada, 3) : '', diferencia: red(l.diferencia, 3), costo_unitario: l.costo > 0 ? red(l.costo, 4) : '',
+      regs.push({ tabla: 'AJUSTES_DETALLE', fila: { id: detId, ajuste_id: id, producto_id: l.p.id, stock_sistema: red(l.stockSistema, 6),
+        cantidad_contada: op.tipo === 'CONTEO' ? red(l.contada, 6) : '', diferencia: red(l.diferencia, 6), costo_unitario: l.costo > 0 ? red(l.costo, 4) : '',
         observacion: l.obs || '' } });
       if (Math.abs(l.diferencia) < 0.0005) return;
       regs.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: ahora, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: l.p.id,
-        tipo: l.diferencia > 0 ? 'AJUSTE_ENTRADA' : 'AJUSTE_SALIDA', cantidad: red(l.diferencia, 3), costo_unitario: l.costo > 0 ? red(l.costo, 4) : '',
+        tipo: l.diferencia > 0 ? 'AJUSTE_ENTRADA' : 'AJUSTE_SALIDA', cantidad: red(l.diferencia, 6), costo_unitario: l.costo > 0 ? red(l.costo, 4) : '',
         precio_unitario: '', documento_tipo: 'AJUSTE', documento_id: id, documento_numero: numero, detalle_id: detId, anula_movimiento_id: '',
         observacion: (op.origen === 'IMPORTACION' ? 'Importación · ' : '') + (op.nombreMotivo || op.motivo) } });
     });
@@ -1727,9 +1727,9 @@
     /** Unidades de una línea: cajas × upc + paquetes × upp + unidades. null si no escribió nada. */
     const unidadesLinea = l => {
       const p = l.p;
-      const vals = [l.cajas, l.paquetes, l.unid];
+      const vals = [l.cajas, l.paquetes, l.unid, l.piezas], pz = Catalogo.piezas(est.ps.get(String(p.id)), p);
       if (vals.every(v => !txt(v))) return null;
-      return red(n0(l.cajas) * (n0(p.unidades_por_caja) || 1) + n0(l.paquetes) * (n0(p.unidades_por_paquete) || 1) + n0(l.unid), 3);
+      return red(n0(l.cajas) * (n0(p.unidades_por_caja) || 1) + n0(l.paquetes) * (n0(p.unidades_por_paquete) || 1) + n0(l.unid) + (pz ? n0(l.piezas) / pz : 0), 6);
     };
     const calcular = () => est.lineas.map(l => {
       const stockSistema = est.stock.get(String(l.p.id)) || 0;
@@ -1738,13 +1738,15 @@
       const costo = ps ? n0(ps.costo_promedio) : 0;
       let diferencia = 0, contada = null;
       if (u !== null) {
-        if (est.tipo === 'CONTEO') { contada = u; diferencia = red(u - stockSistema, 3); }
+        if (est.tipo === 'CONTEO') { contada = u; diferencia = red(u - stockSistema, 6); }
         else diferencia = l.signo === '-' ? -u : u;
+        if (Math.abs(diferencia) < 0.0005) diferencia = 0;
       }
       const partes = [];
       if (txt(l.cajas)) partes.push(fmt(n0(l.cajas)) + ' caja(s)');
       if (txt(l.paquetes)) partes.push(fmt(n0(l.paquetes)) + ' paq.');
       if (txt(l.unid)) partes.push(fmt(n0(l.unid)) + ' ' + textoUnid(l.p));
+      if (txt(l.piezas)) partes.push(fmt(n0(l.piezas)) + ' pieza(s)');
       return { p: l.p, l: l, u: u, stockSistema: stockSistema, contada: contada, diferencia: diferencia, costo: costo, obs: partes.length > 1 ? partes.join(' + ') : '' };
     });
 
@@ -1763,7 +1765,7 @@
             '<td class="num" data-sis></td>' +
             (conteo ? '' : '<td>' + lista('', [['+', '+ Entra'], ['-', '− Sale']], l.signo, ' data-campo="signo"') + '</td>') +
             '<td><div class="cant-pres">' + (upc > 1 ? ent('cajas', '0', esc(Catalogo.textoEmpaque('Caja', upc, p))) : '') + (upp > 1 ? ent('paquetes', '0', esc(Catalogo.textoEmpaque('Paquete', upp, p))) : '') +
-            ent('unid', '0', esc(textoUnid(p)).toLowerCase()) + '</div></td>' +
+            ent('unid', '0', esc(textoUnid(p)).toLowerCase()) + (Catalogo.piezas(ps, p) ? ent('piezas', '0', 'piezas sueltas') : '') + '</div></td>' +
             '<td class="num" data-dif></td><td class="num" data-val></td>' +
             '<td class="acc"><button type="button" class="btn btn-icono" data-quitar="' + i + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button></td></tr>';
         }).join('') + '</tbody></table></div>';
@@ -1774,9 +1776,10 @@
       calc.forEach((x, i) => {
         const tr = $('tr[data-i="' + i + '"]', f);
         if (!tr) return;
-        $('[data-sis]', tr).innerHTML = '<b>' + fmt(x.stockSistema) + '</b><span class="sub">' + esc(textoUnid(x.p)) + '</span>';
+        const pzT = v => Catalogo.textoPiezas(v, est.ps.get(String(x.p.id)), x.p) || fmt(v);   // Fase 12.5.1
+        $('[data-sis]', tr).innerHTML = '<b>' + pzT(x.stockSistema) + '</b><span class="sub">' + esc(textoUnid(x.p)) + '</span>';
         $('[data-dif]', tr).innerHTML = x.u === null ? '<span class="suave">—</span>' : '<b class="' + (x.diferencia > 0 ? 'txt-verde' : x.diferencia < 0 ? 'txt-rojo' : '') + '">' +
-          (x.diferencia > 0 ? '+' : '') + fmt(x.diferencia) + '</b><span class="sub">queda ' + fmt(red(x.stockSistema + x.diferencia, 3)) + '</span>';
+          (x.diferencia > 0 ? '+' : '') + pzT(x.diferencia) + '</b><span class="sub">queda ' + pzT(x.stockSistema + x.diferencia) + '</span>';
         $('[data-val]', tr).textContent = x.u !== null && x.costo > 0 && x.diferencia ? bs(red(x.diferencia * x.costo, 2)) : '—';
       });
       const mas = calc.reduce((s, x) => s + Math.max(x.diferencia, 0), 0), menos = calc.reduce((s, x) => s + Math.min(x.diferencia, 0), 0);
@@ -1792,7 +1795,7 @@
       // Escanear varias veces el mismo producto va sumando (útil para contar)
       if (l) { if (escaneado) { l[campoP] = n0(l[campoP]) + 1; App.aviso(p.nombre + ': +1 ' + NOMBRE_PRES[presentacion || 'UNIDAD'], 'ok', 2); } }
       else {
-        l = { p: p, cajas: '', paquetes: '', unid: '', signo: '-' };
+        l = { p: p, cajas: '', paquetes: '', unid: '', piezas: '', signo: '-' };
         if (est.tipo === 'CONTEO' && escaneado) l[campoP] = 1;
         est.lineas.push(l);
       }
@@ -1844,7 +1847,7 @@
         if (!calc.length) return mensaje(m, 'Agregue al menos un producto.');
         const sinDato = calc.find(x => x.u === null);
         if (sinDato) return mensaje(m, sinDato.p.nombre + ': escriba la cantidad' + (est.tipo === 'CONTEO' ? ' contada (0 si no hay ninguno).' : '.'));
-        const malo = est.lineas.find(l => [l.cajas, l.paquetes, l.unid].some(v => txt(v) && (num(v) === null || num(v) < 0)));
+        const malo = est.lineas.find(l => [l.cajas, l.paquetes, l.unid, l.piezas].some(v => txt(v) && (num(v) === null || num(v) < 0)));
         if (malo) return mensaje(m, malo.p.nombre + ': escriba solo números positivos.');
         if (est.tipo === 'CANTIDAD' && calc.some(x => !x.diferencia)) return mensaje(m, 'Hay productos con cantidad 0. Quítelos o escriba la cantidad.');
         if (!calc.some(x => x.diferencia)) return mensaje(m, 'No hay diferencias: el stock contado es igual al del sistema. No hace falta ajustar.');

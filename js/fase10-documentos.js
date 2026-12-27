@@ -219,7 +219,7 @@
       (anulado(d) ? '<div class="c b">*** ANULADA ***</div>' : '') + '<div class="sep"></div>' +
       fila('Cliente', esc(d.cliente_nombre || 'Cliente general')) + fila('Nota de venta', esc(d.venta_numero ? corto(d.venta_numero) : 'Sin nota')) + fila('Motivo', esc(motivos(d.motivo))) +
       '<div class="sep"></div>' + lineas.map(x => '<div>' + esc(x.descripcion || '') + '</div>' +
-        fila(fmt(x.cantidad_unidades) + ' x ' + bs(x.precio_unitario) + (x.reingresa_stock === 'SI' ? '' : ' (mal estado)'), bs(x.subtotal), 'chico')).join('') +
+        fila((x.presentacion === 'PIEZA' && n0(x.factor) > 0 ? fmt(x.cantidad) + ' pieza x ' + bs(n0(x.precio_unitario) * n0(x.factor)) : fmt(x.cantidad_unidades) + ' x ' + bs(x.precio_unitario)) + (x.reingresa_stock === 'SI' ? '' : ' (mal estado)'), bs(x.subtotal), 'chico')).join('') +
       '<div class="sep"></div>' + fila('TOTAL DEVUELTO', bs(d.total), 'b') +
       (n0(d.monto_deuda) ? fila('Descontado de la deuda', bs(d.monto_deuda)) : '') +
       (n0(d.monto_caja) ? fila('Entregado (' + esc(metodos(d.metodo_devolucion)) + ')', bs(d.monto_caja)) : '') +

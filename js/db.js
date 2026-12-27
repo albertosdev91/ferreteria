@@ -40,6 +40,11 @@
       return d.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
         d.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' });
     },
+    /** Stock con 6 decimales (hay piezas = 1/12 de docena); quita restos como 0,000004. */
+    stockLimpio(x) {
+      const a = Math.round(x * 1000) / 1000;
+      return Math.abs(x - a) < 0.00005 ? a : Math.round(x * 1e6) / 1e6;
+    },
     bs(n) {
       return 'Bs ' + (Number(n) || 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     },
@@ -406,7 +411,7 @@
         const pend = await L.salida();
         pend.filter(p => p.tabla === 'MOVIMIENTOS' && p.fila.sucursal_id === sucursalId && p.fila.producto_id === productoId)
           .forEach(p => { total += Number(p.fila.cantidad) || 0; });
-        return Math.round(total * 1000) / 1000;
+        return U.stockLimpio(total);
       },
 
       /** Borra la copia local (lo pendiente NO se borra). */
