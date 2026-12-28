@@ -186,7 +186,7 @@
       saldo = red(saldo + q, 3);
       if (q > 0) ent += q; else sal += -q;
       return [fechaCorta(m.fecha || m.creado_en)].concat(varias ? [al.nomSuc(m.sucursal_id)] : [], [{ t: TIPOS_MOV[m.tipo] || m.tipo, sub: m.documento_numero || '' },
-        q > 0 ? q : null, q < 0 ? -q : null, saldo, n0(m.costo_unitario) || null, nomU(m.creado_por), m.observacion || '']);
+        q > 0 ? q : null, q < 0 ? -q : null, saldo, (Catalogo.veCostos() && n0(m.costo_unitario)) || null, nomU(m.creado_por), m.observacion || '']);
     });
     const actual = red(al.sucs.reduce((s, x) => s + (st.get(x.id + '|' + F.producto) || 0), 0), 3);
     const avisos = [];
@@ -205,31 +205,43 @@
   //  PRODUCTOS SIN MOVIMIENTO
   // ============================================================
   const DIAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['180', '6 meses'], ['365', '1 año']];
+  /** Fase 12.5.11: cuentan ventas, traspasos que salen, compras y pedidos (hechos o recibidos por la sucursal). */
   async function repSinMovimiento(rep, al) {
     const n = Number(F.dias) || 90;
     const limite = sumarDias(hoy(), -n);
     const { c, filas } = await asignados(al);
-    const ultVenta = new Map(), ultIngreso = new Map();
+    const verCosto = Catalogo.veCostos();
+    const ult = new Map(), ultVenta = new Map(), ultIngreso = new Map();
+    const anotar = (suc, prod, f, t) => { const k = suc + '|' + prod, a = ult.get(k); if (f && (!a || f > a.f)) ult.set(k, { f: f, t: t }); };
+    const TIPO = { VENTA: 'Venta', TRASPASO_SALIDA: 'Traspaso enviado', COMPRA: 'Compra' };
     (await Datos.listar('MOVIMIENTOS', m => al.ids.has(String(m.sucursal_id)))).forEach(m => {
       const k = m.sucursal_id + '|' + m.producto_id, f = dia(m.fecha || m.creado_en);
+      if (TIPO[m.tipo]) anotar(m.sucursal_id, m.producto_id, f, TIPO[m.tipo]);
       if (m.tipo === 'VENTA' && f > (ultVenta.get(k) || '')) ultVenta.set(k, f);
       if (['COMPRA', 'INVENTARIO_INICIAL', 'TRASPASO_ENTRADA', 'SALDO_INICIAL'].indexOf(m.tipo) >= 0 && n0(m.cantidad) > 0 && f > (ultIngreso.get(k) || '')) ultIngreso.set(k, f);
     });
+    const pedidos = new Map((await Datos.listar('PEDIDOS', p => ['ANULADO', 'RECHAZADO'].indexOf(p.estado) < 0)).map(p => [String(p.id), p]));
+    (await Datos.listar('PEDIDOS_DETALLE', d => pedidos.has(String(d.pedido_id)))).forEach(d => {
+      const p = pedidos.get(String(d.pedido_id)), f = dia(p.fecha || p.creado_en);
+      anotar(p.sucursal_solicita_id, d.producto_id, f, 'Pedido hecho');
+      anotar(p.sucursal_atiende_id, d.producto_id, f, 'Pedido recibido');
+    });
     const dias = f => f ? Math.round((Date.parse(hoy() + 'T12:00:00') - Date.parse(f + 'T12:00:00')) / 86400000) : null;
-    const v = filas.filter(x => x.s > 0 && (ultVenta.get(x.ps.sucursal_id + '|' + x.p.id) || '') < limite).map(x => {
+    const v = filas.filter(x => x.s > 0).map(x => {
       const k = x.ps.sucursal_id + '|' + x.p.id;
-      return { x: x, venta: ultVenta.get(k) || '', ingreso: ultIngreso.get(k) || '', valor: x.s * n0(x.ps.costo_promedio) };
-    }).sort((a, b) => (a.venta || '0').localeCompare(b.venta || '0') || b.valor - a.valor);
+      return { x: x, ult: ult.get(k) || { f: '', t: '' }, venta: ultVenta.get(k) || '', ingreso: ultIngreso.get(k) || '', valor: verCosto ? x.s * n0(x.ps.costo_promedio) : 0 };
+    }).filter(o => o.ult.f < limite).sort((a, b) => (a.ult.f || '0').localeCompare(b.ult.f || '0') || b.valor - a.valor);
     const valor = red(v.reduce((s, o) => s + o.valor, 0), 2);
-    return { titulo: 'Productos sin movimiento', pdfTitulo: 'SIN MOVIMIENTO', sub: 'sin ventas en los últimos ' + n + ' días (desde el ' + fechaCorta(limite) + ')',
-      kpis: [{ t: 'Productos', v: v.length, tipo: 'num', clase: 'grande' }, { t: 'Unidades quietas', v: red(v.reduce((s, o) => s + o.x.s, 0), 3), tipo: 'num' },
-        { t: 'Dinero parado (al precio de adquisición)', v: valor, tipo: 'bs', clase: valor > 0 ? 'amarilla' : '' }, { t: 'Nunca se vendieron', v: v.filter(o => !o.venta).length, tipo: 'num' }],
-      avisos: [{ clase: 'msg-info', html: 'Productos <b>con stock</b> que no tuvieron ventas en el plazo elegido. Primero los que nunca se vendieron.' }],
-      secciones: [{ titulo: 'Productos (' + v.length + ')', cols: [{ t: 'Código', k: 'txt' }, { t: 'Producto', k: 'txt' }, { t: 'Sucursal', k: 'txt' }, { t: 'Stock', k: 'num' },
-        { t: 'Última venta', k: 'txt' }, { t: 'Días sin vender', k: 'txt' }, { t: 'Último ingreso', k: 'txt' }, { t: 'Valor al costo', k: 'bs' }],
-      filas: v.map(o => [o.x.p.codigo, { t: o.x.p.nombre, sub: [c.nombreMarca(o.x.p.marca_id), o.x.ps.ubicacion].filter(Boolean).join(' · ') }, al.nomSuc(o.x.ps.sucursal_id), o.x.s,
-        o.venta ? fechaCorta(o.venta) : 'Nunca', o.venta ? String(dias(o.venta)) : '—', o.ingreso ? fechaCorta(o.ingreso) : '—', red(o.valor, 2)]),
-      totales: ['TOTAL', v.length + ' producto(s)', null, red(v.reduce((s, o) => s + o.x.s, 0), 3), null, null, null, valor] }] };
+    const sinCosto = l => verCosto ? l : l.slice(0, -1);
+    return { titulo: 'Productos sin movimiento', pdfTitulo: 'SIN MOVIMIENTO', sub: 'sin ventas, traspasos, pedidos ni compras en los últimos ' + n + ' días (desde el ' + fechaCorta(limite) + ')',
+      kpis: [{ t: 'Productos', v: v.length, tipo: 'num', clase: 'grande' }, { t: 'Unidades quietas', v: red(v.reduce((s, o) => s + o.x.s, 0), 3), tipo: 'num' }]
+        .concat(verCosto ? [{ t: 'Dinero parado (al precio de adquisición)', v: valor, tipo: 'bs', clase: valor > 0 ? 'amarilla' : '' }] : [], [{ t: 'Nunca tuvieron movimiento', v: v.filter(o => !o.ult.f).length, tipo: 'num' }]),
+      avisos: [{ clase: 'msg-info', html: 'Productos <b>con stock</b> que en el plazo elegido no se vendieron, no salieron en traspasos, no se pidieron ni se compraron. Primero los que nunca se movieron.' }],
+      secciones: [{ titulo: 'Productos (' + v.length + ')', cols: sinCosto([{ t: 'Código', k: 'txt' }, { t: 'Producto', k: 'txt' }, { t: 'Sucursal', k: 'txt' }, { t: 'Stock', k: 'num' },
+        { t: 'Último movimiento', k: 'txt' }, { t: 'Días quieto', k: 'txt' }, { t: 'Última venta', k: 'txt' }, { t: 'Último ingreso', k: 'txt' }, { t: 'Valor al costo', k: 'bs' }]),
+      filas: v.map(o => sinCosto([o.x.p.codigo, { t: o.x.p.nombre, sub: [c.nombreMarca(o.x.p.marca_id), o.x.ps.ubicacion].filter(Boolean).join(' · ') }, al.nomSuc(o.x.ps.sucursal_id), o.x.s,
+        o.ult.f ? { t: fechaCorta(o.ult.f), sub: o.ult.t } : 'Nunca', o.ult.f ? String(dias(o.ult.f)) : '—', o.venta ? fechaCorta(o.venta) : 'Nunca', o.ingreso ? fechaCorta(o.ingreso) : '—', red(o.valor, 2)])),
+      totales: sinCosto(['TOTAL', v.length + ' producto(s)', null, red(v.reduce((s, o) => s + o.x.s, 0), 3), null, null, null, null, valor]) }] };
   }
 
   // ============================================================
@@ -490,8 +502,8 @@
       roles: GER, fn: repValor, filtros: ['empresa', 'sucursal', 'agrupar'], agrupar: [['SUCURSAL', 'Sucursal'], ['CATEGORIA', 'Categoría'], ['MARCA', 'Marca'], ['PRODUCTO', 'Producto']], agrDef: 'SUCURSAL' },
     { id: 'kardex', grupo: 'Inventario', t: 'Kardex de un producto', d: 'Todos los movimientos de un producto con su saldo: compras, ventas, ajustes, traspasos, devoluciones.',
       roles: INV, fn: repKardex, filtros: ['empresa', 'sucursal', 'producto', 'periodo'] },
-    { id: 'sin-movimiento', grupo: 'Inventario', t: 'Productos sin movimiento', d: 'Productos con stock que no se vendieron en los últimos 30, 60, 90 días…',
-      roles: INV, fn: repSinMovimiento, filtros: ['empresa', 'sucursal'], extras: [{ k: 'dias', t: 'Sin ventas en', ops: DIAS, def: '90' }] },
+    { id: 'sin-movimiento', grupo: 'Inventario', t: 'Productos sin movimiento', d: 'Productos con stock sin ventas, traspasos, pedidos ni compras en los últimos 30, 60, 90 días…',
+      roles: INV, fn: repSinMovimiento, filtros: ['empresa', 'sucursal'], extras: [{ k: 'dias', t: 'Sin movimiento en', ops: DIAS, def: '90' }] },
     { id: 'ajustes', grupo: 'Inventario', t: 'Ajustes y mermas', d: 'Ajustes por motivo, producto o sucursal, mermas y pérdidas en traspasos (al costo).',
       roles: INV, fn: repAjustes, filtros: ['empresa', 'sucursal', 'periodo', 'agrupar'], agrupar: [['MOTIVO', 'Motivo'], ['PRODUCTO', 'Producto'], ['SUCURSAL', 'Sucursal']].concat(AGR_TIEMPO), agrDef: 'MOTIVO' },
     { id: 'devoluciones', grupo: 'Inventario', t: 'Devoluciones', d: 'Por motivo o producto; lo que volvió al stock y lo que quedó en mal estado (al costo).',

@@ -181,6 +181,7 @@
     ancho: ['caja ancho', 'ancho'],
     alto: ['caja alto', 'alto'],
     prof: ['caja profundidad', 'caja prof', 'profundidad'],
+    peso: ['peso de la caja', 'peso caja', 'caja peso', 'peso'],
     descripcion: ['descripcion'],
     caracteristicas: ['caracteristicas'],
     ficha: ['ficha tecnica'],
@@ -248,7 +249,7 @@
   const TIPOS = {
     CATALOGO: { titulo: 'Catálogo general', icono: 'book', porSucursal: false,
       desc: 'Crear productos nuevos o actualizar los existentes (por su código). Marcas, categorías y usos nuevos se crean solos.',
-      campos: ['codigo', 'nombre', 'marca', 'categoria', 'usos', 'unidad', 'upp', 'upc', 'cbu', 'cbp', 'cbc', 'ancho', 'alto', 'prof', 'descripcion', 'caracteristicas', 'ficha', 'imagen', 'estado'] },
+      campos: ['codigo', 'nombre', 'marca', 'categoria', 'usos', 'unidad', 'upp', 'upc', 'cbu', 'cbp', 'cbc', 'ancho', 'alto', 'prof', 'descripcion', 'caracteristicas', 'ficha', 'imagen', 'estado', 'peso'] },
     ASIGNAR: { titulo: 'Asignar productos a la sucursal', icono: 'box', porSucursal: true,
       desc: 'Solo Código y Nombre: los productos del archivo que existen en el catálogo general se asignan a la sucursal.',
       campos: ['codigo', 'nombre', 'asignar', 'ubicacion', 'minimo', 'especial', 'costo', 'pu', 'pm', 'desde', 'pcu', 'pct'] },
@@ -347,7 +348,7 @@
     precio_unidad: 'P. unidad', precio_mayor: 'P. mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Total caja',
     nombre: 'Nombre', marca_id: 'Marca', categoria_id: 'Categoría', usos: 'Usos', unidad: 'Unidad', unidades_por_paquete: 'Unid. paquete',
     unidades_por_caja: 'Unid. caja', codigo_barras_unidad: 'Barras unidad', codigo_barras_paquete: 'Barras paquete', codigo_barras_caja: 'Barras caja',
-    caja_ancho_cm: 'Ancho', caja_alto_cm: 'Alto', caja_prof_cm: 'Profundidad', descripcion: 'Descripción', caracteristicas: 'Características',
+    caja_ancho_cm: 'Ancho', caja_alto_cm: 'Alto', caja_prof_cm: 'Profundidad', peso_caja_kg: 'Peso caja (kg)', descripcion: 'Descripción', caracteristicas: 'Características',
     ficha_tecnica_url: 'Ficha técnica', imagen_principal_url: 'Imagen', estado: 'Estado' };
   function cambiosDe(antes, d, mostrar) {
     const r = {}, textos = [];
@@ -477,7 +478,7 @@
         if (!unidades.has(unidad)) item.errores.push('La unidad «' + unidad + '» no existe (créela en Catálogo general → Unidades)');
         else d.unidad = unidad;
       }
-      [['upp', 'unidades_por_paquete', 3], ['upc', 'unidades_por_caja', 3], ['ancho', 'caja_ancho_cm', 2], ['alto', 'caja_alto_cm', 2], ['prof', 'caja_prof_cm', 2]].forEach(([campo, col, dec]) => {
+      [['upp', 'unidades_por_paquete', 3], ['upc', 'unidades_por_caja', 3], ['ancho', 'caja_ancho_cm', 2], ['alto', 'caja_alto_cm', 2], ['prof', 'caja_prof_cm', 2], ['peso', 'peso_caja_kg', 3]].forEach(([campo, col, dec]) => {
         const v = leerNum(fila.get(campo), NOMBRES[col], item.errores, { dec: dec, mayorCero: true });
         if (v !== undefined) d[col] = v;
       });
@@ -902,11 +903,11 @@
         { t: 'Unidad', w: 10 }, { t: 'Unid. por paquete', w: 10, tipo: 'num' }, { t: 'Unid. por caja', w: 10, tipo: 'num' },
         { t: 'Cód. barras unidad', w: 18 }, { t: 'Cód. barras paquete', w: 18 }, { t: 'Cód. barras caja', w: 18 },
         { t: 'Caja ancho (cm)', w: 10, tipo: 'num' }, { t: 'Caja alto (cm)', w: 10, tipo: 'num' }, { t: 'Caja profundidad (cm)', w: 12, tipo: 'num' },
-        { t: 'Descripción', w: 40 }, { t: 'Características', w: 50 }, { t: 'Ficha técnica', w: 30 }, { t: 'Imagen (ruta)', w: 32 }, { t: 'Estado', w: 10 }],
+        { t: 'Descripción', w: 40 }, { t: 'Características', w: 50 }, { t: 'Ficha técnica', w: 30 }, { t: 'Imagen (ruta)', w: 32 }, { t: 'Estado', w: 10 }, { t: 'Peso de la caja (kg)', w: 12, tipo: 'num' }],
         filas: lista2.map(p => [txt(p.codigo), txt(p.nombre), c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id),
           txt(p.usos).split(',').filter(Boolean).map(c.nombreUso).join(', '), txt(p.unidad), nx(p.unidades_por_paquete), nx(p.unidades_por_caja),
           txt(p.codigo_barras_unidad), txt(p.codigo_barras_paquete), txt(p.codigo_barras_caja), nx(p.caja_ancho_cm), nx(p.caja_alto_cm), nx(p.caja_prof_cm),
-          txt(p.descripcion), txt(p.caracteristicas), txt(p.ficha_tecnica_url), txt(p.imagen_principal_url), p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO']) };
+          txt(p.descripcion), txt(p.caracteristicas), txt(p.ficha_tecnica_url), txt(p.imagen_principal_url), p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO', nx(p.peso_caja_kg)]) };
       if (!lista2.length) hoja.filas = [['P00001', 'Martillo carpintero 16 oz', 'Truper', 'Herramientas › Martillos', 'Carpintería, Hogar', 'UNIDAD', '', 12, '7501206612345', '', '7501206699999', 40, 25, 30, 'Ejemplo: borre esta fila', '', '', '', 'ACTIVO']];
     } else if (tipoId === 'ASIGNAR') {
       const lista2 = c.productos.filter(p => activo(p) && !activo(ctx.ps.get(String(p.id)))).sort(porNombre);

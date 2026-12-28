@@ -95,6 +95,7 @@
           empresa_id: ses.empresa_id || '',
           sucursales: ses.sucursales || [],
           descuento_max_pct: ses.descuento_max_pct || 0,
+          ve_costo: ses.ve_costo,                    // Fase 12.5.11: true / false / undefined (servidor antiguo)
           dispositivo: ses.dispositivo,
           debe_cambiar_clave: !!ses.debe_cambiar_clave,
           token: r.token,
@@ -176,7 +177,7 @@
     async refrescarDesdeServidor(ses) {
       await Sesion.actualizar({
         nombre: ses.usuario.nombre, rol: ses.rol, empresa_id: ses.empresa_id || '',
-        sucursales: ses.sucursales || [], descuento_max_pct: ses.descuento_max_pct || 0,
+        sucursales: ses.sucursales || [], descuento_max_pct: ses.descuento_max_pct || 0, ve_costo: ses.ve_costo,
         dispositivo: ses.dispositivo, debe_cambiar_clave: !!ses.debe_cambiar_clave, sesion_vencida: false
       });
       if (ses.dispositivo && ses.dispositivo.codigo) await S.set('dispositivo_codigo', ses.dispositivo.codigo);

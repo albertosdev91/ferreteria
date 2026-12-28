@@ -174,6 +174,17 @@
         if (!sesion) sesion = (await Api.llamar('sesion', {}, u.token, { segundos: 30 })).sesion;   // servidor antiguo
         await Sesion.refrescarDesdeServidor(sesion);
         res.bajados = await L.guardarDelServidor(b.tablas, b.completo);
+        // Fase 12.5.11: si cambió su permiso para ver el precio de adquisición, se vuelven a bajar los productos de la sucursal (con o sin ese dato)
+        if (['VENDEDOR', 'CAJERO'].indexOf(sesion.rol) >= 0) {
+          const ve = sesion.ve_costo ? 'SI' : 'NO';
+          if (((await L.meta('ve_costo')) || 'NO') !== ve) {
+            if (!b.completo) {
+              const c = await Api.llamar('bajar', { desde: '', tablas: ['PRODUCTOS_SUCURSAL'] }, u.token, { segundos: 300, alReintentar: ocupado(2) });
+              await L.guardarDelServidor({ PRODUCTOS_SUCURSAL: c.tablas.PRODUCTOS_SUCURSAL || [] }, true);
+            }
+            await L.meta('ve_costo', ve);
+          }
+        }
         await L.meta('servidor_en', b.servidor_en);
         await L.meta('ultimo_sync_en', U.ahoraISO());
         res.segundos = Math.max(1, Math.round((Date.now() - t0) / 1000));

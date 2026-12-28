@@ -2145,7 +2145,7 @@
     const filas = (await Datos.listar('PRODUCTOS_SUCURSAL', x => ids.has(String(x.id))))
       .map(ps => ({ ps: ps, p: c.porId.get(String(ps.producto_id)) })).filter(x => x.p).sort((a, b) => porNombre(a.p, b.p));
     const stock = await Catalogo.stocks(sucId);
-    const costos = rol() !== 'VENDEDOR';
+    const costos = Catalogo.veCostos();
     const precio = v => n0(v) > 0 ? bs(v) : '<span class="suave">—</span>';
     lista2.innerHTML = '<div class="msg msg-aviso f6-filtro-revisar"><b>Precios por revisar: ' + filas.length + ' producto(s).</b> ' +
       'El precio de adquisición cambió con una compra. ' + (editaPrecios() && filas.length ? '<button type="button" class="btn btn-chico btn-azul" data-f6-revisar="abrir">Actualizar precios</button> ' : '') +

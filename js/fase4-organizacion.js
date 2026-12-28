@@ -946,6 +946,9 @@
       '<div class="campo todo" id="uCobraCampo"><label class="check"><input type="checkbox" id="uCobra"' + (x.puede_cobrar === 'SI' ? ' checked' : '') + (yo ? ' disabled' : '') + '>' +
         '<span><b>Puede cobrar sus ventas</b><small>Cobra al cliente, abre la caja si está cerrada y la venta descuenta stock al momento. ' +
         'Sus ventas quedan <b>por aprobar</b> para el administrador o el cajero. No cierra la caja ni cobra deudas.</small></span></label></div>' +
+      // Fase 12.5.11: permiso para ver el precio de adquisición
+      '<div class="campo todo" id="uCostoCampo"><label class="check"><input type="checkbox" id="uCosto"' + (yo ? ' disabled' : '') + '>' +
+        '<span><b>Puede ver el precio de adquisición</b><small id="uCostoAyuda"></small></span></label></div>' +
       // Fase 7.11: horario de trabajo (fuera de horario puede trabajar, pero el administrador recibe una alerta)
       '<div class="campo todo" id="uHorCampo"><label>Horario de trabajo</label>' + htmlHorario(x.horario, yo) +
         '<span class="ayuda">Si usa la app fuera de este horario, puede seguir trabajando pero el administrador recibe una alerta. Sin marcar = sin horario.</span></div>' +
@@ -976,6 +979,8 @@
     let marcadas = asignadas.slice();
     const leerMarcadas = () => { if ($$('input[name="uSuc"]', bloque).length) marcadas = $$('input[name="uSuc"]:checked', bloque).map(i => i.value); };
 
+    let costoTocado = false;
+    $('#uCosto', f).addEventListener('change', () => { costoTocado = true; });
     const pintarRol = () => {
       leerMarcadas();
       const rol = sRol.value;
@@ -984,6 +989,12 @@
         (rol !== AG ? ' Descuento máximo: ' + (Number(info.descuento_max_pct) || 0) + '%.' : '');
       if (sEmp) $('#uEmpCampo', f).classList.toggle('oculto', rol === AG);
       $('#uCobraCampo', f).classList.toggle('oculto', rol !== VEN);
+      const conPermiso = [VEN, CAJ, ALM].indexOf(rol) >= 0;
+      $('#uCostoCampo', f).classList.toggle('oculto', !conPermiso);
+      if (conPermiso && !costoTocado) $('#uCosto', f).checked = rol === x.rol && txt(x.ve_costo) ? x.ve_costo === 'SI' : rol === ALM;
+      $('#uCostoAyuda', f).textContent = rol === ALM
+        ? 'En Productos de la sucursal, la ficha del producto y el Excel. En compras y ajustes lo sigue viendo, porque él los registra.'
+        : 'En la ficha del producto (Buscar producto y stock). Nunca ve las ganancias de las ventas.';
       $('#uDescCampo', f).classList.toggle('oculto', rol === AG);
       $('#uHorCampo', f).classList.toggle('oculto', rol === AG);
       $('#uDescAyuda', f).textContent = 'Vacío = el de su rol (' + (Number(info.descuento_max_pct) || 0) + ' %). Si lo supera, la venta queda a revisar.';
@@ -1046,6 +1057,7 @@
       // Fase 7.7: vendedor que cobra y descuento máximo propio
       if (!yo) {
         d.puede_cobrar = rol === VEN && $('#uCobra', f).checked ? 'SI' : 'NO';
+        d.ve_costo = [VEN, CAJ, ALM].indexOf(rol) < 0 ? '' : $('#uCosto', f).checked ? 'SI' : 'NO';
         const dm = v('uDesc').replace(',', '.');
         if (dm && (!isFinite(Number(dm)) || Number(dm) < 0 || Number(dm) > 100)) return mensaje(f, 'El descuento máximo debe ser un número de 0 a 100 (o vacío para usar el del rol).');
         d.descuento_max_pct = rol === AG || !dm ? '' : Number(dm);

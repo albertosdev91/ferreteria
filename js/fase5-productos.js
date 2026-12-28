@@ -58,7 +58,11 @@
   const fmtNum = v => (v === '' || v == null ? '' : String(v));
   const rol = () => Sesion.actual.rol;
   const esAG = () => rol() === AG;
-  const veCostos = () => rol() !== VEN;
+  /** Fase 12.5.11: permiso por usuario. Vendedor y cajero: solo si se les dio. Almacén: sí, salvo que se le quite. */
+  const veCostos = () => {
+    const r = rol(), v = Sesion.actual.ve_costo;
+    return r === VEN || r === R.CAJ || r === 'CAJERO' ? v === true : r === ALM ? v !== false : true;
+  };
   const editaPrecios = () => rol() === AG || rol() === ADM;
   const manejaSucursal = () => [AG, ADM, ALM].indexOf(rol()) >= 0;
   const esEditor = () => rol() === 'EDITOR';                        // Fase 7.11: propone cambios (los aprueba un administrador)
@@ -616,7 +620,7 @@
   // El ADMINISTRADOR también entra al Catálogo general (agrega productos y modifica los de su empresa)
   (function () { const it = App.itemMenu('catalogo'); if (it && it.roles.indexOf(ADM) < 0) it.roles.push(ADM); })();
 
-  window.Catalogo = {
+  window.Catalogo = { veCostos: veCostos,
     cargar: cargar, porCodigo: porCodigo, buscar: buscar, stocks: stocks, ingresos: ingresos, diasNuevoStock: diasNuevoStock, factor: factor, textoStock: textoStock,
     opcionesPres: opcionesPres, textoEmpaque: textoEmpaque, plural: plural, ubicHtml: ubicHtml,   // Fase 12.5
     piezas: piezas, textoPiezas: textoPiezas, precioPieza: precioPieza, otrosPrecios: otrosPrecios, nombrePrecio: nombrePrecio,
@@ -875,6 +879,7 @@
       '<input class="entrada" id="pAlto" inputmode="decimal" placeholder="Alto" aria-label="Alto en cm" value="' + esc(fmtNum(p.caja_alto_cm)) + '">' +
       '<input class="entrada" id="pProf" inputmode="decimal" placeholder="Profundidad" aria-label="Profundidad en cm" value="' + esc(fmtNum(p.caja_prof_cm)) + '">' +
       '</div><span class="ayuda" id="pVol">Sirven para repartir el transporte por volumen en las compras.</span></div>' +
+      campoNum('pPeso', 'Peso de la caja (kg)', p.peso_caja_kg, { ph: 'Ej. 18,5', ayuda: 'Opcional, solo informativo.' }) +
 
       '<div class="seccion-form">Imágenes</div>' +
       '<div class="campo todo"><label for="pImg">Imagen principal</label><div class="img-fila principal">' +
@@ -1049,6 +1054,7 @@
       d.caja_ancho_cm = leerNumero(f, 'pAncho', 'el ancho de la caja', { mayorCero: true });
       d.caja_alto_cm = leerNumero(f, 'pAlto', 'el alto de la caja', { mayorCero: true });
       d.caja_prof_cm = leerNumero(f, 'pProf', 'la profundidad de la caja', { mayorCero: true });
+      d.peso_caja_kg = leerNumero(f, 'pPeso', 'el peso de la caja', { dec: 3, mayorCero: true });
       if (d.codigo_barras_paquete && !(n0(d.unidades_por_paquete) > 1)) return mensaje(f, 'Tiene código de barras del paquete: indique cuántas unidades trae el paquete (más de 1).');
       if (d.codigo_barras_caja && !(n0(d.unidades_por_caja) > 1)) return mensaje(f, 'Tiene código de barras de la caja: indique cuántas unidades trae la caja (más de 1).');
 
@@ -1624,8 +1630,8 @@
       (!precios ? '<div class="msg msg-info todo">Su rol puede ver los precios, pero no cambiarlos.</div>' : '') +
       (precios ? '<div class="todo calc-barra"><button type="button" class="btn btn-azul" id="sCalcular">' + icoX('calc') + 'Calcular precios</button>' +
         '<span class="ayuda">Calcula precio por unidad, por mayor y por caja cerrada a partir del precio de adquisición, con porcentajes o a mano.</span></div>' : '') +
-      campoNum('sCosto', 'Precio de adquisición (por ' + nomU1 + ')', ps.costo_promedio === '' || ps.costo_promedio == null ? '' : redondear(n0(ps.costo_promedio), 4),
-        { attrs: costoEditable ? '' : ' readonly', ayuda: 'Lo que cuesta UNA unidad. Con las compras (Fase 6) se recalcula solo (promedio ponderado).' }) +
+      (veCostos() ? campoNum('sCosto', 'Precio de adquisición (por ' + nomU1 + ')', ps.costo_promedio === '' || ps.costo_promedio == null ? '' : redondear(n0(ps.costo_promedio), 4),
+        { attrs: costoEditable ? '' : ' readonly', ayuda: 'Lo que cuesta UNA unidad. Con las compras (Fase 6) se recalcula solo (promedio ponderado).' }) : '<input type="hidden" id="sCosto" value="">') +
       campoNum('sPU', 'Precio por ' + nomU1, ps.precio_unidad, { attrs: dis, idAyuda: 'mPU', ayuda: '&nbsp;' }) +
       campoNum('sPM', 'Precio por mayor (por ' + nomU1 + ')', ps.precio_mayor, { attrs: dis, idAyuda: 'mPM', ayuda: '&nbsp;' }) +
       campoNum('sCM', 'Por mayor desde (unidades)', ps.cantidad_min_mayor, { attrs: dis, ph: 'Ej. 12', ayuda: 'Cantidad mínima para cobrar el precio por mayor.' }) +
@@ -2329,14 +2335,14 @@
             { t: 'Cód. barras unidad', w: 18 }, { t: 'Cód. barras paquete', w: 18 }, { t: 'Cód. barras caja', w: 18 },
             { t: 'Caja ancho (cm)', w: 10, tipo: 'num' }, { t: 'Caja alto (cm)', w: 10, tipo: 'num' }, { t: 'Caja profundidad (cm)', w: 12, tipo: 'num' },
             { t: 'Volumen caja (m³)', w: 12, tipo: 'num' }, { t: 'Descripción', w: 40 }, { t: 'Características', w: 50 }, { t: 'Ficha técnica', w: 30 },
-            { t: 'Imagen (ruta)', w: 32 }, { t: 'Estado', w: 10 }],
+            { t: 'Imagen (ruta)', w: 32 }, { t: 'Estado', w: 10 }, { t: 'Peso de la caja (kg)', w: 12, tipo: 'num' }],
           filas: lista2.map(p => {
             const vol = n0(p.caja_ancho_cm) * n0(p.caja_alto_cm) * n0(p.caja_prof_cm) / 1e6;
             return [txt(p.codigo), txt(p.nombre), c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id), usosDe(p).map(c.nombreUso).join(', '),
               txt(p.unidad), numX(p.unidades_por_paquete), numX(p.unidades_por_caja),
               txt(p.codigo_barras_unidad), txt(p.codigo_barras_paquete), txt(p.codigo_barras_caja),
               numX(p.caja_ancho_cm), numX(p.caja_alto_cm), numX(p.caja_prof_cm), vol ? redondear(vol, 6) : '',
-              txt(p.descripcion), txt(p.caracteristicas), txt(p.ficha_tecnica_url), txt(p.imagen_principal_url), p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO'];
+              txt(p.descripcion), txt(p.caracteristicas), txt(p.ficha_tecnica_url), txt(p.imagen_principal_url), p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO', numX(p.peso_caja_kg)];
           })
         }]);
         App.aviso('Excel descargado: ' + lista2.length + ' producto(s)', 'ok');
@@ -2964,6 +2970,7 @@
       (upp ? '<div class="dato"><span>Paquete</span><b>' + fmt(upp) + ' ' + esc(p.unidad || 'u') + '</b></div>' : '') +
       (upc ? '<div class="dato"><span>Caja</span><b>' + fmt(upc) + ' ' + esc(p.unidad || 'u') + '</b></div>' : '') +
       (vol ? '<div class="dato"><span>Medidas caja</span><b>' + fmt(p.caja_ancho_cm) + '×' + fmt(p.caja_alto_cm) + '×' + fmt(p.caja_prof_cm) + ' cm (' + fmt(vol, 4) + ' m³)</b></div>' : '') +
+      (n0(p.peso_caja_kg) ? '<div class="dato"><span>Peso de la caja</span><b>' + fmt(p.peso_caja_kg, 3) + ' kg</b></div>' : '') +
       '</div></div>' +
       (txt(p.descripcion) ? '<p class="ficha-desc">' + esc(p.descripcion) + '</p>' : '') +
       (txt(p.caracteristicas) ? '<div class="tarjeta" style="margin-top:14px"><h3>' + icoX('etiqueta') + 'Características</h3>' + caracteristicasHtml(p.caracteristicas) + '</div>' : '') +

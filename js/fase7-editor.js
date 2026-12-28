@@ -43,7 +43,7 @@
     codigo: 'Código interno', nombre: 'Nombre', unidad: 'Unidad', marca_id: 'Marca', categoria_id: 'Categoría', usos: 'Usos / profesiones',
     codigo_barras_unidad: 'Cód. barras unidad', codigo_barras_paquete: 'Cód. barras paquete', codigo_barras_caja: 'Cód. barras caja',
     unidades_por_paquete: 'Unidades por paquete', unidades_por_caja: 'Unidades por caja', caja_ancho_cm: 'Caja ancho (cm)', caja_alto_cm: 'Caja alto (cm)',
-    caja_prof_cm: 'Caja profundidad (cm)', descripcion: 'Descripción', caracteristicas: 'Características', ficha_tecnica_url: 'Ficha técnica',
+    caja_prof_cm: 'Caja profundidad (cm)', peso_caja_kg: 'Peso de la caja (kg)', descripcion: 'Descripción', caracteristicas: 'Características', ficha_tecnica_url: 'Ficha técnica',
     imagen_principal_url: 'Imagen principal', estado: 'Estado'
   };
   const ACCION = { CREAR: 'Producto nuevo', EDITAR: 'Modificar', ESTADO: 'Activar / desactivar' };
@@ -220,7 +220,7 @@
   const igual = (a, b) => vacio(a).trim() === vacio(b).trim();
   // Campos de la ficha (tarjeta del producto). Los textos largos van solo en el detalle.
   const FICHA = ['codigo', 'unidad', 'categoria_id', 'usos', 'codigo_barras_unidad', 'codigo_barras_paquete', 'codigo_barras_caja',
-    'unidades_por_paquete', 'unidades_por_caja', 'caja_ancho_cm', 'caja_alto_cm', 'caja_prof_cm', 'estado'];
+    'unidades_por_paquete', 'unidades_por_caja', 'caja_ancho_cm', 'caja_alto_cm', 'caja_prof_cm', 'peso_caja_kg', 'estado'];
   const LARGOS = ['nombre', 'descripcion', 'caracteristicas'];   // se resaltan palabra por palabra
 
   /** Diferencia palabra por palabra: devuelve [htmlAntes, htmlDespues] con <del> / <ins>. */

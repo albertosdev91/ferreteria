@@ -98,7 +98,7 @@
   const POR_APROBAR = 'POR_APROBAR';
   const porAprobar = x => !!x && x.estado !== 'ANULADO' && x.aprobacion === POR_APROBAR;
   /** Aprueban: administradores; el cajero solo si no hay descuento a revisar. */
-  const puedeAprobar = v => esAdmin() || (esCajero() && v.descuento_revisar !== 'SI');
+  const puedeAprobar = v => esAdmin() || (esCajero() && v.descuento_revisar !== 'SI' && v.credito_autorizado_por !== 'SIN_AUTORIZAR');
   const POR_COBRAR = 'POR_COBRAR';
   const porCobrar = x => !!x && x.estado === POR_COBRAR;
   const anulado = x => !!x && x.estado === 'ANULADO';
@@ -108,6 +108,7 @@
   const ordenSuc = (a, b) => (b.es_central === 'SI') - (a.es_central === 'SI') || porNombre(a, b);
   // ---------- Fase 7.4: cuenta semanal (semana de lunes a domingo; las ventas vencen el sábado) ----------
   const esSemanal = c => !!c && c.cuenta_semanal === 'SI';
+  const soloContado = c => !!c && c.solo_contado === 'SI';   // Fase 12.5.11
   const lunesDe = iso => { const f = String(iso || hoy()).slice(0, 10); const d = new Date(f + 'T12:00:00'); return sumarDias(f, -((d.getDay() + 6) % 7)); };
   const sabadoDe = iso => sumarDias(lunesDe(iso), 5);
   const dm = iso => String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7);
@@ -640,6 +641,7 @@
           (deuda > 0 ? ' · Debe <b class="' + (lim > 0 && deuda > lim ? 'txt-rojo' : '') + '">' + bs(deuda) + '</b>' : '') + (lim > 0 ? ' · Límite ' + bs(lim) : '') +
           (await (async () => { const dv = await deudaVencida(est.cliente.id); return dv ? '<div class="msg msg-error" style="margin:6px 0 0">⚠ <b>Deuda vencida: ' + bs(dv.monto) + '</b> (' + dv.n +
             ' venta(s), la más antigua venció hace ' + dv.dias + ' día(s)). Cobre antes de seguir vendiendo a crédito.</div>' : ''; })()) +
+          (soloContado(est.cliente) ? '<br><span class="etiqueta roja">Solo al contado</span> Para venderle a crédito debe autorizar un administrador.' : '') +
           (esSemanal(est.cliente) ? '<br><span class="etiqueta naranja">Cuenta semanal</span> ' + (esCot ? 'Al venderle, la nota se carga a su deuda de la semana.'
             : 'Esta nota se guarda <b>a crédito</b> en su cuenta (no pasa por caja) y vence el <b>sábado ' + dm(sabadoDe(hoy())) + '</b>.') : '');
       } else {
@@ -1128,6 +1130,7 @@
         cliente_id: cli.cliente ? cli.cliente.id : '', cliente_nombre: cli.nombre, cliente_nit: cli.nit, fecha: fecha, tipo_venta: cobro.tipo,
         fecha_vencimiento: cobro.tipo === 'CREDITO' ? cobro.vence : '', subtotal: t.sub, descuento_monto: t.desc, descuento_pct: t.pct, total: t.total,
         pagado_inicial: cobro.pagado, cotizacion_id: modo === 'CONVERTIR' ? base.id : '', comentario: textos.comentario, observacion: textos.observacion, estado: 'ACTIVO',
+        credito_permiso: cobro.credito.credito_permiso, credito_autorizado_por: cobro.credito.credito_autorizado_por,
         descuento_tipo: t.tipoDesc, descuento_revisar: t.excede ? 'SI' : 'NO', aprobacion: rol() === VEN || t.excede ? POR_APROBAR : '' } }];
       est.lineas.forEach((l, i) => {
         const k = t.calc[i];
@@ -1239,6 +1242,36 @@
   // ============================================================
   //  COBRO: contado (pago mixto) o crédito (con pago inicial opcional)
   // ============================================================
+  /** Fase 12.5.11: un administrador autoriza, en este mismo equipo, una venta a crédito a un cliente "solo al contado". → { permiso, usuario_id } o null */
+  function pedirAutorizacion(cliente, total) {
+    return new Promise(listo => {
+      if (!navigator.onLine || !Sesion.actual.token) {
+        App.aviso('Para autorizar el crédito se necesita internet. Cobre al contado o intente más tarde.', 'error', 8);
+        return listo(null);
+      }
+      App.modal({
+        titulo: 'Autorizar venta a crédito', cerrable: false,
+        html: '<div class="msg msg-aviso"><b>' + esc(cliente.razon_social) + '</b> solo paga al contado. Para venderle a crédito <b>' + bs(total) + '</b>, un administrador escribe aquí su usuario y su clave.</div>' +
+          '<div class="form-2">' + campo('auUsuario', 'Usuario del administrador', '', { req: true, attrs: ' maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false"' }) +
+          campo('auClave', 'Clave', '', { req: true, tipo: 'password', attrs: ' maxlength="80" autocomplete="new-password"' }) + '</div>' +
+          '<p class="nota">La clave no se guarda en este equipo. La autorización vale solo para esta venta y queda registrada.</p><div class="f-msg"></div>',
+        botones: [{ t: 'Cancelar', accion: () => listo(null) }, { t: 'Autorizar', clase: 'btn-principal', accion: async m => {
+          const usuario = txt($('#auUsuario', m).value), clave = $('#auClave', m).value;
+          if (!usuario || !clave) return mensaje(m, 'Escriba el usuario y la clave del administrador.');
+          try {
+            const r = await Api.llamar('autorizarCredito', { usuario: usuario, clave: clave, cliente_id: cliente.id, total: total }, Sesion.actual.token, { segundos: 60 });
+            App.aviso('Crédito autorizado por ' + r.nombre, 'ok');
+            listo({ permiso: r.permiso, usuario_id: r.usuario_id });
+            return true;
+          } catch (e) {
+            $('#auClave', m).value = '';
+            return mensaje(m, e.codigo === 'ACCION' ? 'Falta actualizar el Apps Script (versión 2.31.0) para autorizar créditos.' : (e.message || String(e)));
+          }
+        } }]
+      });
+    });
+  }
+
   async function formCobro(op) {
     const metodos = await metodosPago();
     const caja = await cajaAbierta(op.suc.id);
@@ -1255,7 +1288,9 @@
           '<div class="checks dos"><label class="check"><input type="radio" name="cbTipo" value="CONTADO" checked><span><b>Contado</b><small>Paga todo ahora. Puede combinar efectivo, QR, transferencia y tarjeta.</small></span></label>' +
           '<label class="check' + (op.cliente ? '' : ' deshabilitado') + '"><input type="radio" name="cbTipo" value="CREDITO"' + (op.cliente ? '' : ' disabled') + '><span><b>Crédito</b><small>' +
           (op.cliente ? 'Queda como deuda de ' + esc(op.cliente.razon_social) + (deuda > 0 ? ' (ya debe ' + bs(deuda) + ')' : '') + '.' : 'Para vender a crédito elija un cliente registrado.') + '</small></span></label></div>' +
-          '<div id="cbCredito" class="oculto">' + (vencida ? '<div class="msg msg-error">⚠ <b>El cliente tiene deuda vencida: ' + bs(vencida.monto) + '</b> (hace ' + vencida.dias + ' día(s)). Se puede vender igual.</div>' : '') + '<div class="form-2">' + campo('cbVence', 'Vence el', sumarDias(hoy(), diasCred), { tipo: 'date', ayuda: 'Plazo: ' + diasCred + ' día(s).' }) + '</div><div id="cbLimite"></div></div>' +
+          '<div id="cbCredito" class="oculto">' + (soloContado(op.cliente) ? '<div class="msg msg-aviso"><b>Este cliente solo paga al contado.</b> ' +
+            (esAdmin() ? 'Usted es administrador: puede darle crédito en esta venta.' : 'Al guardar a crédito se pedirá la autorización de un administrador.') + '</div>' : '') +
+          (vencida ? '<div class="msg msg-error">⚠ <b>El cliente tiene deuda vencida: ' + bs(vencida.monto) + '</b> (hace ' + vencida.dias + ' día(s)). Se puede vender igual.</div>' : '') + '<div class="form-2">' + campo('cbVence', 'Vence el', sumarDias(hoy(), diasCred), { tipo: 'date', ayuda: 'Plazo: ' + diasCred + ' día(s).' }) + '</div><div id="cbLimite"></div></div>' +
           '<h3 class="sub-titulo" id="cbTit">Pagos</h3><div id="cbPagos"></div>' +
           '<button type="button" class="btn btn-chico btn-borde" id="cbMas">' + ic('mas') + '<span>Otro método (pago mixto)</span></button>' +
           '<div class="form-2 cb-recibido" id="cbRecCampo">' + campoNum('cbRecibido', 'Efectivo recibido (para calcular el cambio)', '', { idAyuda: 'cbCambio', ayuda: '&nbsp;' }) + '</div>' +
@@ -1357,7 +1392,12 @@
             cajaUsar = await abrirCaja(op.suc);
             if (!cajaUsar) return mensaje(m, 'Para registrar el pago hay que abrir la caja de la sucursal.');
           }
-          listo({ tipo: tipo, pagos: pagos.map(p => ({ metodo: p.metodo, monto: red(n0(p.monto), 2), referencia: txt(p.ref) })), pagado: s, vence: vence,
+          let aut = null;
+          if (tipo === 'CREDITO' && soloContado(op.cliente)) {
+            aut = esAdmin() ? { permiso: '', usuario_id: Sesion.actual.usuario_id } : await pedirAutorizacion(op.cliente, op.total);
+            if (!aut) return mensaje(m, 'Sin autorización no se puede guardar a crédito. Elija Contado o pida la autorización.');
+          }
+          listo({ credito: { credito_permiso: aut ? aut.permiso : '', credito_autorizado_por: aut ? aut.usuario_id : '' }, tipo: tipo, pagos: pagos.map(p => ({ metodo: p.metodo, monto: red(n0(p.monto), 2), referencia: txt(p.ref) })), pagado: s, vence: vence,
             caja: cajaUsar, cambio: rec !== null && ef > 0 ? red(rec - ef, 2) : 0, archivo: ($('#cbComp', m).files || [])[0] || null });
           return true;
         } catch (e) { return mensaje(m, e.message || String(e)); }
@@ -1438,6 +1478,8 @@
       (!esCot && porAprobar(doc) ? '<div class="msg msg-aviso"><b>Por aprobar.</b> ' + (doc.cobrado_por || doc.creado_por ? 'La cobró <b>' + esc(d.nomUsu(doc.cobrado_por || doc.creado_por)) + '</b>. ' : '') +
         (doc.descuento_revisar === 'SI' ? '<b class="txt-rojo">Descuento a revisar: ' + fmt(n0(doc.descuento_pct), 2) + ' % (' + bs(doc.descuento_monto) + ')</b>, mayor al máximo de quien la hizo. ' : '') +
         (puedeAprobar(doc) ? 'Revise y apruébela, o anúlela si algo está mal.' : doc.descuento_revisar === 'SI' && esCajero() ? 'La aprueba un administrador.' : 'Un administrador la revisará.') + '</div>' : '') +
+      (!esCot && doc.credito_autorizado_por === 'SIN_AUTORIZAR' && !anulado(doc) ? '<div class="msg msg-error"><b>Crédito sin autorización:</b> el cliente solo paga al contado. La aprueba un administrador.</div>'
+        : !esCot && doc.credito_autorizado_por ? '<p class="nota">Crédito autorizado por <b>' + esc(d.nomUsu(doc.credito_autorizado_por)) + '</b> (cliente solo al contado).</p>' : '') +
       (!esCot && doc.aprobacion === 'APROBADA' ? '<p class="nota">Aprobada por <b>' + esc(d.nomUsu(doc.aprobado_por)) + '</b>' + (doc.aprobado_en ? ' el ' + esc(U.fechaCorta(doc.aprobado_en)) : '') + '.</p>' : '') +
       (!esCot && doc.vencimiento_original ? '<p class="nota"><span class="etiqueta naranja">Plazo ampliado</span> Vencía el ' + fechaCorta(doc.vencimiento_original) +
         (doc.plazo_motivo ? ' · ' + esc(doc.plazo_motivo) : '') + '.</p>' : '') +
@@ -1544,6 +1586,7 @@
     const cajaId = cobro.caja ? cobro.caja.id : '';
     const regs = [{ tabla: 'VENTAS', fila: { id: v.id, estado: 'ACTIVO', tipo_venta: cobro.tipo, caja_id: cajaId,
       fecha_vencimiento: cobro.tipo === 'CREDITO' ? cobro.vence : '', pagado_inicial: cobro.pagado, cobrado_por: Sesion.actual.usuario_id, cobrado_en: fecha,
+      credito_permiso: cobro.credito.credito_permiso, credito_autorizado_por: cobro.credito.credito_autorizado_por,
       aprobacion: rol() === VEN || v.descuento_revisar === 'SI' ? POR_APROBAR : '' } }];
     det.forEach(x => {
       const und = n0(x.cantidad_unidades);
@@ -2117,7 +2160,6 @@
       '<div class="datos"><div><span>Cliente:</span><b>' + esc(doc.cliente_nombre || 'Cliente general') + '</b></div>' +
       '<div><span>NIT / CI:</span><b>' + esc(doc.cliente_nit || '—') + '</b></div>' +
       (cli.telefono ? '<div><span>Teléfono:</span><b>' + esc(cli.telefono) + '</b></div>' : '') +
-      (cli.direccion ? '<div><span>Dirección:</span><b>' + esc(cli.direccion) + '</b></div>' : '') +
       '<div><span>Atendido por:</span><b>' + esc(d.vendedor || '') + '</b></div></div>' +
       '<table><thead><tr><th class="n">#</th>' + (conImg ? '<th></th>' : '') + '<th>Código</th><th>Descripción</th><th class="num">Cant.</th><th>Unidad</th>' +
       '<th class="num">P. unitario</th><th class="num">Subtotal</th></tr></thead><tbody>' + filas + '</tbody></table>' +
@@ -2198,7 +2240,7 @@
               '<td class="num">' + (lim ? bs(lim) : '—') + '</td><td class="num">' + (n0(x.plazo_pago_dias) ? fmt(x.plazo_pago_dias) + ' días' : '—') + '</td>' +
               '<td class="num">' + (dd > 0 ? '<b class="' + (vv > 0 || (lim && dd > lim) ? 'txt-rojo' : 'txt-amarillo') + '">' + bs(dd) + '</b>' + (vv > 0 ? '<span class="sub txt-rojo">vencido ' + bs(vv) + '</span>' : '') : '<span class="suave">—</span>') + '</td>' +
               '<td>' + (x.estado === 'INACTIVO' ? '<span class="etiqueta roja">Inactivo</span>' : '<span class="etiqueta verde">Activo</span>') +
-                (esSemanal(x) ? ' <span class="etiqueta naranja">Cuenta semanal</span>' : '') + '</td>' +
+                (esSemanal(x) ? ' <span class="etiqueta naranja">Cuenta semanal</span>' : '') + (soloContado(x) ? ' <span class="etiqueta roja">Solo al contado</span>' : '') + '</td>' +
               '<td class="acc"><div class="acciones-fila">' + (dd > 0 && puedeCobrar() ? '<button class="btn btn-chico btn-azul" data-acc="cobrar" data-id="' + esc(x.id) + '">Cobrar</button>' : '') +
               (puedeEditarCliente(x, a) ? '<button class="btn btn-chico btn-borde" data-acc="editar" data-id="' + esc(x.id) + '">Editar</button>' : '') + '</div></td></tr>';
           }).join('') + '</tbody></table></div>' +
@@ -2259,7 +2301,9 @@
           campo('kNit', 'NIT / CI', nuevo ? (pre.nit || '') : cl.nit_ci, { attrs: ' maxlength="20" autocomplete="off"' }) +
           campo('kTel', 'Teléfono / celular', cl.telefono, { tipo: 'tel', attrs: ' maxlength="30"' }) +
           campo('kEmail', 'Correo', cl.email, { tipo: 'email', attrs: ' maxlength="80"' }) +
-          campo('kDir', 'Dirección', cl.direccion, { attrs: ' maxlength="150"' }) +
+          campo('kDir', 'Dirección', cl.direccion, { attrs: ' maxlength="150"', ayuda: 'Dato interno: no sale en la cotización ni en la nota de venta.' }) +
+          campo('kResp', 'Nombre del responsable', cl.responsable_nombre, { attrs: ' maxlength="100" autocomplete="off"', ayuda: 'Opcional. Con quién se trata en esa empresa.' }) +
+          campo('kRespTel', 'Teléfono del responsable', cl.responsable_telefono, { tipo: 'tel', attrs: ' maxlength="30"' }) +
           campoLista('kSuc', 'Sucursal del cliente', sucOpts.length ? sucOpts : [['', '—']], sucIni, { ayuda: 'Todos los usuarios de la empresa ven al cliente; se muestra a qué sucursal pertenece.' +
             (esAdmin() ? '' : ' Solo puede elegir sus sucursales.') }) +
           '<div class="seccion-form">Crédito</div>' +
@@ -2268,6 +2312,8 @@
           '<div class="campo todo"><label class="check"><input type="checkbox" id="kSem"' + (esSemanal(cl) ? ' checked' : '') + (esAdmin() ? '' : ' disabled') + '>' +
           '<span><b>Cuenta semanal</b><small>Para un cliente que retira mercadería y paga por semana (ej. un revendedor). Sus ventas se guardan directo a crédito ' +
           '(sin pasar por caja, también las del vendedor), vencen el sábado y se ven por semana (lunes a domingo).' + (esAdmin() ? '' : ' Solo un administrador lo cambia.') + '</small></span></label></div>' +
+          '<div class="campo todo"><label class="check"><input type="checkbox" id="kSolo"' + (soloContado(cl) ? ' checked' : '') + (esAdmin() ? '' : ' disabled') + '>' +
+          '<span><b>Solo paga al contado</b><small>Si alguien quiere venderle a crédito, la app pide que un administrador lo autorice.' + (esAdmin() ? '' : ' Solo un administrador lo cambia.') + '</small></span></label></div>' +
           (nuevo ? '' : campoLista('kEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo']], cl.estado || 'ACTIVO')) +
           '</div><div class="f-msg"></div>',
         botones: [{ t: 'Cancelar', accion: () => listo(null) }, { t: 'Guardar', clase: 'btn-principal', accion: async m => {
@@ -2281,7 +2327,12 @@
             if (nit && otros.some(x => txt(x.nit_ci) === nit) && !(await App.confirmar('NIT / CI repetido', 'Otro cliente tiene el NIT/CI ' + nit + '. ¿Guardar igual?', 'Guardar'))) return false;
             const fila = { razon_social: razon, nit_ci: nit, telefono: txt($('#kTel', m).value), email: txt($('#kEmail', m).value), direccion: txt($('#kDir', m).value),
               limite_credito: leerNumero(m, 'kLim', 'el límite de crédito'), plazo_pago_dias: leerNumero(m, 'kPlazo', 'el plazo', { dec: 0 }) };
-            if (esAdmin()) fila.cuenta_semanal = $('#kSem', m).checked ? 'SI' : 'NO';
+            fila.responsable_nombre = txt($('#kResp', m).value); fila.responsable_telefono = txt($('#kRespTel', m).value);
+            if (esAdmin()) {
+              fila.cuenta_semanal = $('#kSem', m).checked ? 'SI' : 'NO';
+              fila.solo_contado = $('#kSolo', m).checked ? 'SI' : 'NO';
+              if (fila.solo_contado === 'SI' && fila.cuenta_semanal === 'SI') return mensaje(m, 'La cuenta semanal es a crédito: elija «Cuenta semanal» o «Solo paga al contado», no los dos.');
+            }
             fila.sucursal_id = $('#kSuc', m).value;
             if (nuevo && !fila.sucursal_id) return mensaje(m, 'Elija la sucursal del cliente.');
             if (fila.sucursal_id && !todasSucs.some(x => mismo(x.id, fila.sucursal_id) && mismo(x.empresa_id, nuevo ? empDestino : cl.empresa_id))) return mensaje(m, 'La sucursal debe ser de la empresa del cliente.');
@@ -2318,7 +2369,9 @@
     const html = '<div class="rejilla" style="margin-bottom:12px"><div class="tarjeta">' +
       '<div class="dato"><span>NIT / CI</span><b>' + esc(cl.nit_ci || '—') + '</b></div><div class="dato"><span>Teléfono</span><b>' + esc(cl.telefono || '—') + '</b></div>' +
       '<div class="dato"><span>Sucursal</span><b>' + esc(sucCl ? sucCl.nombre : 'Sin sucursal (toda la empresa)') + '</b></div>' +
-      '<div class="dato"><span>Correo</span><b>' + esc(cl.email || '—') + '</b></div><div class="dato"><span>Dirección</span><b>' + esc(cl.direccion || '—') + '</b></div></div>' +
+      '<div class="dato"><span>Correo</span><b>' + esc(cl.email || '—') + '</b></div><div class="dato"><span>Dirección</span><b>' + esc(cl.direccion || '—') + '</b></div>' +
+      '<div class="dato"><span>Responsable</span><b>' + esc([cl.responsable_nombre, cl.responsable_telefono].filter(Boolean).join(' · ') || '—') + '</b></div>' +
+      (soloContado(cl) ? '<div class="dato"><span>Forma de pago</span><b><span class="etiqueta roja">Solo al contado</span></b></div>' : '') + '</div>' +
       '<div class="tarjeta"><div class="dato"><span>Compras (vigentes)</span><b>' + vig.length + ' · ' + bs(comprado) + '</b></div>' +
       '<div class="dato"><span>Deuda</span><b class="' + (deuda > 0 ? 'txt-rojo' : 'txt-verde') + '">' + bs(deuda) + '</b></div>' +
       (vencido > 0 ? '<div class="dato"><span>Vencido</span><b class="txt-rojo">' + bs(vencido) + '</b></div>' : '') +

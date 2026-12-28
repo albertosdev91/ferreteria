@@ -239,7 +239,7 @@
           lineas: ['N.º ' + numCorto, 'Fecha: ' + fechaCorta(doc.fecha)].concat(esCot && doc.fecha_vencimiento ? ['Válida hasta: ' + fechaCorta(doc.fecha_vencimiento)] : []) });
         if (u.anulado(doc)) M.anulado(H, 'DOCUMENTO ANULADO');
         M.datos(H, [['Cliente', doc.cliente_nombre || 'Cliente general'], ['NIT / CI', doc.cliente_nit || '—']]
-          .concat(cli.telefono ? [['Teléfono', cli.telefono]] : []).concat(cli.direccion ? [['Dirección', cli.direccion]] : [])
+          .concat(cli.telefono ? [['Teléfono', cli.telefono]] : [])
           .concat([['Atendido por', d.vendedor || '']]));
         // Imágenes de los productos (opcional)
         const imgs = new Map();
