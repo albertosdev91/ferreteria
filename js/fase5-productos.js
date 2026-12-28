@@ -236,10 +236,10 @@
   const NOMBRE_PRES = { UNIDAD: 'unidad', PAQUETE: 'paquete', CAJA: 'caja', PIEZA: 'pieza' };
 
   /** Nombre de la unidad en plural: 288 → "unidades", "docenas", "pares"… */
-  const PLURAL = { DOC: 'docenas', UNIDAD: 'unidades', UND: 'unidades', UNI: 'unidades', U: 'unidades', DOCENA: 'docenas', PAR: 'pares', ROLLO: 'rollos', KILO: 'kilos', KIT: 'kits',
+  const PLURAL = { UNIDAD: 'unidades', UND: 'unidades', UNI: 'unidades', U: 'unidades', DOCENA: 'docenas', PAR: 'pares', ROLLO: 'rollos', KILO: 'kilos', KIT: 'kits',
     SET: 'sets', BOTE: 'botes', COMBO: 'combos', PAQUETE: 'paquetes', CAJA: 'cajas', PIEZA: 'piezas', METRO: 'metros', BOLSA: 'bolsas', JUEGO: 'juegos' };
-  const plural = p => { const u = txt(p && p.unidad); return !u ? 'unidades' : PLURAL[u.toUpperCase()] || u.toLowerCase(); };
-  const singular = p => { const u = txt(p && p.unidad); return !u ? 'unidad' : u.toUpperCase() === 'DOC' ? 'docena' : u.toLowerCase(); };
+  const plural = p => { const u = txt(p && p.unidad); return !u ? 'unidades' : PLURAL[u.toUpperCase()] || u; };   // Fase 12.5.3: las demás, tal como están en el catálogo (ej. DOC)
+  const singular = p => txt(p && p.unidad) || 'unidad';
   /** Fase 12.5: "Caja (contiene 288 unidades)". */
   const textoEmpaque = (nombre, n, p) => nombre + ' (contiene ' + fmt(n) + ' ' + plural(p) + ')';
   // ---------- Fase 12.5.1: vender por PIEZA un producto cuya unidad es DOCENA (u otra parecida) ----------
@@ -1620,13 +1620,13 @@
       (!precios ? '<div class="msg msg-info todo">Su rol puede ver los precios, pero no cambiarlos.</div>' : '') +
       (precios ? '<div class="todo calc-barra"><button type="button" class="btn btn-azul" id="sCalcular">' + icoX('calc') + 'Calcular precios</button>' +
         '<span class="ayuda">Calcula precio por unidad, por mayor y por caja cerrada a partir del precio de adquisición, con porcentajes o a mano.</span></div>' : '') +
-      campoNum('sCosto', 'Precio de adquisición (por unidad)', ps.costo_promedio === '' || ps.costo_promedio == null ? '' : redondear(n0(ps.costo_promedio), 4),
+      campoNum('sCosto', 'Precio de adquisición (por ' + nomU1 + ')', ps.costo_promedio === '' || ps.costo_promedio == null ? '' : redondear(n0(ps.costo_promedio), 4),
         { attrs: costoEditable ? '' : ' readonly', ayuda: 'Lo que cuesta UNA unidad. Con las compras (Fase 6) se recalcula solo (promedio ponderado).' }) +
-      campoNum('sPU', 'Precio por unidad', ps.precio_unidad, { attrs: dis, idAyuda: 'mPU', ayuda: '&nbsp;' }) +
-      campoNum('sPM', 'Precio por mayor (por unidad)', ps.precio_mayor, { attrs: dis, idAyuda: 'mPM', ayuda: '&nbsp;' }) +
+      campoNum('sPU', 'Precio por ' + nomU1, ps.precio_unidad, { attrs: dis, idAyuda: 'mPU', ayuda: '&nbsp;' }) +
+      campoNum('sPM', 'Precio por mayor (por ' + nomU1 + ')', ps.precio_mayor, { attrs: dis, idAyuda: 'mPM', ayuda: '&nbsp;' }) +
       campoNum('sCM', 'Por mayor desde (unidades)', ps.cantidad_min_mayor, { attrs: dis, ph: 'Ej. 12', ayuda: 'Cantidad mínima para cobrar el precio por mayor.' }) +
       // Fase 7.9: el precio de caja cerrada se puede cargar aunque el producto no tenga "unidades por caja"
-      campoNum('sPC', 'Precio por caja cerrada (por unidad)', n0(ps.precio_caja) > 0 ? redondear(n0(ps.precio_caja) / (upc > 1 ? upc : 1), 4) : ps.precio_caja,
+      campoNum('sPC', 'Precio por caja cerrada (por ' + nomU1 + ')', n0(ps.precio_caja) > 0 ? redondear(n0(ps.precio_caja) / (upc > 1 ? upc : 1), 4) : ps.precio_caja,
         { attrs: dis, idAyuda: 'mPC', ayuda: '&nbsp;' }) +
       '<div class="seccion-form">Vender en otra unidad</div>' +
       '<div class="campo todo"><label class="check"><input type="checkbox" id="sPzOn"' + (pzIni ? ' checked' : '') + dis + '><span><b>Se vende también por pieza</b>' +
@@ -1687,7 +1687,7 @@
       if (!(precioUnidad > 0) || !(costo > 0)) return '&nbsp;';
       const g = precioUnidad - costo;
       const pct = g / costo * 100;
-      return '<span class="' + (g < 0 ? 'txt-rojo' : 'txt-verde') + '">Ganancia ' + U.bs(g) + ' por unidad (' + fmt(pct, 1) + '% sobre la adquisición)' +
+      return '<span class="' + (g < 0 ? 'txt-rojo' : 'txt-verde') + '">Ganancia ' + U.bs(g) + ' por ' + esc(nomU1) + ' (' + fmt(pct, 1) + '% sobre la adquisición)' +
         (g < 0 ? ' · ¡por debajo del precio de adquisición!' : '') + '</span>';
     };
     const margenes = () => {
@@ -1708,16 +1708,17 @@
       $('#sPzCampos', f).classList.toggle('oculto', !on);
       $$('[data-extra]', f).forEach(i => {
         const el = $('[data-ex-pz]', i.closest('.campo'));
-        if (el) el.innerHTML = pz && num(i.value) > 0 ? '<b>' + U.bs(redondear(num(i.value) / pz, 2)) + ' por pieza.</b> ' : '';
+        const v = num(i.value) || 0, gan = v > 0 ? ganancia(v, v0('sCosto')) : '';
+        if (el) el.innerHTML = (pz && v > 0 ? '1 pieza se vende a <b>' + U.bs(redondear(v / pz, 2)) + '</b> (' + U.bs(v) + ' ÷ ' + fmt(pz) + ').<br>' : '') + (gan && gan !== '&nbsp;' ? gan + '<br>' : '');
       });
       if (!on) return;
       const auto = pz ? redondear(v0('sPU') / pz, 2) : 0, costo = pz ? v0('sCosto') / pz : 0, pp = v0('sPPz') || auto;
       $('#sPPz', f).placeholder = auto > 0 ? 'Automático: ' + fmt(auto, 2) : '';
-      $('#mPPz', f).innerHTML = !pz ? 'Escriba primero cuántas piezas trae.' : (v0('sPPz') > 0 ? '' : 'Vacío = se calcula solo (' + U.bs(v0('sPU')) + ' ÷ ' + fmt(pz) + '). ') + ganancia(pp, costo).replace('por unidad', 'por pieza');
+      $('#mPPz', f).innerHTML = !pz ? 'Escriba primero cuántas piezas trae.' : (v0('sPPz') > 0 ? '' : 'Vacío = se calcula solo (' + U.bs(v0('sPU')) + ' ÷ ' + fmt(pz) + '). ') + ganancia(pp, costo).replace('por ' + esc(nomU1), 'por pieza');
       const filas = [['Adquisición', v0('sCosto')], ['Precio por ' + nomU1, v0('sPU')], ['Por mayor', v0('sPM')], ['Caja cerrada', v0('sPC')]].filter(x => x[1] > 0);
-      $('#sPzTabla', f).innerHTML = pz && filas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Precio</th><th class="num">Por ' + esc(nomU1) + '</th><th class="num">Por pieza</th></tr></thead><tbody>' +
+      $('#sPzTabla', f).innerHTML = pz && filas.length ? '<div class="tabla-env"><table class="tabla compacta"><thead><tr><th>Precio</th><th class="num">Por ' + esc(nomU1) + '</th><th class="num">Por pieza (÷ ' + fmt(pz) + ')</th></tr></thead><tbody>' +
         filas.map(x => '<tr><td>' + esc(x[0]) + '</td><td class="num">' + U.bs(x[1]) + '</td><td class="num"><b>' + U.bs(redondear(x[1] / pz, 2)) + '</b></td></tr>').join('') +
-        '<tr class="resaltada"><td><b>Se cobra por pieza suelta</b></td><td class="num">—</td><td class="num"><b>' + (pp > 0 ? U.bs(pp) : '—') + '</b></td></tr></tbody></table></div>' : '';
+        '<tr class="resaltada"><td><b>Se cobra por pieza suelta</b></td><td class="num">—</td><td class="num"><b>' + (pp > 0 ? U.bs(pp) : '—') + '</b></td></tr></tbody></table></div><p class="nota">La columna «Por ' + esc(nomU1) + '» copia los precios que escribió arriba. «Por pieza» es ese precio dividido entre ' + fmt(pz) + '.</p>' : '';
     };
     f.addEventListener('input', calcularPz);
     $('#sPzOn', f).addEventListener('change', () => {
@@ -2661,7 +2662,7 @@
     if (!pu && !pm && !pc) return '<span class="prod-precios"><span class="suave">Sin precio</span></span>';
     return '<span class="prod-precios">' +
       (precioPieza(ps, p) > 0 ? '<span>Pieza <b>' + U.bs(precioPieza(ps, p)) + '</b></span>' : '') +
-      (pu ? '<span>' + (piezas(ps, p) ? esc(txt(p.unidad).charAt(0).toUpperCase() + txt(p.unidad).slice(1).toLowerCase()) : 'Unidad') + ' <b>' + U.bs(pu) + '</b></span>' : '') +
+      (pu ? '<span>' + (piezas(ps, p) ? esc(singular(p)) : 'Unidad') + ' <b>' + U.bs(pu) + '</b></span>' : '') +
       (pm ? '<span>Mayor <b>' + U.bs(pm) + '</b>' + (n0(ps.cantidad_min_mayor) ? ' (' + fmt(ps.cantidad_min_mayor) + '+)' : '') + '</span>' : '') +
       (pc ? (upc > 1
         ? '<span class="pc-caja">' + esc(textoEmpaque('Caja', upc, p)) + ' <b>' + U.bs(pc) + '</b> = <b>' + U.bs(redondear(pc / upc, 2)) + '</b> c/u</span>'
@@ -2848,7 +2849,7 @@
       (asig ? '<div class="ficha-precios">' +
         (piezas(ps, p) ? precioFila('Precio por pieza', precioPieza(ps, p), veCostos() && costo > 0 && precioPieza(ps, p) > 0 ? ' <small class="' + (precioPieza(ps, p) < costo / piezas(ps, p) - 0.005 ? 'txt-rojo' : 'txt-verde') + '">(' +
           fmt((precioPieza(ps, p) * piezas(ps, p) / costo - 1) * 100, 1) + '%)</small>' : '') : '') +
-        precioFila(piezas(ps, p) ? 'Precio por ' + esc(txt(p.unidad).toLowerCase()) + ' (' + fmt(piezas(ps, p)) + ' piezas)' : 'Precio unidad', ps.precio_unidad, margen(ps.precio_unidad)) +
+        precioFila(piezas(ps, p) ? 'Precio por ' + esc(singular(p)) + ' (' + fmt(piezas(ps, p)) + ' piezas)' : 'Precio unidad', ps.precio_unidad, margen(ps.precio_unidad)) +
         precioFila('Precio por mayor', ps.precio_mayor, (n0(ps.cantidad_min_mayor) ? ' <small>desde ' + fmt(ps.cantidad_min_mayor) + '</small>' : '') + margen(ps.precio_mayor)) +
         precioFila('Precio caja' + (upc > 1 ? ' (' + fmt(upc) + ')' : ' cerrada'), ps.precio_caja, upc > 1 ? ' <small>= ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' + margen(n0(ps.precio_caja) / upc) : margen(ps.precio_caja)) +
         otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos()).map(t => precioFila(esc(t.nombre), preciosExtra(ps)[t.codigo], t.lista === 'PRECIO_VENTA' ? '' : ' <small>informativo</small>')).join('') +
@@ -2859,7 +2860,7 @@
         '</div>' : '') +
       '</div></div>' +
       '<div class="rejilla" style="margin-top:14px">' +
-      (ctx.sucursales.length ? '<div class="tarjeta"><h3>' + ico('store') + 'Stock por sucursal</h3><div class="tabla-env"><table class="tabla compacta"><tbody>' + filasStock + '</tbody></table></div></div>' : '') +
+      (ctx.sucursales.length ? '<div class="tarjeta"><h3>' + ico('store') + 'Stock por sucursal</h3><div class="tabla-env ficha-suc"><table class="tabla compacta"><tbody>' + filasStock + '</tbody></table></div></div>' : '') +
       '<div class="tarjeta"><h3>' + icoX('etiqueta') + 'Códigos y empaque</h3>' +
       '<div class="dato"><span>Unidad de medida</span><b>' + esc(p.unidad || '—') + '</b></div>' +
       PRESENTACIONES.map(([col, pres]) => txt(p[col]) ? '<div class="dato"><span>Código ' + NOMBRE_PRES[pres] + '</span><b class="mono' +

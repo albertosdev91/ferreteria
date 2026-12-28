@@ -887,7 +887,7 @@
       if (!div) return;
       const k = calcLinea(l);
       $('[data-sub]', div).textContent = bs(k.subtotal);
-      $('[data-etq-precio]', div).textContent = 'Precio por ' + (enPiezas(l) ? 'pieza' : String(l.unidad || 'unidad').toLowerCase());
+      $('[data-etq-precio]', div).textContent = 'Precio por ' + (enPiezas(l) ? 'pieza' : (['', 'UNIDAD', 'UND'].indexOf(String(l.unidad || '').toUpperCase()) >= 0 ? 'unidad' : l.unidad));
       $('[data-und]', div).innerHTML = k.fac > 1 ? 'Total: <b>' + fmt(k.unidades) + '</b> ' + esc(Catalogo.plural(l.p)) : '';
       const inP = $('[data-c="precio"]', div);
       inP.classList.toggle('precio-bajo', k.bajo);
