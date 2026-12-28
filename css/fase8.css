@@ -143,3 +143,9 @@
 .dv-precio .dv-fila select.entrada { max-width: 175px; }
 .ficha-suc .tabla td.num { white-space: normal; }
 .ficha-suc .tabla td .ubic-g { min-width: 0; font-size: 15px; }
+.precio-u { display: flex; gap: 6px; }
+.precio-u input.entrada { flex: 1; min-width: 0; }
+.precio-u select.entrada { width: auto; max-width: 50%; }
+.pz-det { margin-bottom: 10px; }
+.pz-det summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+.ayuda button.enlace { background: none; border: 0; padding: 0; color: var(--azul); text-decoration: underline; font: inherit; cursor: pointer; }

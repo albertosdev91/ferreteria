@@ -329,8 +329,7 @@
     const pz = enPiezas(l) ? piezasL(l) || 1 : 1;     // por pieza: todos los precios se dividen entre las piezas
     const r = { UNIDAD: n0(ps.precio_unidad) / pz, MAYOR: n0(ps.precio_mayor) / pz, CAJA: n0(ps.precio_caja) > 0 ? n0(ps.precio_caja) / upc / pz : 0, min: n0(ps.cantidad_min_mayor),
       PIEZA: enPiezas(l) ? Catalogo.precioPieza(ps, l.p) : 0 };
-    const ex = Catalogo.preciosExtra(ps);
-    Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { r[t.codigo] = enPiezas(l) ? Catalogo.extraPieza(ps, l.p, t.codigo) : n0(ex[t.codigo]); });
+    Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { r[t.codigo] = enPiezas(l) ? Catalogo.extraPieza(ps, l.p, t.codigo) : Catalogo.extraUnidad(ps, l.p, t.codigo); });
     return r;
   }
   /** Etiqueta de stock (verde / amarilla / roja). */
