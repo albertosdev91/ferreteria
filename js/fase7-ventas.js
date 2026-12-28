@@ -330,7 +330,7 @@
     const r = { UNIDAD: n0(ps.precio_unidad) / pz, MAYOR: n0(ps.precio_mayor) / pz, CAJA: n0(ps.precio_caja) > 0 ? n0(ps.precio_caja) / upc / pz : 0, min: n0(ps.cantidad_min_mayor),
       PIEZA: enPiezas(l) ? Catalogo.precioPieza(ps, l.p) : 0 };
     const ex = Catalogo.preciosExtra(ps);
-    Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { r[t.codigo] = n0(ex[t.codigo]) / pz; });
+    Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { r[t.codigo] = enPiezas(l) ? Catalogo.extraPieza(ps, l.p, t.codigo) : n0(ex[t.codigo]); });
     return r;
   }
   /** Etiqueta de stock (verde / amarilla / roja). */
@@ -950,7 +950,8 @@
         l.presentacion = ev.target.value;
         if (eraPz !== enPiezas(l) && l.precioTocado) {      // Fase 12.5.1: de pieza a docena (o al revés) cambia el precio
           if (l.tipoPrecio === 'PIEZA' || (l.tipoPrecio === 'UNIDAD' && enPiezas(l))) l.precioTocado = false;
-          else l.precio = l.tipoPrecio !== 'MANUAL' && precioDeTipo(l, l.tipoPrecio) > 0 ? precioDeTipo(l, l.tipoPrecio) : red(eraPz ? n0(l.precio) * pz : n0(l.precio) / pz, 2);
+          else if (l.tipoPrecio !== 'MANUAL' && !(precioDeTipo(l, l.tipoPrecio) > 0)) l.precioTocado = false;   // ese precio no existe en esta presentación
+          else l.precio = l.tipoPrecio !== 'MANUAL' ? precioDeTipo(l, l.tipoPrecio) : red(eraPz ? n0(l.precio) * pz : n0(l.precio) / pz, 2);
         }
         if (!l.precioTocado) aplicarAuto(l);   // el precio por unidad no cambia si el usuario ya lo eligió
         pintarLineas();

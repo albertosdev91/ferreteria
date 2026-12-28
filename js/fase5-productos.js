@@ -279,7 +279,10 @@
     return Array.from(m.values()).sort((a, b) => a.orden - b.orden || txt(a.nombre).localeCompare(txt(b.nombre), 'es'));
   }
   const otrosPrecios = lista => tiposPrecio.filter(t => t.estado !== 'INACTIVO' && (!lista || t.lista === lista));
-  const nombrePrecio = cod => (tiposPrecio.find(t => t.codigo === cod) || { nombre: cod }).nombre;
+  // Fase 12.5.5: en precios_extra, "FACTURA" = precio por la unidad del catálogo y "P-FACTURA" = precio por pieza (opcional)
+  const nombrePrecio = cod => /^P-/.test(cod) ? nombrePrecio(cod.slice(2)) + ' (por pieza)' : (tiposPrecio.find(t => t.codigo === cod) || { nombre: cod }).nombre;
+  /** Otro precio por pieza: el escrito o, si está vacío, el de la unidad ÷ piezas. */
+  const extraPieza = (ps, p, cod) => { const pz = piezas(ps, p), ex = preciosExtra(ps); return !pz ? 0 : n0(ex['P-' + cod]) > 0 ? n0(ex['P-' + cod]) : redondear(n0(ex[cod]) / pz, 2); };
   function preciosExtra(ps) {
     try { const o = JSON.parse(txt(ps && ps.precios_extra) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
   }
@@ -616,7 +619,7 @@
     cargar: cargar, porCodigo: porCodigo, buscar: buscar, stocks: stocks, ingresos: ingresos, diasNuevoStock: diasNuevoStock, factor: factor, textoStock: textoStock,
     opcionesPres: opcionesPres, textoEmpaque: textoEmpaque, plural: plural, ubicHtml: ubicHtml,   // Fase 12.5
     piezas: piezas, textoPiezas: textoPiezas, precioPieza: precioPieza, otrosPrecios: otrosPrecios, nombrePrecio: nombrePrecio,
-    preciosExtra: preciosExtra, textoExtras: textoExtras, CAMPOS_PRECIO: CAMPOS_PRECIO,   // Fase 12.5.1
+    preciosExtra: preciosExtra, extraPieza: extraPieza, textoExtras: textoExtras, CAMPOS_PRECIO: CAMPOS_PRECIO,   // Fase 12.5.1
     imagen: imagenDe, urlImagen: urlDe, partirConsulta: partirConsulta, normalizar: norm, codigoClave: codigoClave,
     prepararImagen: prepararImagen, SIN_IMAGEN: IMG_SIN       // Fase 7.9
   };
@@ -1634,7 +1637,7 @@
       '<div class="todo' + (pzIni ? '' : ' oculto') + '" id="sPzCampos"><div class="form-2">' +
         campoNum('sPz', '¿Cuántas piezas trae 1 ' + nomU1 + '?', pzIni || '', { attrs: dis, ph: 'Ej. 12', req: true }) +
         campoNum('sPPz', 'Precio por pieza (Bs)', ps.precio_pieza, { attrs: dis, idAyuda: 'mPPz', ayuda: '&nbsp;' }) + '</div><div id="sPzTabla"></div></div>' +
-      '<div class="seccion-form">Otros precios (Bs, por ' + esc(nomU1 || 'unidad') + ')</div><div class="todo" id="sExtras"></div>' +
+      '<div class="seccion-form">Otros precios (Bs)</div><div class="todo" id="sExtras"></div>' +
       campo('sMotivo', 'Motivo del cambio', '', { clase: 'todo', ph: 'Opcional. Ej. Subió el precio del proveedor', attrs: ' maxlength="120"',
         ayuda: 'Queda en el historial de cambios de precio y ubicación.' }) +
       campoLista('sEstado', 'Estado en esta sucursal', [['ACTIVO', 'Asignado (se puede vender y mover)'], ['INACTIVO', 'Desasignado (no aparece)']], ps.estado || 'ACTIVO') +
@@ -1669,8 +1672,9 @@
       const escritos = {};
       $$('[data-extra]', caja).forEach(i => { escritos[i.dataset.extra] = i.value; });
       const val = preciosExtra(ps), l = otrosPrecios();
-      caja.innerHTML = '<div class="form-2">' + l.map((t, i) => campoNum('sEx' + i, t.nombre, val[t.codigo] == null ? '' : val[t.codigo],
-        { attrs: dis + ' data-extra="' + esc(t.codigo) + '"', ayuda: '<span data-ex-pz></span>' + (t.lista === 'PRECIO_VENTA' ? 'Se elige al vender o cotizar.' : 'Solo información: no se usa al vender.') })).join('') + '</div>' +
+      caja.innerHTML = '<div class="form-2">' + l.map((t, i) => campoNum('sEx' + i, t.nombre + ' (por ' + nomU1 + ')', val[t.codigo] == null ? '' : val[t.codigo],
+        { attrs: dis + ' data-extra="' + esc(t.codigo) + '"', ayuda: '<span data-ex-pz></span>' + (t.lista === 'PRECIO_VENTA' ? 'Se elige al vender o cotizar.' : 'Solo información: no se usa al vender.') }) +
+        campoNum('sEp' + i, t.nombre + ' (por pieza)', val['P-' + t.codigo] == null ? '' : val['P-' + t.codigo], { attrs: dis + ' data-extra="P-' + esc(t.codigo) + '"', ayuda: '<span data-ex-pz></span>' })).join('') + '</div>' +
         (precios ? '<button type="button" class="btn btn-chico btn-borde" data-tipos-precio>' + icoX('etiqueta') + 'Agregar o cambiar tipos de precio</button>' : '');
       $$('[data-extra]', caja).forEach(i => { if (escritos[i.dataset.extra] != null) i.value = escritos[i.dataset.extra]; });
       const b = $('[data-tipos-precio]', caja);
@@ -1708,8 +1712,18 @@
       $('#sPzCampos', f).classList.toggle('oculto', !on);
       $$('[data-extra]', f).forEach(i => {
         const el = $('[data-ex-pz]', i.closest('.campo'));
-        const v = num(i.value) || 0, gan = v > 0 ? ganancia(v, v0('sCosto')) : '';
-        if (el) el.innerHTML = (pz && v > 0 ? '1 pieza se vende a <b>' + U.bs(redondear(v / pz, 2)) + '</b> (' + U.bs(v) + ' ÷ ' + fmt(pz) + ').<br>' : '') + (gan && gan !== '&nbsp;' ? gan + '<br>' : '');
+        const v = num(i.value) || 0;
+        if (/^P-/.test(i.dataset.extra)) {          // Fase 12.5.5: precio por pieza de este tipo de precio
+          i.closest('.campo').classList.toggle('oculto', !on);
+          const vU = num($('[data-extra="' + i.dataset.extra.slice(2) + '"]', f).value) || 0, autoP = pz ? redondear(vU / pz, 2) : 0, vale = v || autoP;
+          const normal = v0('sPPz') || (pz ? redondear(v0('sPU') / pz, 2) : 0), g = pz ? ganancia(vale, v0('sCosto') / pz).replace('por ' + esc(nomU1), 'por pieza') : '';
+          i.placeholder = autoP > 0 ? 'Automático: ' + fmt(autoP, 2) : '';
+          el.innerHTML = !pz || !vale ? '&nbsp;' : (v > 0 ? '' : 'Vacío = ' + U.bs(autoP) + ' (' + U.bs(vU) + ' ÷ ' + fmt(pz) + ').<br>') + (g && g !== '&nbsp;' ? g : '') +
+            (normal > vale ? '<br><span class="txt-amarillo">Más barato que la pieza suelta normal (' + U.bs(normal) + ').</span>' : '');
+          return;
+        }
+        const gan = v > 0 ? ganancia(v, v0('sCosto')) : '';
+        if (el) el.innerHTML = gan && gan !== '&nbsp;' ? gan + '<br>' : '';
       });
       if (!on) return;
       const auto = pz ? redondear(v0('sPU') / pz, 2) : 0, costo = pz ? v0('sCosto') / pz : 0, pp = v0('sPPz') || auto;
@@ -1957,7 +1971,7 @@
         const ex = preciosExtra(ps);
         $$('[data-extra]', f).forEach(i => {
           const v = leerNumero(f, i.id, 'el precio «' + nombrePrecio(i.dataset.extra) + '»');
-          if (v === '' || v === 0) delete ex[i.dataset.extra]; else ex[i.dataset.extra] = v;
+          if (v === '' || v === 0 || (/^P-/.test(i.dataset.extra) && !$('#sPzOn', f).checked)) delete ex[i.dataset.extra]; else ex[i.dataset.extra] = v;
         });
         nuevo.precios_extra = Object.keys(ex).length ? JSON.stringify(ex, Object.keys(ex).sort()) : '';
         if (n0(nuevo.precio_mayor) > 0 && !(n0(nuevo.cantidad_min_mayor) > 0)) return mensaje(f, 'Indique desde cuántas unidades vale el precio por mayor.');
@@ -2852,7 +2866,7 @@
         precioFila(piezas(ps, p) ? 'Precio por ' + esc(singular(p)) + ' (' + fmt(piezas(ps, p)) + ' piezas)' : 'Precio unidad', ps.precio_unidad, margen(ps.precio_unidad)) +
         precioFila('Precio por mayor', ps.precio_mayor, (n0(ps.cantidad_min_mayor) ? ' <small>desde ' + fmt(ps.cantidad_min_mayor) + '</small>' : '') + margen(ps.precio_mayor)) +
         precioFila('Precio caja' + (upc > 1 ? ' (' + fmt(upc) + ')' : ' cerrada'), ps.precio_caja, upc > 1 ? ' <small>= ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' + margen(n0(ps.precio_caja) / upc) : margen(ps.precio_caja)) +
-        otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos()).map(t => precioFila(esc(t.nombre), preciosExtra(ps)[t.codigo], t.lista === 'PRECIO_VENTA' ? '' : ' <small>informativo</small>')).join('') +
+        otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos()).map(t => precioFila(esc(t.nombre), preciosExtra(ps)[t.codigo], (extraPieza(ps, p, t.codigo) > 0 ? ' <small>pieza ' + U.bs(extraPieza(ps, p, t.codigo)) + '</small>' : '') + (t.lista === 'PRECIO_VENTA' ? '' : ' <small>informativo</small>'))).join('') +
         (!n0(ps.precio_unidad) && !n0(ps.precio_mayor) && !n0(ps.precio_caja) ? '<div class="dato"><span>Precios</span><b class="suave">Sin precio cargado</b></div>' : '') +
         (veCostos() ? '<div class="dato"><span>Precio de adquisición</span><b>' + (costo ? U.bs(redondear(costo, 2)) : '—') + '</b></div>' : '') +
         (n0(ps.stock_minimo) ? '<div class="dato"><span>Stock mínimo</span><b>' + fmt(ps.stock_minimo) + '</b></div>' : '') +
