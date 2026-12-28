@@ -627,18 +627,17 @@
           }));
         }
       }
+      // Fase 12.5.8: precios elegidos (también por pieza y los otros precios); si son muchos, se angostan para dejar lugar al nombre
+      const colsP = Catalogo.columnasLista(op);
+      const libre = ANCHO - 2 * MARGEN - 80 - (op.img ? 36 : 0) - 115, suma = colsP.reduce((a, k) => a + k.w, 0), esc1 = Math.min(1, libre / suma);
+      const cabe = (t, w) => { t = limpio(String(t).toUpperCase()); if (H.ancho(t, 7, H.f.b) <= w - 8) return t; while (t.length > 3 && H.ancho(t + '.', 7, H.f.b) > w - 8) t = t.slice(0, -1); return t + '.'; };
       const cols = [{ t: '#', w: 20, a: 'r' }].concat(op.img ? [{ t: '', w: 36 }] : [], [{ t: 'Código', w: 60 }, { t: 'Producto', w: 0 }],
-        op.pu ? [{ t: 'Precio unidad', w: 70, a: 'r' }] : [], op.pm ? [{ t: 'Por mayor', w: 72, a: 'r' }] : [],
-        op.pc ? [{ t: 'Caja cerrada', w: 92, a: 'r' }] : [], op.stock ? [{ t: 'Stock', w: 46, a: 'r' }] : []);
-      const precio = v => n0(v) > 0 ? bs(v) : '—';
+        colsP.map(k => ({ t: cabe(k.t, k.w * esc1), w: k.w * esc1, a: 'r' })));
       const filas = d.items.map((it, n) => {
-        const p = it.p, ps = it.ps, upc = n0(p.unidades_por_caja), pc = n0(ps.precio_caja);
+        const p = it.p, ps = it.ps;
         return [String(n + 1)].concat(op.img ? [{ img: imgs.get(String(p.id)) || null }] : [],
           [[{ t: p.codigo, s: 7.5 }], [{ t: p.nombre, b: true }, { t: [c.nombreMarca(p.marca_id), p.unidad].filter(Boolean).join(' · '), s: 7.5, c: H.gris }]],
-          op.pu ? [[{ t: precio(ps.precio_unidad), b: true }]] : [],
-          op.pm ? [[{ t: precio(ps.precio_mayor) }].concat(n0(ps.precio_mayor) && n0(ps.cantidad_min_mayor) ? [{ t: 'desde ' + fmt(ps.cantidad_min_mayor), s: 7, c: H.gris }] : [])] : [],
-          op.pc ? [[{ t: precio(pc) }].concat(pc && upc > 1 ? [{ t: fmt(upc) + ' u · ' + bs(pc / upc) + ' c/u', s: 7, c: H.gris }] : pc ? [{ t: 'c/u', s: 7, c: H.gris }] : [])] : [],
-          op.stock ? [fmt(d.stock.get(String(p.id)) || 0)] : []);
+          colsP.map(k => { const x = k.de(p, ps, d.stock.get(String(p.id)) || 0); return [{ t: x.v, b: x.b, s: esc1 < 0.95 ? 8 : 8.5 }].concat(x.subs.map(z => ({ t: z, s: 7, c: H.gris }))); }));
       });
       tabla(H, cols, filas, { cebra: true, altoImg: 28 });
       if (e.slogan) banda(H, e.slogan, H.c1, H.t1, 10);

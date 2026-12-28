@@ -620,7 +620,7 @@
     cargar: cargar, porCodigo: porCodigo, buscar: buscar, stocks: stocks, ingresos: ingresos, diasNuevoStock: diasNuevoStock, factor: factor, textoStock: textoStock,
     opcionesPres: opcionesPres, textoEmpaque: textoEmpaque, plural: plural, ubicHtml: ubicHtml,   // Fase 12.5
     piezas: piezas, textoPiezas: textoPiezas, precioPieza: precioPieza, otrosPrecios: otrosPrecios, nombrePrecio: nombrePrecio,
-    preciosExtra: preciosExtra, extraPieza: extraPieza, extraUnidad: extraUnidad, textoExtras: textoExtras, CAMPOS_PRECIO: CAMPOS_PRECIO,   // Fase 12.5.1
+    preciosExtra: preciosExtra, extraPieza: extraPieza, extraUnidad: extraUnidad, columnasLista: columnasLista, textoExtras: textoExtras, CAMPOS_PRECIO: CAMPOS_PRECIO,   // Fase 12.5.1
     imagen: imagenDe, urlImagen: urlDe, partirConsulta: partirConsulta, normalizar: norm, codigoClave: codigoClave,
     prepararImagen: prepararImagen, SIN_IMAGEN: IMG_SIN       // Fase 7.9
   };
@@ -2347,13 +2347,27 @@
   /** Hoja "productos de una sucursal". */
   function hojaSucursal(items, c, empresa, suc, filtrado) {
     const costos = veCostos();
+    // Fase 12.5.8: venta por pieza (si algún producto de la hoja la tiene) y los otros precios
+    const conPz = items.some(i => piezas(i.ps, i.p) > 0);
+    const extras = otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos());
+    const colNuevas = (conPz ? [{ t: 'Piezas por unidad', w: 10, tipo: 'num' }, { t: 'Stock en unidades y piezas', w: 22 }, { t: 'Stock total en piezas', w: 11, tipo: 'num' }]
+      .concat(costos ? [{ t: 'Adquisición por pieza', w: 12, tipo: 'bs' }] : [],
+        [{ t: 'Precio por pieza suelta', w: 12, tipo: 'bs' }, { t: 'Mayor por pieza', w: 11, tipo: 'bs' }, { t: 'Caja cerrada por pieza', w: 12, tipo: 'bs' }]) : [])
+      .concat(...extras.map(t => [{ t: t.nombre + ' (por unidad)', w: 14, tipo: 'bs' }].concat(conPz ? [{ t: t.nombre + ' (por pieza)', w: 14, tipo: 'bs' }] : [])));
+    const datosNuevos = i => {
+      const p = i.p, ps = i.ps, pz = piezas(ps, p), upc = n0(p.unidades_por_caja) > 1 ? n0(p.unidades_por_caja) : 1;
+      const xPz = v => pz && n0(v) > 0 ? redondear(n0(v) / pz, 2) : '';
+      return (conPz ? [pz || '', pz ? textoPiezas(i.stock, ps, p) : '', pz ? Math.round(i.stock * pz) : ''].concat(costos ? [xPz(ps.costo_promedio)] : [],
+        [precioPieza(ps, p) || '', xPz(ps.precio_mayor), xPz(n0(ps.precio_caja) / upc)]) : [])
+        .concat(...extras.map(t => [extraUnidad(ps, p, t.codigo) || ''].concat(conPz ? [extraPieza(ps, p, t.codigo) || ''] : [])));
+    };
     const columnas = [{ t: 'Empresa', w: 16 }, { t: 'Sucursal', w: 16 }, { t: 'Código', w: 12 }, { t: 'Nombre', w: 40 }, { t: 'Marca', w: 16 },
       { t: 'Categoría', w: 24 }, { t: 'Usos / profesiones', w: 24 }, { t: 'Unidad', w: 9 }, { t: 'Ubicación', w: 16 },
       { t: 'Stock (unidades)', w: 11, tipo: 'num' }, { t: 'Stock en cajas', w: 16 }, { t: 'Stock mínimo', w: 10, tipo: 'num' }, { t: 'Situación', w: 12 },
       { t: 'Último ingreso', w: 12 }, { t: 'Nuevo stock', w: 9 }, { t: 'Producto especial', w: 10 }]
       .concat(costos ? [{ t: 'Precio de adquisición', w: 13, tipo: 'bs' }] : [])
       .concat([{ t: 'Precio unidad', w: 12, tipo: 'bs' }, { t: 'Precio mayor', w: 12, tipo: 'bs' }, { t: 'Mayor desde (u)', w: 10, tipo: 'num' },
-        { t: 'Caja cerrada (por unidad)', w: 13, tipo: 'bs' }, { t: 'Total caja cerrada', w: 13, tipo: 'bs' }])
+        { t: 'Caja cerrada (por unidad)', w: 13, tipo: 'bs' }, { t: 'Total caja cerrada', w: 13, tipo: 'bs' }], colNuevas)
       .concat(costos ? [{ t: 'Valor del inventario', w: 14, tipo: 'bs' }] : []).concat([{ t: 'Estado', w: 12 }]);
     let valor = 0;
     const lista2 = items.slice().sort((a, b) => porNombre(a.p, b.p));
@@ -2363,11 +2377,11 @@
       valor += v;
       const situacion = !i.activo ? 'Desasignado' : i.cero ? 'Sin stock' : i.bajo ? 'Stock bajo' : 'OK';
       return [empresa, suc.nombre, txt(p.codigo), txt(p.nombre), c.nombreMarca(p.marca_id), c.rutaCategoria(p.categoria_id),
-        usosDe(p).map(c.nombreUso).join(', '), txt(p.unidad), txt(ps.ubicacion), i.stock, upc > 1 ? (textoStock(i.stock, p).split(' · ')[1] || '') : '',
+        usosDe(p).map(c.nombreUso).join(', '), txt(p.unidad), txt(ps.ubicacion), i.stock, upc > 1 ? (textoStock(i.stock, p, ps).split(' · ')[1] || '') : '',
         numX(ps.stock_minimo), situacion, fechaX(i.ingreso), i.nuevo ? 'Sí' : '', ps.producto_especial === 'SI' ? 'SI' : 'NO']
         .concat(costos ? [n0(ps.costo_promedio) ? redondear(n0(ps.costo_promedio), 4) : ''] : [])
         .concat([numX(ps.precio_unidad), numX(ps.precio_mayor), numX(ps.cantidad_min_mayor),
-          n0(ps.precio_caja) ? redondear(n0(ps.precio_caja) / (upc > 1 ? upc : 1), 4) : '', numX(ps.precio_caja)])
+          n0(ps.precio_caja) ? redondear(n0(ps.precio_caja) / (upc > 1 ? upc : 1), 4) : '', numX(ps.precio_caja)], datosNuevos(i))
         .concat(costos ? [redondear(v, 2)] : []).concat([i.activo ? 'Asignado' : 'Desasignado']);
     });
     const totales = columnas.map(() => null);
@@ -2415,7 +2429,7 @@
       titulo: 'Exportar a Excel',
       html: '<div class="checks" style="grid-template-columns:1fr">' +
         '<label class="check"><input type="checkbox" id="xSuc" checked><span><b>Productos de ' + esc(suc.nombre) + '</b>' +
-        '<small>Stock, mínimo, situación, precios y valor del inventario</small></span></label>' +
+        '<small>Stock, mínimo, situación, todos los precios (también por pieza) y valor del inventario</small></span></label>' +
         '<div class="x-sub"><label class="check chico"><input type="radio" name="xAlc" value="VISTA"' + (vista.length ? ' checked' : ' disabled') + '><span>Lo que estoy viendo (' + vista.length + ')</span></label>' +
         '<label class="check chico"><input type="radio" name="xAlc" value="TODO"' + (vista.length ? '' : ' checked') + '><span>Todos los asignados (' + nAsig + ')</span></label></div>' +
         (sucs.length > 1 ? '<label class="check"><input type="checkbox" id="xTodas"><span><b>Productos de todas las sucursales (' + sucs.length + ')</b>' +
@@ -2453,6 +2467,32 @@
 
   // ---------- Imprimir lista de productos (PDF, tamaño carta) ----------
   const OPC_LISTA = 'ferreteria_lista_imprimir';
+  const MAX_COLS_LISTA = 5;
+  /** Fase 12.5.8: columnas de precios (y stock) elegidas para la lista. La usan la impresión (HTML) y el PDF.
+   *  Cada columna: { t: título, w: ancho en el PDF, de: (p, ps, stock) => ({ v: texto principal, subs: [textos chicos], b: negrita }) } */
+  function columnasLista(op) {
+    const bs = v => n0(v) > 0 ? U.bs(v) : '—';
+    const pza = (p, ps, v) => { const pz = piezas(ps, p); return op.pzd && pz && n0(v) > 0 ? ['pieza ' + U.bs(redondear(n0(v) / pz, 2))] : []; };
+    const cols = [];
+    if (op.pz) cols.push({ t: 'Por pieza', w: 62, de: (p, ps) => ({ v: bs(precioPieza(ps, p)), subs: [], b: true }) });
+    if (op.pu) cols.push({ t: 'Precio unidad', w: 70, de: (p, ps) => ({ v: bs(ps.precio_unidad), subs: pza(p, ps, ps.precio_unidad), b: true }) });
+    if (op.pm) cols.push({ t: 'Por mayor', w: 72, de: (p, ps) => ({ v: bs(ps.precio_mayor),
+      subs: (n0(ps.precio_mayor) && n0(ps.cantidad_min_mayor) ? ['desde ' + fmt(ps.cantidad_min_mayor) + (piezas(ps, p) ? ' ' + singular(p) : '')] : []).concat(pza(p, ps, ps.precio_mayor)) }) });
+    if (op.pc) cols.push({ t: 'Caja cerrada', w: 92, de: (p, ps) => { const upc = n0(p.unidades_por_caja), pc = n0(ps.precio_caja);
+      return { v: bs(pc), subs: (pc && upc > 1 ? [fmt(upc) + (piezas(ps, p) ? ' ' + plural(p) : ' u') + ' · ' + U.bs(pc / upc) + ' c/u'] : pc ? ['c/u'] : []).concat(pza(p, ps, upc > 1 ? pc / upc : pc)) }; } });
+    (op.ex || []).forEach(cod => {
+      const t = otrosPrecios().find(x => x.codigo === cod);
+      if (!t) return;
+      const corto = txt(t.nombre).replace(/^precio\s+(de\s+|por\s+|para\s+)?/i, '') || t.nombre;
+      cols.push({ t: corto.charAt(0).toUpperCase() + corto.slice(1), w: 66, de: (p, ps) => {
+        const x = extraPieza(ps, p, cod);
+        return { v: bs(extraUnidad(ps, p, cod)), subs: op.pzd && x > 0 ? ['pieza ' + U.bs(x)] : [] };
+      } });
+    });
+    if (op.stock) cols.push({ t: 'Stock', w: 50, de: (p, ps, st) => ({ v: textoPiezas(st, ps, p) || fmt(st), subs: [] }) });
+    return cols;
+  }
+
   async function imprimirLista(suc) {
     const c = await cargar();
     const items = (await itemsSucursal(suc.id)).filter(i => i.activo && activo(i.p));
@@ -2462,6 +2502,8 @@
     let guardado = {};
     try { guardado = JSON.parse(localStorage.getItem(OPC_LISTA) || '{}'); } catch (e) { guardado = {}; }
     const sel = [];   // ids en el orden en que se agregan
+    const hayPz = items.some(i => piezas(i.ps, i.p) > 0);
+    const extrasL = otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos());
 
     const f = modalAncho({
       titulo: 'Imprimir lista de productos · ' + suc.nombre,
@@ -2473,9 +2515,13 @@
         '<label class="check"><input type="checkbox" id="lPU"' + (guardado.pu !== false ? ' checked' : '') + '><span><b>Precio por unidad</b></span></label>' +
         '<label class="check"><input type="checkbox" id="lPM"' + (guardado.pm ? ' checked' : '') + '><span><b>Precio por mayor</b><small>Con la cantidad mínima</small></span></label>' +
         '<label class="check"><input type="checkbox" id="lPC"' + (guardado.pc ? ' checked' : '') + '><span><b>Precio por caja cerrada</b><small>Total de la caja y por unidad</small></span></label>' +
+        (hayPz ? '<label class="check"><input type="checkbox" id="lPz"' + (guardado.pz !== false ? ' checked' : '') + '><span><b>Precio por pieza suelta</b><small>En los productos que se venden por pieza</small></span></label>' : '') +
+        extrasL.map(t => '<label class="check"><input type="checkbox" data-l-extra="' + esc(t.codigo) + '"' + ((guardado.ex || []).indexOf(t.codigo) >= 0 ? ' checked' : '') + '><span><b>' + esc(t.nombre) + '</b>' +
+          (t.lista === 'PRECIO_VENTA' ? '' : '<small>Informativo</small>') + '</span></label>').join('') +
+        (hayPz ? '<label class="check"><input type="checkbox" id="lPzd"' + (guardado.pzd ? ' checked' : '') + '><span><b>Pieza debajo de cada precio</b><small>Ej. Bs 52,00 y abajo «pieza Bs 4,33»</small></span></label>' : '') +
         '<label class="check"><input type="checkbox" id="lStock"' + (guardado.stock ? ' checked' : '') + '><span><b>Stock</b><small>Unidades en esta sucursal</small></span></label>' +
         '<label class="check"><input type="checkbox" id="lImg"' + (guardado.img !== false ? ' checked' : '') + '><span><b>Imágenes</b></span></label>' +
-        '</div></div>' +
+        '</div><span class="ayuda">Hasta ' + MAX_COLS_LISTA + ' columnas entre precios y stock, para que entren en la hoja. El precio de adquisición nunca se imprime.</span></div>' +
         campo('lNota', 'Texto destacado (opcional)', guardado.nota != null ? guardado.nota : 'Consulta nuestros precios por caja cerrada.',
           { clase: 'todo', area: true, attrs: ' maxlength="300"', ayuda: 'Se imprime resaltado debajo del título. Déjelo vacío si no quiere ningún texto.' }) +
         '<div class="seccion-form">Productos de la lista</div>' +
@@ -2575,7 +2621,11 @@
         const dias = leerNumero(m, 'lDias', 'los días de validez', { dec: 0 });
         if (!sel.length) return mensaje(m, 'Agregue al menos un producto.');
         const op = { nombre: nombre, dias: dias === '' ? 0 : dias, orden: $('#lOrden', m).value, pu: $('#lPU', m).checked, pm: $('#lPM', m).checked,
-          pc: $('#lPC', m).checked, stock: $('#lStock', m).checked, img: $('#lImg', m).checked, nota: txt($('#lNota', m).value) };
+          pc: $('#lPC', m).checked, stock: $('#lStock', m).checked, img: $('#lImg', m).checked, nota: txt($('#lNota', m).value),
+          pz: hayPz ? $('#lPz', m).checked : guardado.pz !== false, pzd: hayPz ? $('#lPzd', m).checked : !!guardado.pzd, ex: $$('[data-l-extra]', m).filter(x => x.checked).map(x => x.dataset.lExtra) };
+        const nCols = columnasLista(Object.assign({}, op, { pz: op.pz && hayPz })).length;
+        if (!nCols) return mensaje(m, 'Marque al menos un precio o el stock.');
+        if (nCols > MAX_COLS_LISTA) return mensaje(m, 'Marcó ' + nCols + ' columnas y en la hoja entran hasta ' + MAX_COLS_LISTA + '. Quite ' + (nCols - MAX_COLS_LISTA) + '.');
         try { localStorage.setItem(OPC_LISTA, JSON.stringify(op)); } catch (e) { /* sin almacenamiento */ }
         const ventana = archivo ? null : window.open('', '_blank');   // se abre ya (si no, el navegador la bloquea)
         const empresa = await Datos.obtener('EMPRESAS', suc.empresa_id) || {};
@@ -2584,7 +2634,7 @@
         const orden = { NOMBRE: (a, b) => porNombre(a.p, b.p), CODIGO: (a, b) => txt(a.p.codigo).localeCompare(txt(b.p.codigo), 'es', { numeric: true }),
           MARCA: (a, b) => c.nombreMarca(a.p.marca_id).localeCompare(c.nombreMarca(b.p.marca_id), 'es') || porNombre(a.p, b.p) }[op.orden];
         if (orden) lista2 = lista2.slice().sort(orden);
-        const datosLista = { op: op, empresa: empresa, suc: suc, items: lista2, stock: stock, c: c,
+        const datosLista = { op: Object.assign({}, op, { pz: op.pz && lista2.some(i => piezas(i.ps, i.p) > 0) }), empresa: empresa, suc: suc, items: lista2, stock: stock, c: c,
           usuario: (Sesion.actual && (Sesion.actual.nombre || Sesion.actual.usuario)) || '' };
         // Fase 7.10: archivo PDF real (para enviar por WhatsApp)
         if (archivo) { PDFDoc.lista(datosLista); return false; }
@@ -2625,22 +2675,17 @@
     const fecha = x => x.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const logo = logoEmpresa(e, c);
     const sinImg = ' onerror="this.onerror=null;this.src=\'' + IMG_SIN + '\'"';
-    const bs = v => n0(v) > 0 ? U.bs(v) : '—';
-    const cols = ['<th class="n">#</th>'].concat(op.img ? ['<th></th>'] : [], ['<th>Código</th>', '<th>Producto</th>'],
-      op.pu ? ['<th class="num">Precio unidad</th>'] : [], op.pm ? ['<th class="num">Precio por mayor</th>'] : [],
-      op.pc ? ['<th class="num">Caja cerrada</th>'] : [], op.stock ? ['<th class="num">Stock</th>'] : []);
+    const colsP = columnasLista(op);
+    const cols = ['<th class="n">#</th>'].concat(op.img ? ['<th></th>'] : [], ['<th>Código</th>', '<th>Producto</th>'], colsP.map(k => '<th class="num">' + esc(k.t) + '</th>'));
     const filas = d.items.map((i, n) => {
       const p = i.p, ps = i.ps;
-      const upc = n0(p.unidades_por_caja);
       const img = op.img ? absoluta(imagenDe(p, c)) : '';
       return '<tr><td class="n">' + (n + 1) + '</td>' +
         (op.img ? '<td class="img">' + (img ? '<img src="' + esc(img) + '" alt=""' + sinImg + '>' : '') + '</td>' : '') +
         '<td class="cod">' + esc(p.codigo) + '</td>' +
         '<td><b>' + esc(p.nombre) + '</b><small>' + esc([c.nombreMarca(p.marca_id), p.unidad].filter(Boolean).join(' · ')) + '</small></td>' +
-        (op.pu ? '<td class="num"><b>' + bs(ps.precio_unidad) + '</b></td>' : '') +
-        (op.pm ? '<td class="num">' + bs(ps.precio_mayor) + (n0(ps.precio_mayor) && n0(ps.cantidad_min_mayor) ? '<small>desde ' + fmt(ps.cantidad_min_mayor) + '</small>' : '') + '</td>' : '') +
-        (op.pc ? '<td class="num">' + bs(ps.precio_caja) + (n0(ps.precio_caja) && upc > 1 ? '<small>' + fmt(upc) + ' u · ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' : '') + '</td>' : '') +
-        (op.stock ? '<td class="num">' + fmt(d.stock.get(String(p.id)) || 0) + '</td>' : '') + '</tr>';
+        colsP.map(k => { const x = k.de(p, ps, d.stock.get(String(p.id)) || 0);
+          return '<td class="num">' + (x.b ? '<b>' + esc(x.v) + '</b>' : esc(x.v)) + x.subs.map(z => '<small>' + esc(z) + '</small>').join('') + '</td>'; }).join('') + '</tr>';
     }).join('');
     // Fase 7.9: sin "NIT"; con logo y con el nombre de quien generó la lista
     return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
