@@ -196,8 +196,6 @@
     desde: ['mayor desde', 'por mayor desde'],
     pcu: ['caja cerrada', 'caja cerrada por unidad'],
     pct: ['total caja cerrada', 'precio caja total'],
-    pz: ['piezas por unidad', 'piezas que trae'],
-    ppz: ['precio por pieza suelta', 'precio por pieza', 'precio pieza', 'pieza suelta'],
     contado: ['stock contado', 'cantidad contada', 'contado', 'conteo', 'stock'],
     cantidad: ['cantidad', 'cantidad a ingresar', 'cantidad comprada'],
     presentacion: ['presentacion'],
@@ -216,14 +214,14 @@
         const j = claves.findIndex(k => ALIAS[c].indexOf(k) >= 0);
         if (j >= 0) mapa[c] = j;
       });
-      // Fase 12.5.9: otros precios. "Precio con factura (por unidad)" → ex:FACTURA:U · "Precio con factura (por pieza)" → ex:FACTURA:P
+      // Otros precios, solo POR UNIDAD: "Precio con factura (por unidad)" → ex:FACTURA. Las columnas "(por pieza)" no se importan.
       if (campos.indexOf('pu') >= 0) {
         const usadas = new Set(Object.keys(mapa).map(k => mapa[k]));
         Catalogo.otrosPrecios().forEach(t => {
           const k = claveCol(t.nombre);
           claves.forEach((x, j) => {
-            if (x !== k || usadas.has(j)) return;
-            const campo = 'ex:' + t.codigo + ':' + (/\([^)]*pieza[^)]*\)/i.test(String(filas[i][j])) ? 'P' : 'U');
+            if (x !== k || usadas.has(j) || /pieza/i.test(String(filas[i][j]).slice(t.nombre.length))) return;
+            const campo = 'ex:' + t.codigo;
             if (mapa[campo] == null) { mapa[campo] = j; usadas.add(j); }
           });
         });
@@ -253,7 +251,7 @@
       campos: ['codigo', 'nombre', 'marca', 'categoria', 'usos', 'unidad', 'upp', 'upc', 'cbu', 'cbp', 'cbc', 'ancho', 'alto', 'prof', 'descripcion', 'caracteristicas', 'ficha', 'imagen', 'estado'] },
     ASIGNAR: { titulo: 'Asignar productos a la sucursal', icono: 'box', porSucursal: true,
       desc: 'Solo Código y Nombre: los productos del archivo que existen en el catálogo general se asignan a la sucursal.',
-      campos: ['codigo', 'nombre', 'asignar', 'ubicacion', 'minimo', 'especial', 'costo', 'pu', 'pm', 'desde', 'pcu', 'pct', 'pz', 'ppz'] },
+      campos: ['codigo', 'nombre', 'asignar', 'ubicacion', 'minimo', 'especial', 'costo', 'pu', 'pm', 'desde', 'pcu', 'pct'] },
     ENTRADA: { titulo: 'Entrada de stock (nuevas adquisiciones)', icono: 'download', porSucursal: true,
       desc: 'Ingresa mercadería en bloque (como una compra, sin transporte). Recalcula el precio de adquisición y marca "Nuevo stock".',
       campos: ['codigo', 'presentacion', 'cantidad', 'costoPres', 'costo'] },
@@ -264,8 +262,8 @@
       desc: 'Código, presentación (unidad o caja) y lo que contó. Solo productos de la sucursal; se registra un ajuste con la diferencia.',
       campos: ['codigo', 'presentacion', 'contado', 'observacion'] },
     PRECIOS: { titulo: 'Precios', icono: 'cash', porSucursal: true,
-      desc: 'Código y los precios: unidad, por mayor (+ desde), caja cerrada, por pieza y los otros precios (con factura, de lista…). Solo productos de la sucursal.',
-      campos: ['codigo', 'pu', 'pm', 'desde', 'pcu', 'pct', 'pz', 'ppz'] },
+      desc: 'Código y los precios: unidad, por mayor (+ desde), caja cerrada y los otros precios (con factura, de lista…). Solo productos de la sucursal.',
+      campos: ['codigo', 'pu', 'pm', 'desde', 'pcu', 'pct'] },
     UBICACIONES: { titulo: 'Ubicaciones', icono: 'store', porSucursal: true,
       desc: 'Código y ubicación en la sucursal (ej. Pasillo 3 - Estante B). Solo productos de la sucursal.',
       campos: ['codigo', 'ubicacion', 'minimo', 'especial'] }
@@ -293,7 +291,7 @@
     if (na !== null && nb !== null) return Math.abs(na - nb) < 1e-6;
     return txt(a) === txt(b);
   };
-  const mostrarCampo = (k, v) => k === 'precios_extra' ? Catalogo.textoExtras(v) : k === 'precio_pieza' && !txt(v) ? 'calculado' : mostrarValor(v);   // Fase 12.5.9
+  const mostrarCampo = (k, v) => k === 'precios_extra' ? Catalogo.textoExtras(v) : mostrarValor(v);   // Fase 12.5.9
   const mostrarValor = v => (v === '' || v == null ? '—' : typeof v === 'number' ? fmt(v, 4) : String(v).length > 40 ? String(v).slice(0, 40) + '…' : String(v));
 
   /** Precios de una fila (unidad, mayor, desde, caja cerrada). ps = fila actual de PRODUCTOS_SUCURSAL (o null). */
@@ -316,7 +314,7 @@
     if (pct !== undefined && (caja === undefined || (pcu !== '' && Math.abs(n0(pcu) - puAct) < 0.005 && Math.abs(n0(pct) - totalAct) >= 0.005))) caja = pct;
     if (caja !== undefined) d.precio_caja = caja;
     if (upc === 1 && n0(d.precio_caja) > 0 && n0(p.unidades_por_caja) <= 1) avisos.push('el producto no tiene "unidades por caja": el precio de caja queda por 1 unidad');
-    leerPreciosNuevos(get, p, ps, d, errores, avisos);
+    leerOtrosPrecios(get, p, ps, d, errores, avisos);
     const fin = k => (k in d ? n0(d[k]) : n0(ps && ps[k]));
     if (fin('precio_mayor') > 0 && !(fin('cantidad_min_mayor') > 0)) avisos.push('precio por mayor sin "Mayor desde" (opcional): puede indicarlo después en el producto');
     if (fin('precio_mayor') > 0 && fin('precio_unidad') > 0 && fin('precio_mayor') > fin('precio_unidad')) avisos.push('el precio por mayor es más alto que el de unidad');
@@ -328,62 +326,24 @@
     }
     return d;
   }
-  /** Fase 12.5.9: venta por pieza y otros precios. De cada precio se guarda UN monto (por unidad o por pieza): el que cambió en el archivo. */
-  function leerPreciosNuevos(get, p, ps, d, errores, avisos) {
-    const distinto = (a, b) => Math.abs(n0(a) - n0(b)) >= 0.005;
-    const uni = txt(p.unidad) || 'unidad';
-    // ¿Cuántas piezas trae? 0, 1 o "-" = ya no se vende por pieza
-    const pzAct = Catalogo.piezas(ps, p);
-    let pz = pzAct;
-    const vPz = leerNum(get('pz'), 'Piezas por unidad', errores, { dec: 3 });
-    if (vPz !== undefined) {
-      if (n0(vPz) > 1 && n0(vPz) !== Math.round(n0(vPz))) { errores.push('Piezas por unidad debe ser un número entero (ej. 12)'); return; }
-      pz = n0(vPz) > 1 ? n0(vPz) : 0;
-      if (pz !== pzAct) d.piezas_por_unidad = pz || '';
-    }
-    const sinPiezas = que => errores.push(que + ': para poner un precio por pieza llene también «Piezas por unidad» (cuántas piezas trae 1 ' + uni + ')');
-
-    // Precio por pieza suelta: vacío o igual al calculado = se calcula solo
-    const puFin = 'precio_unidad' in d ? n0(d.precio_unidad) : n0(ps && ps.precio_unidad);
-    const vP = leerNum(get('ppz'), 'Precio por pieza', errores, { mayorCero: true });
-    if (vP !== undefined && (vP === '' || distinto(vP, Catalogo.precioPieza(ps || {}, p)))) {
-      if (vP !== '' && !pz) sinPiezas('Precio por pieza');
-      else d.precio_pieza = vP !== '' && pz && distinto(vP, red(puFin / pz, 2)) ? vP : '';
-    }
-    if (!pz && pzAct && txt(ps && ps.precio_pieza)) d.precio_pieza = '';
-
-    // Otros precios
+  /** Otros precios (con factura, de lista…), POR UNIDAD del producto. La importación nunca toca las piezas ni el precio por pieza. */
+  function leerOtrosPrecios(get, p, ps, d, errores, avisos) {
     const ex = Object.assign({}, Catalogo.preciosExtra(ps));
-    const antes = JSON.stringify(ex, Object.keys(ex).sort());
+    let cambio = false;
     Catalogo.otrosPrecios().forEach(t => {
-      const k = t.codigo;
-      const vU = leerNum(get('ex:' + k + ':U'), t.nombre + ' (por unidad)', errores, { mayorCero: true });
-      const vZ = leerNum(get('ex:' + k + ':P'), t.nombre + ' (por pieza)', errores, { mayorCero: true });
-      const actU = Catalogo.extraUnidad(ps || {}, p, k), actZ = Catalogo.extraPieza(ps || {}, p, k);
-      const cU = vU !== undefined && distinto(vU, actU), cZ = vZ !== undefined && distinto(vZ, actZ);
-      const poner = (clave, v) => { delete ex[k]; delete ex['P-' + k]; if (v !== '') ex[clave] = v; };
-      if (cU && vU !== '' && cZ && vZ !== '') {
-        // Los dos cambiaron: vale si dicen lo mismo; si no, no se puede saber cuál es
-        if (pz && (!distinto(vZ, red(vU / pz, 2)) || !distinto(vU, red(vZ * pz, 2)))) poner(distinto(vZ, red(vU / pz, 2)) ? 'P-' + k : k, distinto(vZ, red(vU / pz, 2)) ? vZ : vU);
-        else errores.push(t.nombre + ': escriba el precio por unidad O por pieza, no los dos (se guarda uno y el otro se calcula)');
-      } else if (cU && vU !== '') poner(k, vU);
-      else if (cZ && vZ !== '') { if (pz) poner('P-' + k, vZ); else sinPiezas(t.nombre); }
-      else if (cU || cZ) poner(k, '');
+      const v = leerNum(get('ex:' + t.codigo), t.nombre, errores, { mayorCero: true });
+      if (v === undefined || Math.abs(n0(v) - n0(Catalogo.extraUnidad(ps || {}, p, t.codigo))) < 0.005) return;
+      delete ex[t.codigo]; delete ex['P-' + t.codigo];
+      if (v !== '') ex[t.codigo] = v;
+      cambio = true;
     });
-    // Si deja de venderse por pieza, lo que estaba por pieza pasa a la unidad
-    if (!pz) Object.keys(ex).filter(k => /^P-/.test(k)).forEach(k => { const c = k.slice(2); if (!(n0(ex[c]) > 0) && pzAct) ex[c] = red(n0(ex[k]) * pzAct, 2); delete ex[k]; });
+    if (!cambio) return;
     const claves = Object.keys(ex).sort();
-    if (JSON.stringify(ex, claves) !== antes) d.precios_extra = claves.length ? JSON.stringify(ex, claves) : '';
-
-    // Avisos
+    d.precios_extra = claves.length ? JSON.stringify(ex, claves) : '';
     const costo = 'costo_promedio' in d ? n0(d.costo_promedio) : n0(ps && ps.costo_promedio);
-    const nuevo = Object.assign({}, ps || {}, d);
-    if (costo > 0) {
-      if (pz && Catalogo.precioPieza(nuevo, p) > 0 && Catalogo.precioPieza(nuevo, p) < costo / pz - 0.005) avisos.push('precio por pieza bajo el precio de adquisición');
-      Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { const v = Catalogo.extraUnidad(nuevo, p, t.codigo); if (v > 0 && v < costo) avisos.push(t.nombre.toLowerCase() + ' bajo el precio de adquisición'); });
-    }
+    if (costo > 0) Catalogo.otrosPrecios('PRECIO_VENTA').forEach(t => { if (n0(ex[t.codigo]) > 0 && n0(ex[t.codigo]) < costo) avisos.push(t.nombre.toLowerCase() + ' bajo el precio de adquisición'); });
   }
-  const NOMBRES = { piezas_por_unidad: 'Piezas por unidad', precio_pieza: 'P. pieza', precios_extra: 'Otros precios', ubicacion: 'Ubicación', stock_minimo: 'Mínimo', producto_especial: 'Especial', costo_promedio: 'P. adquisición',
+  const NOMBRES = { precios_extra: 'Otros precios', ubicacion: 'Ubicación', stock_minimo: 'Mínimo', producto_especial: 'Especial', costo_promedio: 'P. adquisición',
     precio_unidad: 'P. unidad', precio_mayor: 'P. mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Total caja',
     nombre: 'Nombre', marca_id: 'Marca', categoria_id: 'Categoría', usos: 'Usos', unidad: 'Unidad', unidades_por_paquete: 'Unid. paquete',
     unidades_por_caja: 'Unid. caja', codigo_barras_unidad: 'Barras unidad', codigo_barras_paquete: 'Barras paquete', codigo_barras_caja: 'Barras caja',
@@ -915,12 +875,10 @@
       'La columna "Nombre" es solo de referencia.'],
     PRECIOS: ['PRECIOS: Código y los precios. Precio unidad · Precio mayor (por unidad) + "Mayor desde" (opcional: desde cuántas unidades vale) · Caja cerrada (precio de UNA unidad al vender la caja completa).',
       'Celda vacía = el precio no cambia. 0 o "-" = quitar el precio. Solo productos asignados a esta sucursal.',
-      'VENDER POR PIEZA: en "Piezas por unidad" escriba cuántas piezas trae la unidad (ej. 12 si la unidad es DOC). Con eso se activa la venta por pieza. "-" = ya no se vende por pieza.',
-      'Precio por pieza suelta: lo que cobra por UNA pieza. Vacío = no cambia; si nunca lo escribió, se calcula solo (precio unidad ÷ piezas). "-" = volver al calculado.',
-      'OTROS PRECIOS (con factura, de lista, de competencia…): cada uno tiene 2 columnas, "por unidad" y "por pieza". Llene UNA sola: el sistema calcula la otra.',
-      'Ejemplo: DOC de 12 piezas. Precio con factura (por unidad) 58 → la pieza sale a 4,83. O Precio con factura (por pieza) 9 → la DOC sale a 108.',
+      'OTROS PRECIOS (con factura, de lista, de competencia…): también por unidad, igual que los demás.',
+      'Los precios por pieza no van aquí: se calculan solos con las piezas que tiene cada producto (Productos de la sucursal → Editar).',
       'Para agregar un tipo de precio nuevo: Productos de la sucursal → Editar → "Agregar o cambiar tipos de precio". Después descargue otra vez la plantilla.',
-      'Las columnas "Nombre" y "Unidad" son solo de referencia.'],
+      'La columna "Nombre" es solo de referencia.'],
     UBICACIONES: ['UBICACIONES: Código y Ubicación (ej. Pasillo 3 - Estante B). Escriba "-" para borrar una ubicación.',
       'Solo productos asignados a esta sucursal. La columna "Nombre" es solo de referencia.',
       'Opcional: si agrega una columna "Stock mínimo" o "Producto especial" (SI/NO), también se cargan.']
@@ -962,16 +920,13 @@
         filas: asignados().sort((a, b) => txt(a.ps.ubicacion).localeCompare(txt(b.ps.ubicacion), 'es') || porNombre(a.p, b.p))
           .map(x => [txt(x.p.codigo), txt(x.p.nombre), 'UNIDAD', '']) };
     } else if (tipoId === 'PRECIOS') {
-      hoja = { columnas: [{ t: 'Código', w: 14 }, { t: 'Nombre (referencia)', w: 46 }, { t: 'Unidad (referencia)', w: 11 }, { t: 'Precio unidad', w: 12, tipo: 'bs' }, { t: 'Precio mayor', w: 12, tipo: 'bs' },
-        { t: 'Mayor desde (u)', w: 11, tipo: 'num' }, { t: 'Caja cerrada (por unidad)', w: 14, tipo: 'bs' },
-        { t: 'Piezas por unidad', w: 10, tipo: 'num' }, { t: 'Precio por pieza suelta', w: 13, tipo: 'bs' }]
-          .concat(...Catalogo.otrosPrecios().map(t => [{ t: t.nombre + ' (por unidad)', w: 14, tipo: 'bs' }, { t: t.nombre + ' (por pieza)', w: 14, tipo: 'bs' }])),
+      hoja = { columnas: [{ t: 'Código', w: 14 }, { t: 'Nombre (referencia)', w: 46 }, { t: 'Precio unidad', w: 12, tipo: 'bs' }, { t: 'Precio mayor', w: 12, tipo: 'bs' },
+        { t: 'Mayor desde (u)', w: 11, tipo: 'num' }, { t: 'Caja cerrada (por unidad)', w: 14, tipo: 'bs' }]
+          .concat(Catalogo.otrosPrecios().map(t => ({ t: t.nombre + ' (por unidad)', w: 14, tipo: 'bs' }))),
         filas: asignados().map(x => {
-          const ex = Catalogo.preciosExtra(x.ps), pz = Catalogo.piezas(x.ps, x.p);
           const upc = n0(x.p.unidades_por_caja) > 1 ? n0(x.p.unidades_por_caja) : 1;
-          return [txt(x.p.codigo), txt(x.p.nombre), txt(x.p.unidad), nx(x.ps.precio_unidad), nx(x.ps.precio_mayor), nx(x.ps.cantidad_min_mayor), n0(x.ps.precio_caja) ? red(n0(x.ps.precio_caja) / upc, 4) : '',
-            pz || '', pz ? nx(x.ps.precio_pieza) : '']
-            .concat(...Catalogo.otrosPrecios().map(t => [nx(ex[t.codigo]), nx(ex[t.codigo]) || !pz ? '' : nx(ex['P-' + t.codigo])]));     // solo el monto que se escribió
+          return [txt(x.p.codigo), txt(x.p.nombre), nx(x.ps.precio_unidad), nx(x.ps.precio_mayor), nx(x.ps.cantidad_min_mayor), n0(x.ps.precio_caja) ? red(n0(x.ps.precio_caja) / upc, 4) : '']
+            .concat(Catalogo.otrosPrecios().map(t => nx(Catalogo.extraUnidad(x.ps, x.p, t.codigo))));
         }) };
     } else {
       hoja = { columnas: [{ t: 'Código', w: 14 }, { t: 'Nombre (referencia)', w: 46 }, { t: 'Ubicación', w: 24 }],
