@@ -1802,7 +1802,7 @@
   }
 
   function calcularPrecios(fPS, p, op) {
-    const upc = n0(p.unidades_por_caja);
+    const upc = n0(p.unidades_por_caja), uni = singular(p);   // Fase 12.5.4: la unidad del producto (ej. DOC)
     const v = id => num($('#' + id, fPS).value);
     const adq0 = v('sCosto');
     const guardados = pctGuardados();
@@ -1813,10 +1813,10 @@
       caja: pctDe(v('sPC'), guardados.caja)
     };
     // Fase 7.9: la fila de caja cerrada se muestra siempre (aunque no tenga unidades por caja)
-    const filas = [['unidad', 'Precio por unidad', 'por unidad'], ['mayor', 'Precio por mayor', 'por unidad'],
-      ['caja', 'Precio por caja cerrada', upc > 1 ? 'por unidad · caja de ' + fmt(upc) + ' ' + (p.unidad || 'u') : 'por unidad (sin unidades por caja)']];
+    const filas = [['unidad', 'Precio por ' + esc(uni), 'por ' + uni], ['mayor', 'Precio por mayor', 'por ' + uni],
+      ['caja', 'Precio por caja cerrada', upc > 1 ? 'por ' + uni + ' · caja de ' + fmt(upc) + ' ' + plural(p) : 'por ' + uni + ' (sin unidades por caja)']];
     const fila = ([k, titulo, sub]) => '<tr data-k="' + k + '"><td><b>' + titulo + '</b><span class="sub">' + esc(sub) + '</span>' +
-      (k === 'mayor' ? '<label class="sub">Desde <input class="entrada mini-num" id="kMin" inputmode="decimal" value="' + esc(fmtNum($('#sCM', fPS).value)) + '"> u</label>' : '') + '</td>' +
+      (k === 'mayor' ? '<label class="sub">Desde <input class="entrada mini-num" id="kMin" inputmode="decimal" value="' + esc(fmtNum($('#sCM', fPS).value)) + '"> ' + esc(uni) + '</label>' : '') + '</td>' +
       '<td><div class="con-sufijo"><input class="entrada" data-pct list="kPresets" inputmode="decimal" value="' + esc(fmtNum(ini[k])) + '"><span>%</span></div></td>' +
       '<td><div class="con-sufijo"><span>Bs</span><input class="entrada" data-precio inputmode="decimal"></div></td>' +
       '<td class="num" data-gan></td></tr>';
@@ -1824,15 +1824,15 @@
     const html = '<p class="nota">Escriba el <b>% de ganancia</b> y se calcula el precio, o escriba el <b>precio</b> y se calcula el %. ' +
       'Al final pulse <b>Copiar a los precios</b> y luego <b>Guardar</b> en el producto.</p>' +
       '<div class="form-2">' +
-      campoNum('kAdq', 'Precio de adquisición por unidad (Bs)', adq0 == null ? '' : adq0, { attrs: op.costoEditable ? '' : ' readonly', req: true }) +
+      campoNum('kAdq', 'Precio de adquisición por ' + uni + ' (Bs)', adq0 == null ? '' : adq0, { attrs: op.costoEditable ? '' : ' readonly', req: true }) +
       (upc > 1 ? campoNum('kAdqCaja', 'o por caja de ' + fmt(upc) + ' (Bs)', adq0 > 0 ? redondear(adq0 * upc, 2) : '', { attrs: op.costoEditable ? '' : ' readonly',
-        ayuda: 'Si sabe lo que cuesta la caja, escríbalo aquí y se calcula el de la unidad.' }) : '') +
+        ayuda: 'Si sabe lo que cuesta la caja, escríbalo aquí y se calcula el de 1 ' + uni + '.' }) : '') +
       campoLista('kRed', 'Redondear precios calculados', [['0', 'Sin redondear'], ['0.1', 'Hacia arriba a 0,10'], ['0.5', 'Hacia arriba a 0,50'], ['1', 'Hacia arriba a 1 Bs']],
         localStorage.getItem('ferreteria_redondeo') || '0') +
       '</div>' +
       '<datalist id="kPresets">' + PCT_PRESETS.map(x => '<option value="' + x + '">').join('') + '</datalist>' +
       '<div class="chips-pct"><span>% rápido para todos:</span>' + PCT_PRESETS.slice(0, 8).map(x => '<button type="button" class="chip" data-todos="' + x + '">' + x + '%</button>').join('') + '</div>' +
-      '<div class="tabla-env"><table class="tabla calc"><thead><tr><th>Precio</th><th>% ganancia</th><th>Precio de venta</th><th class="num">Ganancia por unidad</th></tr></thead><tbody>' +
+      '<div class="tabla-env"><table class="tabla calc"><thead><tr><th>Precio</th><th>% ganancia</th><th>Precio de venta</th><th class="num">Ganancia por ' + esc(uni) + '</th></tr></thead><tbody>' +
       filas.map(fila).join('') + '</tbody></table></div><div class="f-msg"></div>';
 
     const m = modalAncho({
@@ -1850,7 +1850,7 @@
       const base = adq() * factorFila(k);
       $('[data-gan]', tr(k)).innerHTML = precioV > 0 && base > 0
         ? '<span class="' + (precioV < base ? 'txt-rojo' : 'txt-verde') + '">' + U.bs(precioV - base) + '</span>' +
-          (k === 'caja' && upc > 1 ? '<span class="sub">c/u · <b>Caja: ' + U.bs(redondear(precioV * upc, 2)) + '</b></span>' : '')
+          (k === 'caja' && upc > 1 ? '<span class="sub">por ' + esc(uni) + ' · <b>Caja: ' + U.bs(redondear(precioV * upc, 2)) + '</b></span>' : '')
         : '—';
     };
     const desdePct = k => {
