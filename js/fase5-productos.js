@@ -2871,7 +2871,22 @@
     }).join('');
 
     const precioFila = (t, v, extra) => n0(v) > 0 ? '<div class="dato"><span>' + t + '</span><b>' + U.bs(v) + (extra || '') + '</b></div>' : '';
-    const margen = v => veCostos() && costo > 0 && n0(v) > 0 ? ' <small class="' + (n0(v) < costo ? 'txt-rojo' : 'txt-verde') + '">(' + fmt((n0(v) - costo) / costo * 100, 1) + '%)</small>' : '';
+    const margen = v => veCostos() && costo > 0 && n0(v) > 0 ? ' <small class="solo-costo ' + (n0(v) < costo ? 'txt-rojo' : 'txt-verde') + '">(' + fmt((n0(v) - costo) / costo * 100, 1) + '%)</small>' : '';
+    // Fase 12.5.7: a la vista, el precio por pieza y los otros precios; los de unidad, mayor y caja en un acordeón; el de adquisición (y los %) con una casilla
+    const pzF = asig ? piezas(ps, p) : 0;
+    const porPz = v => pzF && n0(v) > 0 ? ' <small>(pieza ' + U.bs(redondear(n0(v) / pzF, 2)) + ')</small>' : '';
+    const preciosNuevos = !asig ? '' :
+      (pzF ? precioFila('Precio por pieza', precioPieza(ps, p), margen(precioPieza(ps, p) * pzF)) : '') +
+      otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos()).map(t => precioFila(esc(t.nombre), extraUnidad(ps, p, t.codigo),
+        (extraPieza(ps, p, t.codigo) > 0 ? ' <small>(pieza ' + U.bs(extraPieza(ps, p, t.codigo)) + ')</small>' : '') + (t.lista === 'PRECIO_VENTA' ? '' : ' <small>informativo</small>') +
+        margen(extraUnidad(ps, p, t.codigo)))).join('');
+    const uF = pzF ? esc(singular(p)) : 'unidad';
+    const preciosBase = !asig ? '' :
+      precioFila('Precio por ' + uF + (pzF ? ' (' + fmt(pzF) + ' piezas)' : ''), ps.precio_unidad, porPz(ps.precio_unidad) + margen(ps.precio_unidad)) +
+      precioFila('Precio por mayor' + (n0(ps.cantidad_min_mayor) ? ' (desde ' + fmt(ps.cantidad_min_mayor) + (pzF ? ' ' + uF : '') + ')' : ''), ps.precio_mayor, porPz(ps.precio_mayor) + margen(ps.precio_mayor)) +
+      (upc > 1 ? precioFila('Caja cerrada, por ' + uF, redondear(n0(ps.precio_caja) / upc, 2), porPz(n0(ps.precio_caja) / upc) + margen(n0(ps.precio_caja) / upc)) +
+        precioFila('Caja completa (' + fmt(upc) + ' ' + esc(plural(p)) + ')', ps.precio_caja, '')
+        : precioFila('Precio caja cerrada', ps.precio_caja, porPz(ps.precio_caja) + margen(ps.precio_caja)));
 
     const html = leida +
       '<div class="ficha">' +
@@ -2886,15 +2901,11 @@
         (asig && nuevoAqui ? ETQ_NUEVO : '') + '</span>' +
         '<b>' + (asig ? esc(textoStock(st.get(suc.id + '|' + p.id) || 0, p, ps)) : 'No asignado') + '</b>' +
         '</div>' + (asig && txt(ps.ubicacion) ? '<div class="ficha-ubic"><span>Ubicación</span><b>📍 ' + esc(ps.ubicacion) + '</b></div>' : '') : '') +
-      (asig ? '<div class="ficha-precios">' +
-        (piezas(ps, p) ? precioFila('Precio por pieza', precioPieza(ps, p), veCostos() && costo > 0 && precioPieza(ps, p) > 0 ? ' <small class="' + (precioPieza(ps, p) < costo / piezas(ps, p) - 0.005 ? 'txt-rojo' : 'txt-verde') + '">(' +
-          fmt((precioPieza(ps, p) * piezas(ps, p) / costo - 1) * 100, 1) + '%)</small>' : '') : '') +
-        precioFila(piezas(ps, p) ? 'Precio por ' + esc(singular(p)) + ' (' + fmt(piezas(ps, p)) + ' piezas)' : 'Precio unidad', ps.precio_unidad, margen(ps.precio_unidad)) +
-        precioFila('Precio por mayor', ps.precio_mayor, (n0(ps.cantidad_min_mayor) ? ' <small>desde ' + fmt(ps.cantidad_min_mayor) + '</small>' : '') + margen(ps.precio_mayor)) +
-        precioFila('Precio caja' + (upc > 1 ? ' (' + fmt(upc) + ')' : ' cerrada'), ps.precio_caja, upc > 1 ? ' <small>= ' + U.bs(n0(ps.precio_caja) / upc) + ' c/u</small>' + margen(n0(ps.precio_caja) / upc) : margen(ps.precio_caja)) +
-        otrosPrecios().filter(t => t.lista === 'PRECIO_VENTA' || veInformativos()).map(t => precioFila(esc(t.nombre), extraUnidad(ps, p, t.codigo), (extraPieza(ps, p, t.codigo) > 0 ? ' <small>pieza ' + U.bs(extraPieza(ps, p, t.codigo)) + '</small>' : '') + (t.lista === 'PRECIO_VENTA' ? '' : ' <small>informativo</small>'))).join('') +
-        (!n0(ps.precio_unidad) && !n0(ps.precio_mayor) && !n0(ps.precio_caja) ? '<div class="dato"><span>Precios</span><b class="suave">Sin precio cargado</b></div>' : '') +
-        (veCostos() ? '<div class="dato"><span>Precio de adquisición</span><b>' + (costo ? U.bs(redondear(costo, 2)) : '—') + '</b></div>' : '') +
+      (asig ? '<div class="ficha-precios sin-costo">' + preciosNuevos +
+        (preciosBase ? '<details class="ficha-acor"' + (preciosNuevos ? '' : ' open') + '><summary>Precio por ' + uF + ', mayor y caja cerrada</summary>' + preciosBase + '</details>' : '') +
+        (!preciosBase && !preciosNuevos ? '<div class="dato"><span>Precios</span><b class="suave">Sin precio cargado</b></div>' : '') +
+        (veCostos() ? '<label class="check chico ficha-chk"><input type="checkbox" data-ver-costo><span>Mostrar precio de adquisición</span></label>' +
+          '<div class="dato solo-costo"><span>Precio de adquisición' + (pzF ? ' por ' + uF : '') + '</span><b>' + (costo ? U.bs(redondear(costo, 2)) + porPz(costo) : '—') + '</b></div>' : '') +
         (n0(ps.stock_minimo) ? '<div class="dato"><span>Stock mínimo</span><b>' + fmt(ps.stock_minimo) + '</b></div>' : '') +
         (ps.producto_especial === 'SI' ? '<div class="dato"><span>Tipo</span><b><span class="etiqueta naranja">Producto especial</span></b></div>' : '') +
         '</div>' : '') +
@@ -2923,6 +2934,11 @@
     }
     botones.push({ t: 'Cerrar', clase: 'btn-principal' });
     const f = modalAncho({ titulo: 'Producto · ' + p.codigo, html: html, botones: botones });
+    const chkC = $('[data-ver-costo]', f);
+    if (chkC) {
+      chkC.onchange = () => { chkC.defaultChecked = chkC.checked; $('.ficha-precios', f).classList.toggle('sin-costo', !chkC.checked); };
+      f.addEventListener('click', e => { if (e.target === f) $('[data-cerrar]', f).click(); });     // la ficha no tiene nada que guardar: se cierra al tocar afuera
+    }
     const principal = $('.g-principal', f);
     $$('.g-miniaturas img', f).forEach(i => { i.onclick = () => { principal.src = i.src; }; });
   }

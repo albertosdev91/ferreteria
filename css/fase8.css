@@ -149,3 +149,7 @@
 .pz-det { margin-bottom: 10px; }
 .pz-det summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
 .ayuda button.enlace { background: none; border: 0; padding: 0; color: var(--azul); text-decoration: underline; font: inherit; cursor: pointer; }
+.ficha-precios.sin-costo .solo-costo { display: none; }
+.ficha-acor { margin: 6px 0; border: 1px solid var(--borde); border-radius: 10px; padding: 0 12px; }
+.ficha-acor summary { cursor: pointer; padding: 10px 0; font-weight: 600; font-size: 14px; }
+.ficha-chk { margin: 8px 0 4px; }
