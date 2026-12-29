@@ -524,14 +524,14 @@
   const CAMPOS = { precio_unidad: 'P. unidad', precio_mayor: 'P. mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Total caja', piezas_por_unidad: 'Piezas por unidad', precio_pieza: 'P. pieza',
     precios_extra: 'Otros precios', costo_promedio: 'P. adquisición', ubicacion: 'Ubicación', stock_minimo: 'Stock mínimo', producto_especial: 'Especial', revisar_precios: 'Precios por revisar', estado: 'Estado',
     nombre: 'Nombre', codigo: 'Código', razon_social: 'Nombre', nit_ci: 'NIT/CI', telefono: 'Teléfono', direccion: 'Dirección', limite_credito: 'Límite de crédito', plazo_pago_dias: 'Plazo (días)',
-    marca_id: 'Marca', categoria_id: 'Categoría', unidades_por_caja: 'Unid. por caja', unidades_por_paquete: 'Unid. por paquete', imagen_principal_url: 'Imagen', descripcion: 'Descripción',
+    marcas: 'Marcas', marca_id: 'Marca', categoria_id: 'Categoría', unidades_por_caja: 'Unid. por caja', unidades_por_paquete: 'Unid. por paquete', imagen_principal_url: 'Imagen', descripcion: 'Descripción',
     caracteristicas: 'Características', peso_caja_kg: 'Peso caja (kg)', motivo_anulacion: 'Motivo', aprobacion: 'Aprobación', total: 'Total', solo_contado: 'Solo al contado', cuenta_semanal: 'Cuenta semanal',
     responsable_nombre: 'Responsable', responsable_telefono: 'Tel. responsable', ve_costo: 'Ve costo', puede_cobrar: 'Puede cobrar', fecha_vencimiento: 'Vence' };
   const OCULTOS = ['id', 'sincronizado_en', 'actualizado_en', 'actualizado_por', 'creado_en', 'creado_por', 'dispositivo_id', 'empresa_id', 'anulado_en', 'anulado_por', 'aprobado_en', 'aprobado_por', 'credito_permiso'];
   const nomCampo = k => CAMPOS[k] || String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
   /** "Campo: antes → ahora" a partir de los JSON de AUDITORIA (si vienen cortados, solo los nombres de los campos). */
   function cambiosTexto(a, d, cat) {
-    const ver = (k, v) => v === '' || v == null ? '—' : k === 'precios_extra' ? Catalogo.textoExtras(v) || '—' : k === 'marca_id' ? (cat && cat.nombreMarca(v)) || '?' : k === 'categoria_id' ? (cat && cat.rutaCategoria(v)) || '?'
+    const ver = (k, v) => v === '' || v == null ? '—' : k === 'precios_extra' ? Catalogo.textoExtras(v) || '—' : k === 'marcas' ? String(v).split(',').map(i => (cat && cat.nombreMarca(i)) || '?').join(', ') : k === 'marca_id' ? (cat && cat.nombreMarca(v)) || '?' : k === 'categoria_id' ? (cat && cat.rutaCategoria(v)) || '?'
       : typeof v === 'number' ? fmt(v) : /^[0-9a-f-]{36}$/i.test(String(v)) ? '(otro)' : String(v).slice(0, 60);
     try {
       const x = JSON.parse(a || '{}'), y = JSON.parse(d || '{}');

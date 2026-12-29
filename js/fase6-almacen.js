@@ -310,7 +310,10 @@
   // ============================================================
   //  PANTALLA: PROVEEDORES
   // ============================================================
-  const fProv = { empresaId: '', buscar: '', estado: 'ACTIVO' };
+  const fProv = { empresaId: '', buscar: '', porMarca: false, estado: 'ACTIVO' };
+  /** Fase 12.5.13: PROVEEDORES.marcas = ids de MARCAS separados por coma. */
+  const idsMarcas = p => txt(p && p.marcas).split(',').map(x => x.trim()).filter(Boolean);
+  const nombresMarcas = (c, p) => idsMarcas(p).map(id => c.nombreMarca(id)).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
 
   App.pantalla('proveedores', {
     refrescar: true,
@@ -320,6 +323,7 @@
       vistaValida(fProv, a, true);
       if (!fProv.empresaId) { raiz.innerHTML = '<div class="titulo"><div><h1>Proveedores</h1></div></div>' + vacio('truck', 'Todavía no hay empresas.'); return; }
       const provs = await proveedoresDe(fProv.empresaId, true);
+      const c = await Catalogo.cargar();
       const pp = await Datos.listar('PROVEEDOR_PRODUCTOS', x => activo(x));
       const nProd = new Map();
       pp.forEach(x => nProd.set(String(x.proveedor_id), (nProd.get(String(x.proveedor_id)) || 0) + 1));
@@ -335,21 +339,24 @@
         '<div class="acciones-fila"><button class="btn btn-borde" data-acc="exportar">' + ico('download') + 'Exportar Excel</button>' +
         '<button class="btn btn-principal" data-acc="nuevo">' + icoX('mas') + 'Nuevo proveedor</button></div></div>' +
         '<div class="filtros">' + selectorHtml(fProv, a, { soloEmpresa: true }) +
-        '<div class="campo"><label for="pvBuscar">Buscar</label><input class="entrada" id="pvBuscar" value="' + esc(fProv.buscar) + '" autocomplete="off" placeholder="Nombre, NIT, contacto o teléfono"></div>' +
+        '<div class="campo"><label for="pvBuscar">Buscar</label><input class="entrada" id="pvBuscar" value="' + esc(fProv.buscar) + '" autocomplete="off" placeholder="Nombre, NIT, contacto o teléfono">' +
+          '<label class="check" style="margin-top:8px"><input type="checkbox" id="pvPorMarca"' + (fProv.porMarca ? ' checked' : '') + '><span>Buscar por marca</span></label></div>' +
         '<div class="campo corto"><label for="pvEstado">Mostrar</label>' + lista('pvEstado', [['ACTIVO', 'Activos'], ['INACTIVO', 'Inactivos'], ['TODOS', 'Todos']], fProv.estado) + '</div></div>' +
         '<div id="pvLista"></div>';
 
       const pintar = () => {
         const b = norm(fProv.buscar);
         const vista = provs.filter(p => (fProv.estado === 'TODOS' || (fProv.estado === 'INACTIVO') === (p.estado === 'INACTIVO')) &&
-          (!b || norm([p.razon_social, p.nit, p.contacto, p.telefono].join(' ')).indexOf(b) >= 0));
+          (!b || norm([p.razon_social, p.nit, p.contacto, p.telefono].concat(fProv.porMarca ? nombresMarcas(c, p) : []).join(' ')).indexOf(b) >= 0));
         const cont = $('#pvLista', raiz);
         if (!provs.length) { cont.innerHTML = vacio('truck', '<b>Todavía no hay proveedores.</b><br>Créelos aquí o al registrar una compra.', '<button class="btn btn-principal" data-acc="nuevo" style="margin-top:12px">' + icoX('mas') + 'Nuevo proveedor</button>'); return; }
-        if (!vista.length) { cont.innerHTML = vacio('search', 'Ningún proveedor coincide.'); return; }
+        if (!vista.length) { cont.innerHTML = vacio('search', 'Ningún proveedor coincide.' + (b && !fProv.porMarca ? '<br>¿Es una marca? Active «Buscar por marca».' : '')); return; }
         cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Proveedor</th><th>Contacto</th><th>Condiciones</th>' +
           '<th class="num">Productos</th><th class="num">Deuda</th><th>Estado</th><th></th></tr></thead><tbody>' +
           vista.map(p => '<tr class="clic' + (activo(p) ? '' : ' inactivo') + '" data-acc="editar" data-id="' + esc(p.id) + '">' +
-            '<td><b>' + esc(p.razon_social) + '</b>' + etiquetaEnvio(pend[p.id]) + (p.nit ? '<span class="sub">NIT ' + esc(p.nit) + '</span>' : '') + '</td>' +
+            '<td><b>' + esc(p.razon_social) + '</b>' + etiquetaEnvio(pend[p.id]) + (p.nit ? '<span class="sub">NIT ' + esc(p.nit) + '</span>' : '') +
+              (txt(p.descripcion) ? '<span class="sub">' + esc(txt(p.descripcion).slice(0, 90)) + (txt(p.descripcion).length > 90 ? '…' : '') + '</span>' : '') +
+              (nombresMarcas(c, p).length ? '<span class="sub"><b>Marcas:</b> ' + esc(nombresMarcas(c, p).join(', ')) + '</span>' : '') + '</td>' +
             '<td>' + esc(p.contacto || '—') + (p.telefono ? '<span class="sub">' + esc(p.telefono) + '</span>' : '') + '</td>' +
             '<td>' + esc(p.condiciones_pago || '—') + (n0(p.plazo_pago_dias) ? '<span class="sub">Plazo ' + fmt(p.plazo_pago_dias) + ' días</span>' : '') + '</td>' +
             '<td class="num">' + (nProd.get(String(p.id)) || 0) + '</td>' +
@@ -362,6 +369,10 @@
       pintar();
       const iB = $('#pvBuscar', raiz);
       iB.oninput = () => { fProv.buscar = iB.value; pintar(); };
+      const cM = $('#pvPorMarca', raiz);
+      const guia = () => { iB.placeholder = fProv.porMarca ? 'Nombre, NIT, contacto, teléfono o marca' : 'Nombre, NIT, contacto o teléfono'; };
+      guia();
+      cM.onchange = () => { fProv.porMarca = cM.checked; guia(); pintar(); iB.focus(); };
       $('#pvEstado', raiz).onchange = e => { fProv.estado = e.target.value; pintar(); };
       enlazarSelector(raiz, fProv, () => App.refrescarContexto());
       raiz.onclick = async ev => {
@@ -380,11 +391,13 @@
   });
 
   /** Crear / editar proveedor. Devuelve el id guardado (o null). */
-  function formProveedor(p, empresaId) {
+  async function formProveedor(p, empresaId) {
+    const c = await Catalogo.cargar();
     return new Promise(listo => {
       const nuevo = !p;
       p = p || {};
-      App.modal({
+      const elegidas = idsMarcas(p);
+      const f = App.modal({
         titulo: nuevo ? 'Nuevo proveedor' : 'Editar proveedor',
         html: '<div class="form-2">' +
           campo('vRazon', 'Nombre o razón social', p.razon_social, { req: true, clase: 'todo', attrs: ' maxlength="100" autocomplete="off"' }) +
@@ -393,6 +406,9 @@
           campo('vTel', 'Teléfono', p.telefono, { tipo: 'tel', attrs: ' maxlength="30"' }) +
           campo('vEmail', 'Correo', p.email, { tipo: 'email', attrs: ' maxlength="80"' }) +
           campo('vDir', 'Dirección', p.direccion, { clase: 'todo', attrs: ' maxlength="150"' }) +
+          '<div class="campo todo"><label for="vDesc">Descripción</label><textarea class="entrada" id="vDesc" rows="2" maxlength="300" placeholder="Opcional. Ej. Importador de herramientas, entrega los martes">' + esc(p.descripcion) + '</textarea></div>' +
+          '<div class="campo todo" style="position:relative"><label for="vMarca">Marcas que maneja</label><div class="chips" id="vMarcasSel" style="margin:0 0 6px"></div>' +
+            '<input class="entrada" id="vMarca" autocomplete="off" placeholder="Escriba para buscar una marca"><div class="dv-sug" id="vMarcaSug" style="top:100%;max-height:230px;overflow:auto"></div></div>' +
           campo('vCond', 'Condiciones de pago', p.condiciones_pago, { clase: 'todo', ph: 'Ej. Crédito 30 días · 2% de descuento por pronto pago', attrs: ' maxlength="150"' }) +
           campoNum('vPlazo', 'Plazo de pago (días)', p.plazo_pago_dias, { ayuda: 'Se usa para la fecha de vencimiento de las compras a crédito.' }) +
           (nuevo ? '' : campoLista('vEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo']], p.estado || 'ACTIVO')) +
@@ -407,7 +423,8 @@
             if (nit && otros.some(x => txt(x.nit) === nit) && !(await App.confirmar('NIT repetido', 'Otro proveedor tiene el NIT ' + nit + '. ¿Guardar igual?', 'Guardar'))) return false;
             const plazo = leerNumero(m, 'vPlazo', 'el plazo', { dec: 0 });
             const fila = { razon_social: razon, nit: nit, contacto: txt($('#vContacto', m).value), telefono: txt($('#vTel', m).value),
-              email: txt($('#vEmail', m).value), direccion: txt($('#vDir', m).value), condiciones_pago: txt($('#vCond', m).value), plazo_pago_dias: plazo };
+              email: txt($('#vEmail', m).value), direccion: txt($('#vDir', m).value), condiciones_pago: txt($('#vCond', m).value), plazo_pago_dias: plazo,
+              descripcion: txt($('#vDesc', m).value), marcas: elegidas.join(',') };
             if (nuevo) Object.assign(fila, { id: U.uuid(), empresa_id: empresaId, estado: 'ACTIVO' });
             else Object.assign(fila, { id: p.id, estado: $('#vEstado', m).value });
             await Datos.guardar('PROVEEDORES', fila);
@@ -417,6 +434,25 @@
           } catch (e) { return mensaje(m, e.message || String(e)); }
         } }]
       });
+      // Marcas: se buscan y quedan como etiquetas con ✕
+      const inp = $('#vMarca', f), sug = $('#vMarcaSug', f), sel = $('#vMarcasSel', f);
+      const pintarSel = () => { sel.innerHTML = elegidas.map(id => '<button type="button" class="chip" data-quitar="' + esc(id) + '" title="Quitar">' + esc(c.nombreMarca(id) || '(marca borrada)') + ' ✕</button>').join('') || '<span class="suave">Ninguna</span>'; };
+      const sugerir = () => {
+        const q = norm(inp.value);
+        const l = c.marcas.filter(x => activo(x) && elegidas.indexOf(String(x.id)) < 0 && (!q || norm(x.nombre).indexOf(q) >= 0)).sort((a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es'));
+        sug.innerHTML = l.slice(0, 30).map(x => '<button type="button" data-marca="' + esc(x.id) + '"><b>' + esc(x.nombre) + '</b></button>').join('') ||
+          '<small class="suave" style="padding:6px 10px">' + (q ? 'No existe esa marca. Se crean en Marcas.' : 'No quedan marcas por agregar.') + '</small>';
+      };
+      const agregar = id => { elegidas.push(String(id)); inp.value = ''; pintarSel(); sugerir(); };
+      pintarSel();
+      inp.onfocus = sugerir; inp.oninput = sugerir;
+      inp.onblur = () => setTimeout(() => { sug.innerHTML = ''; inp.value = ''; }, 180);
+      inp.onkeydown = ev => {
+        if (ev.key === 'Escape' && sug.innerHTML) { ev.preventDefault(); ev.stopPropagation(); sug.innerHTML = ''; }
+        if (ev.key === 'Enter') { ev.preventDefault(); const b = inp.value && $('[data-marca]', sug); if (b) agregar(b.dataset.marca); }
+      };
+      sug.onmousedown = ev => { const b = ev.target.closest('[data-marca]'); if (b) { ev.preventDefault(); agregar(b.dataset.marca); } };
+      sel.onclick = ev => { const b = ev.target.closest('[data-quitar]'); if (b) { elegidas.splice(elegidas.indexOf(b.dataset.quitar), 1); pintarSel(); } };
     });
   }
 
@@ -478,14 +514,15 @@
     pintar();
   }
 
-  function exportarProveedores(provs, empresa, nProd, deuda) {
+  async function exportarProveedores(provs, empresa, nProd, deuda) {
+    const c = await Catalogo.cargar();
     Excel.descargar('Proveedores_' + Excel.nombreArchivo(empresa) + '_' + hoy() + '.xlsx', [{
       nombre: 'Proveedores', titulo: 'Proveedores · ' + empresa, subtitulo: fechaCorta(hoy()) + ' · ' + provs.length + ' proveedor(es)',
       columnas: [{ t: 'Razón social', w: 32 }, { t: 'NIT', w: 14 }, { t: 'Contacto', w: 20 }, { t: 'Teléfono', w: 14 }, { t: 'Correo', w: 24 },
         { t: 'Dirección', w: 30 }, { t: 'Condiciones de pago', w: 30 }, { t: 'Plazo (días)', w: 10, tipo: 'num' }, { t: 'Productos', w: 10, tipo: 'num' },
-        { t: 'Deuda', w: 13, tipo: 'bs' }, { t: 'Estado', w: 10 }],
+        { t: 'Deuda', w: 13, tipo: 'bs' }, { t: 'Estado', w: 10 }, { t: 'Descripción', w: 36 }, { t: 'Marcas', w: 36 }],
       filas: provs.map(p => [txt(p.razon_social), txt(p.nit), txt(p.contacto), txt(p.telefono), txt(p.email), txt(p.direccion), txt(p.condiciones_pago),
-        n0(p.plazo_pago_dias) || '', nProd.get(String(p.id)) || 0, deuda.get(String(p.id)) || 0, p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO'])
+        n0(p.plazo_pago_dias) || '', nProd.get(String(p.id)) || 0, deuda.get(String(p.id)) || 0, p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO', txt(p.descripcion), nombresMarcas(c, p).join(', ')])
     }]);
   }
 

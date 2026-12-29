@@ -1602,10 +1602,16 @@
     const movs = await Datos.listar('MOVIMIENTOS', m => mismo(m.sucursal_id, suc.id) && mismo(m.producto_id, p.id));
     const movsPend = (await Sesion.local.salida()).filter(x => x.tabla === 'MOVIMIENTOS' && mismo(x.fila.sucursal_id, suc.id) && mismo(x.fila.producto_id, p.id));
     const puedeInicial = manejaSucursal() && !movs.length && !movsPend.length && stock === 0 && activo(p);
-    const historial = (await Datos.listar('HISTORIAL_CAMBIOS', h => mismo(h.sucursal_id, suc.id) && mismo(h.producto_id, p.id)))
-      .sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en))).slice(0, 12);
+    const historial = (await Datos.listar('HISTORIAL_CAMBIOS', h => mismo(h.sucursal_id, suc.id) && mismo(h.producto_id, p.id) && (h.campo !== 'costo_promedio' || veCostos())))
+      .sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
     const usuarios = await Datos.listar('USUARIOS');
     const nomUsu = id => { const u = usuarios.find(x => mismo(x.id, id)); return u ? u.nombre : ''; };
+    const tablaCambios = l => '<div class="todo tabla-env"><table class="tabla compacta"><thead><tr>' +
+        '<th>Fecha</th><th>Campo</th><th>Antes</th><th>Ahora</th><th>Quién / motivo</th></tr></thead><tbody>' +
+        l.map(h => h.campo === 'precios_extra' ? Object.assign({}, h, { valor_anterior: textoExtras(h.valor_anterior), valor_nuevo: textoExtras(h.valor_nuevo) }) : h).map(h => '<tr><td>' + esc(U.fechaCorta(h.creado_en)) + '</td><td>' + esc(NOMBRE_CAMPO[h.campo] || h.campo) + '</td>' +
+          '<td>' + esc(h.valor_anterior === '' ? '—' : h.valor_anterior) + '</td><td><b>' + esc(h.valor_nuevo === '' ? '—' : h.valor_nuevo) + '</b></td>' +
+          '<td>' + esc(nomUsu(h.creado_por)) + (h.origen && h.origen !== 'MANUAL' ? ' · ' + esc(h.origen) : '') +
+          (h.motivo ? '<span class="sub">' + esc(h.motivo) + '</span>' : '') + '</td></tr>').join('') + '</tbody></table></div>';
     const upc = n0(p.unidades_por_caja), upp = n0(p.unidades_por_paquete);
     const NOMBRE_CAMPO = { ubicacion: 'Ubicación', stock_minimo: 'Stock mínimo', producto_especial: 'Especial', costo_promedio: 'Costo',
       precio_unidad: 'Precio unidad', precio_mayor: 'Precio mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Precio caja', piezas_por_unidad: 'Piezas por unidad', precio_pieza: 'Precio por pieza', precios_extra: 'Otros precios' };
@@ -1658,12 +1664,9 @@
         campoNum('iCosto', 'Precio de adquisición por unidad (Bs)', ps.costo_promedio ? redondear(n0(ps.costo_promedio), 4) : '', { idAyuda: 'iAyuda', ayuda: '&nbsp;' }) +
         '</div></div>' : '') +
 
-      (historial.length ? '<div class="seccion-form">Últimos cambios</div><div class="todo tabla-env"><table class="tabla compacta"><thead><tr>' +
-        '<th>Fecha</th><th>Campo</th><th>Antes</th><th>Ahora</th><th>Quién / motivo</th></tr></thead><tbody>' +
-        historial.map(h => h.campo === 'precios_extra' ? Object.assign({}, h, { valor_anterior: textoExtras(h.valor_anterior), valor_nuevo: textoExtras(h.valor_nuevo) }) : h).map(h => '<tr><td>' + esc(U.fechaCorta(h.creado_en)) + '</td><td>' + esc(NOMBRE_CAMPO[h.campo] || h.campo) + '</td>' +
-          '<td>' + esc(h.valor_anterior === '' ? '—' : h.valor_anterior) + '</td><td><b>' + esc(h.valor_nuevo === '' ? '—' : h.valor_nuevo) + '</b></td>' +
-          '<td>' + esc(nomUsu(h.creado_por)) + (h.origen && h.origen !== 'MANUAL' ? ' · ' + esc(h.origen) : '') +
-          (h.motivo ? '<span class="sub">' + esc(h.motivo) + '</span>' : '') + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+      // Fase 12.5.13: solo los 3 últimos; el resto en otra ventana
+      (historial.length ? '<div class="seccion-form">Últimos cambios</div>' + tablaCambios(historial.slice(0, 3)) +
+        (historial.length > 3 ? '<div class="todo"><button type="button" class="btn btn-chico btn-borde" id="sTodosCambios">Ver todos los cambios (' + historial.length + ')</button></div>' : '') : '') +
       '</div><div class="f-msg"></div>';
 
     const f = modalAncho({
@@ -1671,6 +1674,8 @@
       html: html,
       botones: [{ t: 'Cancelar' }, { t: 'Guardar', clase: 'btn-principal', accion: m => guardarPS(m, ps, p, { suc: suc, precios: precios, costoEditable: costoEditable, stock: stock, puedeInicial: puedeInicial }) }]
     });
+    if ($('#sTodosCambios', f)) $('#sTodosCambios', f).onclick = () => modalAncho({ titulo: 'Cambios · ' + p.codigo + ' · ' + suc.nombre,
+      html: '<p class="nota">' + esc(p.nombre) + ' · ' + historial.length + ' cambio(s), del más nuevo al más antiguo.</p>' + tablaCambios(historial), botones: [{ t: 'Cerrar', clase: 'btn-principal' }] });
 
     // Fase 12.5.1: otros precios
     // Fase 12.5.6: UN precio por tipo, con una lista "por DOC / por pieza". Se guarda lo que se escribió; lo otro se calcula.
