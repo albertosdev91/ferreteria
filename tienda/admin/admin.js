@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.7.2';
+  const VERSION = '11.7.3';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -173,7 +173,47 @@
   // ============================================================
   const TIPOS = [['PORCENTAJE', '% de descuento'], ['MONTO', 'Bs menos'], ['PRECIO', 'Precio fijo (Bs)'],
     ['CAJA', 'Precio de caja cerrada (a todos, aunque lleven 1)'], ['MAYOR', 'Precio por mayor (a todos, aunque lleven 1)'],
-    ['EXTRA', 'Otro de sus precios (de lista, con factura…)'], ['MANO', 'Precio a mano por producto (ej. intermedio)']];
+    ['EXTRA', 'Otro de sus precios (de lista, con factura…)'], ['MANO', 'Precio a mano por producto (ej. intermedio)'],
+    ['CAJA_CERRADA', 'Caja cerrada entera (se vende la caja completa)']];
+  const TEXTO_CAJA = 'Caja cerrada de {unidades} unidades: {precio_caja} ({precio_unidad} c/u)';   // 11.7.3: igual que Tienda.gs
+  const ICONO_CAJA_SVG = '<svg class="ico-caja" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5l9-4.5 9 4.5v9l-9 4.5-9-4.5z"/><path d="M3 7.5l9 4.5 9-4.5"/><path d="M12 12v9"/></svg>';
+  /** 11.7.3: precio de la caja con esta oferta (a mano o el del sistema). */
+  const precioCajaCon = (p, x) => { const m = n0(preciosMano(x)[p.id]); return Math.round((m > 0 ? m : n0(p.pcj)) * 100) / 100; };
+  /** Texto de la caja con sus valores. */
+  const textoCajaDe = (t, c, nombre) => String(t || TEXTO_CAJA).replace(/\{(\w+)\}/g, (m, k) => ({ unidades: c.u, precio_caja: bs(c.p), precio_unidad: bs(c.pu), nombre: nombre || '', hasta: c.fin ? fechaCorta(c.fin).slice(0, 5) : '' }[k] != null ?
+    String({ unidades: c.u, precio_caja: bs(c.p), precio_unidad: bs(c.pu), nombre: nombre || '', hasta: c.fin ? fechaCorta(c.fin).slice(0, 5) : '' }[k]) : m));
+  /** Oferta de caja cerrada VIGENTE de un producto (la más barata por unidad): { p, u, pu, n, fin, t, x } o null. Igual que la página. */
+  function cajaDe(p) {
+    if (!(p.upc > 1)) return null;
+    let mejor = null;
+    (D.promociones || []).forEach(x => {
+      if (x.tipo !== 'CAJA_CERRADA' || x.estado !== 'ACTIVA' || String(x.cupo) === '0') return;
+      if (!(Date.parse(x.inicio) <= Date.now() && Date.now() <= Date.parse(x.fin))) return;
+      const ok = x.aplica === 'CATEGORIA' ? p.cat === x.categoria : x.aplica === 'MARCA' ? p.m === x.marca : String(x.productos || '').split(',').indexOf(p.id) >= 0;
+      if (!ok) return;
+      const pc = precioCajaCon(p, x);
+      if (pc > 0 && (!mejor || pc < mejor.p)) mejor = { p: pc, u: p.upc, pu: Math.round(pc / p.upc * 100) / 100, n: x.nombre, fin: x.fin, x: x };
+    });
+    if (mejor) mejor.t = textoCajaDe(mejor.x.texto, mejor, p.n);
+    return mejor;
+  }
+  /** Sube la foto de la caja cerrada de un producto (queda guardada en el producto, en Drive). */
+  function subirFotoCaja(p, listo) {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/jpeg,image/png,image/webp';
+    i.onchange = () => ocupado(null, async () => {
+      if (!i.files[0]) return;
+      avisar('Subiendo la foto de la caja…');
+      const datos = await achicar(i.files[0]);
+      const r = await api('subirImagen', { tipo: 'image/jpeg', nombre: 'caja-' + (p.c || p.id), datos: datos });
+      await api('fotoCaja', { id: p.id, url: r.url });
+      p.ic = r.url; avisar('Foto de la caja guardada'); if (listo) listo();
+    });
+    i.click();
+  }
+  async function quitarFotoCaja(p, listo) {
+    if (!confirm('¿Quitar la foto de la caja de "' + p.n + '"?')) return;
+    await ocupado(null, async () => { await api('fotoCaja', { id: p.id, url: '' }); p.ic = ''; avisar('Foto quitada'); if (listo) listo(); });
+  }
   const CON_VALOR = ['PORCENTAJE', 'MONTO', 'PRECIO'];
   const tiposPrecio = () => leerJSON(D.config.precios_tipos, []).filter(t => t && t.codigo && !/^COMPETENCIA$/i.test(t.codigo));
   const nombreTipoPrecio = c => (tiposPrecio().find(t => t.codigo === c) || { nombre: c }).nombre;
@@ -200,7 +240,7 @@
   function pPromos() {
     const l = (D.promociones || []).slice().sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
     const desc = x => ({ PORCENTAJE: x.valor + ' % de descuento', MONTO: bs(x.valor) + ' menos', PRECIO: 'a ' + bs(x.valor), CAJA: 'precio de caja cerrada', MAYOR: 'precio por mayor',
-      EXTRA: nombreTipoPrecio(x.precio_ref), MANO: 'precios a mano' }[x.tipo] || x.tipo) + ' · ' +
+      EXTRA: nombreTipoPrecio(x.precio_ref), MANO: 'precios a mano', CAJA_CERRADA: 'caja cerrada entera' }[x.tipo] || x.tipo) + ' · ' +
       (x.aplica === 'CATEGORIA' ? 'categoría ' + x.categoria : x.aplica === 'MARCA' ? 'marca ' + x.marca : String(x.productos || '').split(',').filter(Boolean).length + ' producto(s)');
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Promociones</h2><button class="btn prim" id="bNuevaP">Nueva promoción</button></div>' +
       avisoVencidas(l, 'ACTIVA', 'promoción', 'promociones') +
@@ -234,6 +274,8 @@
       '<label class="campo" id="pRc">Qué precio<select id="pR">' + (tiposPrecio().map(t => '<option value="' + esc(t.codigo) + '"' + (x && x.precio_ref === t.codigo ? ' selected' : '') + '>' + esc(t.nombre) + '</option>').join('') ||
         '<option value="">(todavía no llegaron sus otros precios)</option>') + '</select></label></div>' +
       '<p class="nota" id="pTn"></p>' +
+      '<label class="campo" id="pXc">' + ICONO_CAJA_SVG + ' Texto junto al ícono de caja <small class="nota">({unidades}, {precio_caja}, {precio_unidad}, {nombre}, {hasta})</small>' +
+      '<input id="pX" maxlength="200" value="' + esc(x && x.texto || '') + '" placeholder="' + esc(TEXTO_CAJA) + '"></label>' +
       '<div class="fila"><label class="campo">Desde<input id="pI" type="datetime-local" required value="' + esc(x ? aLocal(x.inicio) : aLocal(hoy.toISOString())) + '"></label>' +
       '<label class="campo">Hasta<input id="pF" type="datetime-local" required value="' + esc(x ? aLocal(x.fin) : aLocal(en7.toISOString())) + '"></label></div>' +
       '<label class="campo">Cupo (opcional: unidades en oferta; 0 = se termina la oferta)<input id="pC" inputmode="numeric" value="' + esc(x ? x.cupo : '') + '"></label>' +
@@ -249,8 +291,14 @@
         if (CON_VALOR.indexOf(tipo) >= 0 && !(n0($('#pV', el2).value) > 0)) throw new Error('Escriba el valor de la promoción.');
         const mano = {};
         if (tipo === 'MANO') sel.forEach(id => { if (n0(manos[id]) > 0) mano[id] = n0(manos[id]); });
+        if (tipo === 'CAJA_CERRADA') {
+          const af = afectados();
+          if (!af.some(p => p.upc > 1)) throw new Error('Ninguno de esos productos tiene unidades por caja en el sistema.');
+          af.forEach(p => { if (n0(manos[p.id]) > 0) mano[p.id] = n0(manos[p.id]); });
+          if (!af.some(p => precioCajaCon(p, { precios: mano }) > 0 && p.upc > 1)) throw new Error('Escriba el precio de la caja (o póngalo en el sistema).');
+        }
         await api('guardarPromo', { promo: { id: x ? x.id : '', nombre: $('#pN', el2).value, tipo: tipo, valor: $('#pV', el2).value, aplica: tipo === 'MANO' ? 'PRODUCTOS' : aplica,
-          precio_ref: $('#pR', el2).value, precios: mano,
+          precio_ref: $('#pR', el2).value, precios: mano, texto: $('#pX', el2).value,
           productos: Array.from(sel), categoria: $('#pCat', el2).value, marca: $('#pMar', el2).value,
           inicio: deLocal($('#pI', el2).value), fin: deLocal($('#pF', el2).value), cupo: $('#pC', el2).value, imagen: $('#pImg', el2).value } });
         avisar(x ? 'Promoción guardada' : 'Promoción creada');
@@ -260,7 +308,8 @@
     const NOTA_TIPO = { CAJA: 'Cada producto se vende al precio de su caja cerrada (por unidad), aunque el cliente lleve 1. Solo los que tienen precio de caja.',
       MAYOR: 'Cada producto se vende a su precio por mayor, aunque el cliente lleve 1. Solo los que tienen precio por mayor.',
       EXTRA: 'Cada producto se vende al precio elegido (el que tiene en el sistema). Solo cuenta si es MÁS BAJO que su precio por unidad.',
-      MANO: 'Elija los productos y escriba el precio de cada uno (de referencia ve el de unidad, mayor y caja). Ej.: un precio intermedio entre mayor y caja.' };
+      MANO: 'Elija los productos y escriba el precio de cada uno (de referencia ve el de unidad, mayor y caja). Ej.: un precio intermedio entre mayor y caja.',
+      CAJA_CERRADA: 'El cliente compra la caja completa a su precio (el del sistema o el que escriba aquí) y ve cuánto sale cada unidad. El precio por unidad no cambia. Suba la foto de la caja: queda guardada en el producto.' };
     const afectados = () => {
       const a = $('#pT', el).value === 'MANO' ? 'PRODUCTOS' : $('#pA', el).value;
       return visibles().filter(p => a === 'CATEGORIA' ? p.cat === $('#pCat', el).value : a === 'MARCA' ? p.m === $('#pMar', el).value : sel.has(p.id));
@@ -277,12 +326,21 @@
       $('#pAP', el).hidden = a !== 'PRODUCTOS'; $('#pAC', el).hidden = a !== 'CATEGORIA'; $('#pAM', el).hidden = a !== 'MARCA';
       const af = afectados();
       const t = $('#pT', el).value, v = $('#pV', el).value;
-      $('#pVc', el).hidden = CON_VALOR.indexOf(t) < 0; $('#pRc', el).hidden = t !== 'EXTRA'; $('#pAc', el).hidden = t === 'MANO';
+      $('#pVc', el).hidden = CON_VALOR.indexOf(t) < 0; $('#pRc', el).hidden = t !== 'EXTRA'; $('#pAc', el).hidden = t === 'MANO'; $('#pXc', el).hidden = t !== 'CAJA_CERRADA';
       if (t === 'MANO') { $('#pAP', el).hidden = false; $('#pAC', el).hidden = true; $('#pAM', el).hidden = true; }
       $('#pTn', el).textContent = NOTA_TIPO[t] || '';
       const promo = { tipo: t, valor: v, precio_ref: $('#pR', el).value, precios: manos };
       const ref = p => '<small class="nota">unidad ' + (p.p > 0 ? bs(p.p) : '—') + (p.pm ? ' · mayor ' + bs(p.pm) : '') + (p.pcu ? ' · caja c/u ' + bs(p.pcu) : '') + '</small>';
-      const filas = af.slice(0, t === 'MANO' ? 200 : 40).map(p => {
+      const filas = af.slice(0, t === 'MANO' || t === 'CAJA_CERRADA' ? 200 : 40).map(p => {
+        if (t === 'CAJA_CERRADA') {
+          if (!(p.upc > 1)) return '<div class="mano-fila"><span>' + esc(p.n) + '</span><span class="chip gris">sin unidades por caja: no se muestra</span></div>';
+          const pc = precioCajaCon(p, { precios: manos });
+          const c = { p: pc, u: p.upc, pu: pc > 0 ? Math.round(pc / p.upc * 100) / 100 : 0, fin: deLocal($('#pF', el).value) };
+          return '<div class="mano-fila caja-fila">' + (p.ic ? img(p.ic) : '<span class="sin-caja">sin foto de caja</span>') + '<span>' + esc(p.n) + '<br><small class="nota">' + p.upc + ' unidades · caja en el sistema ' + (p.pcj > 0 ? bs(p.pcj) : '—') + '</small>' +
+            (pc > 0 ? '<br><small class="caja-prev">' + ICONO_CAJA_SVG + ' ' + esc(textoCajaDe($('#pX', el).value, c, p.n)) + '</small>' : '<br><span class="chip gris">escriba el precio de la caja</span>') + '</span>' +
+            '<input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="' + (p.pcj > 0 ? esc(String(p.pcj)) : 'Bs') + '" aria-label="Precio de la caja de ' + esc(p.n) + '">' +
+            '<span class="fila-btn"><button type="button" class="btn chico" data-subir-caja="' + esc(p.id) + '">' + (p.ic ? 'Cambiar foto' : 'Subir foto de la caja') + '</button></span></div>';
+        }
         if (t === 'MANO') {
           const n = precioPromo(p, promo);
           return '<div class="mano-fila"><span>' + esc(p.n) + '<br>' + ref(p) + '</span><input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="Bs" aria-label="Precio de ' + esc(p.n) + '">' +
@@ -291,13 +349,17 @@
         const n = p.p > 0 ? precioPromo(p, promo) : null;
         return '<div>' + esc(p.n) + ': ' + (n === null ? '<span class="chip gris">no baja el precio</span>' : '<s>' + bs(p.p) + '</s> → <b>' + bs(n) + '</b>') + '</div>';
       });
-      $('#pPrev', el).innerHTML = af.length ? filas.join('') + (af.length > 40 ? '<p class="nota">y ' + (af.length - 40) + ' más…</p>' : '') : '<p class="nota">Elija productos, una categoría o una marca.</p>';
+      $('#pPrev', el).innerHTML = af.length ? (t === 'CAJA_CERRADA' ? '<p class="nota">Precio de la caja: vacío = el del sistema.</p>' : '') + filas.join('') + (af.length > filas.length ? '<p class="nota">y ' + (af.length - filas.length) + ' más…</p>' : '') : '<p class="nota">Elija productos, una categoría o una marca.</p>';
     };
+    el.addEventListener('click', ev => { const b = ev.target.closest('[data-subir-caja]'); if (b) { ev.preventDefault(); subirFotoCaja(porId(b.dataset.subirCaja), prev); } });
     el.addEventListener('input', ev => {
       if (ev.target.dataset && ev.target.dataset.mano) { manos[ev.target.dataset.mano] = ev.target.value; return; }   // no se redibuja mientras escribe
       if (ev.target.id === 'pB') lista(); prev();
     });
-    el.addEventListener('change', ev => { const c = ev.target.dataset && ev.target.dataset.sel; if (c) { if (ev.target.checked) sel.add(c); else sel.delete(c); } prev(); });
+    el.addEventListener('change', ev => {
+      if (ev.target.matches('textarea, input:not([type]), input[type="text"], input[type="number"]')) return;   // ya se redibujó al escribir (si no, el botón que se toca desaparece)
+      const c = ev.target.dataset && ev.target.dataset.sel; if (c) { if (ev.target.checked) sel.add(c); else sel.delete(c); } prev();
+    });
     fotoConectar(el, () => 'promo-' + ($('#pN', el).value || 'oferta'));
     lista(); prev();
   }
@@ -378,20 +440,28 @@
   function pProductos() {
     const cambios = new Map();
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Productos</h2><button class="btn prim" id="bGuardarD" disabled>Guardar cambios</button></div>' +
-      '<p class="nota">Marque los <b>destacados</b> (salen en su propia sección) y ponga un <b>orden</b> (1, 2, 3… salen primero). Los productos, precios y stock los envía el sistema.</p>' +
+      '<p class="nota">Marque los <b>destacados</b> (salen en su propia sección) y ponga un <b>orden</b> (1, 2, 3… salen primero). Los productos, precios y stock los envía el sistema. ' +
+      'La <b>foto de la caja</b> (solo productos con unidades por caja) se ve en las ofertas de caja cerrada y se guarda al subirla.</p>' +
       '<input id="dB" placeholder="Buscar…" style="width:100%;max-width:420px;padding:8px;border:1px solid var(--linea);border-radius:6px;margin-bottom:10px"> ' +
       '<label class="check"><input type="checkbox" id="dSolo"> Solo destacados</label><div class="scroll" id="dT"></div>';
     const pintarT = () => {
       const q = norm($('#dB').value).split(/\s+/).filter(Boolean), solo = $('#dSolo').checked;
       const l = D.productos.filter(p => (!solo || p.dest) && q.every(w => norm(p.n + ' ' + p.m + ' ' + p.c).indexOf(w) >= 0))
         .sort((a, b) => (n0(a.ord) || 1e9) - (n0(b.ord) || 1e9) || a.n.localeCompare(b.n, 'es')).slice(0, 300);
-      $('#dT').innerHTML = '<table><thead><tr><th></th><th>Producto</th><th>Precio</th><th>Estado</th><th>Destacado</th><th>Orden</th></tr></thead><tbody>' +
+      $('#dT').innerHTML = '<table><thead><tr><th></th><th>Producto</th><th>Precio</th><th>Estado</th><th>Destacado</th><th>Orden</th><th>Foto de la caja</th></tr></thead><tbody>' +
         l.map(p => '<tr><td>' + img(p.img) + '</td><td>' + esc(p.n) + '<br><small class="nota">' + esc(p.c) + ' · ' + esc(p.m) + '</small></td><td>' + (p.p > 0 ? bs(p.p) : '—') + '</td>' +
           '<td>' + (p.visible ? '<span class="chip ok">Visible</span>' : '<span class="chip gris">Oculto</span>') + '</td>' +
-          '<td><input type="checkbox" data-dest="' + esc(p.id) + '"' + (p.dest ? ' checked' : '') + '></td><td><input type="number" min="1" data-ord="' + esc(p.id) + '" value="' + esc(p.ord) + '"></td></tr>').join('') + '</tbody></table>';
+          '<td><input type="checkbox" data-dest="' + esc(p.id) + '"' + (p.dest ? ' checked' : '') + '></td><td><input type="number" min="1" data-ord="' + esc(p.id) + '" value="' + esc(p.ord) + '"></td>' +
+          '<td class="celda-caja">' + (p.upc > 1 ? (p.ic ? img(p.ic) : '') + '<button type="button" class="btn chico" data-fcaja="' + esc(p.id) + '">' + (p.ic ? 'Cambiar' : 'Subir') + '</button>' +
+            (p.ic ? '<button type="button" class="btn chico peligro" data-fcaja-q="' + esc(p.id) + '">Quitar</button>' : '') : '<small class="nota">sin caja</small>') + '</td></tr>').join('') + '</tbody></table>';
     };
     pintarT();
     $('#dB').oninput = pintarT; $('#dSolo').onchange = pintarT;
+    $('#dT').addEventListener('click', ev => {   // 11.7.3: foto de la caja cerrada
+      const a = ev.target.closest('[data-fcaja]'), q = ev.target.closest('[data-fcaja-q]');
+      if (a) subirFotoCaja(porId(a.dataset.fcaja), pintarT);
+      if (q) quitarFotoCaja(porId(q.dataset.fcajaQ), pintarT);
+    });
     $('#dT').addEventListener('change', ev => {
       const id = ev.target.dataset.dest || ev.target.dataset.ord;
       if (!id) return;
@@ -521,7 +591,8 @@
     ['usos', 'ideal para'], ['incluye', 'productos del combo'], ['ahorro', 'cuánto ahorra con el combo'], ['codigo', 'código'],
     ['enlace', 'enlace al producto en la tienda'], ['whatsapp', 'enlace de WhatsApp'], ['tienda', 'nombre de la tienda'],
     ['direccion', 'dirección'], ['horario', 'horario'], ['telefono', 'número de WhatsApp (+591 …)'], ['slogan', 'slogan de la tienda'],
-    ['pieza', 'precio por pieza, solo si se vende por pieza (ej. "Bs 2,00 la pieza")']];
+    ['pieza', 'precio por pieza, solo si se vende por pieza (ej. "Bs 2,00 la pieza")'],
+    ['caja', 'texto de la caja cerrada, solo con oferta de caja (ej. "Caja cerrada de 12 unidades: Bs 120,00 (Bs 10,00 c/u)")']];
   let pubSel = null, pubFiltro = 'todos';
   const fechaCorta = iso => { const d = new Date(iso); return isFinite(d) && iso ? d.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
   const ahoraMs = () => Date.now();
@@ -552,19 +623,19 @@
       const it = itemsCombo(x).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
       const sep = it.reduce((t, i) => t + n0(i.p.p) * i.cant, 0), pr = n0(x.precio);
       return Object.assign(comunes, { nombre: 'Combo: ' + x.nombre, marca: '', precio: bs(pr), normal: bs(pr), antes: '', oferta: '', hasta: fechaCorta(x.fin),
-        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id, desde: fechaCorta(x.inicio), _combo: true, _oferta: false, pieza: '',
+        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id, desde: fechaCorta(x.inicio), _combo: true, _oferta: false, pieza: '', caja: '', _cc: false, _icimg: '',
         incluye: it.map(i => i.cant + ' x ' + i.p.n).join(', '), ahorro: sep > pr ? 'Por separado ' + bs(sep) + ': ahorra ' + bs(sep - pr) : '',
         enlace: base ? base + '#p=' + encodeURIComponent(x.id) : '',
         _img: x.imagen || (it[0] ? it[0].p.img : ''), _titulo: 'Combo ' + x.nombre, _num: pr, _cat: 'Combos', _antes: 0, _sep: sep > pr ? sep : 0 });
     }
     const p = porId(sel.id);
-    const of = ofertaDe(p);
+    const of = ofertaDe(p), cc = cajaDe(p);   // 11.7.3: oferta de caja cerrada
     const marca = p.m && norm(p.n).indexOf(norm(p.m)) < 0 ? p.m : '';
     const car = String(p.car || '').split(/\r?\n|;/).map(x => x.replace(/^[-•*\s]+/, '').trim()).filter(Boolean);
     return Object.assign(comunes, { nombre: p.n, marca: marca, codigo: p.c,
       precio: p.p > 0 ? bs(of ? of.n : p.p) : 'Precio a consultar', normal: of ? '' : (p.p > 0 ? bs(p.p) : 'Precio a consultar'),
-      antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : '', hasta: of ? fechaCorta(of.x.fin) : '', desde: of ? fechaCorta(of.x.inicio) : '',
-      _combo: false, _oferta: !!of,
+      antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : cc ? cc.n : '', hasta: of ? fechaCorta(of.x.fin) : cc ? fechaCorta(cc.fin) : '', desde: of ? fechaCorta(of.x.inicio) : cc ? fechaCorta(cc.x.inicio) : '',
+      _combo: false, _oferta: !!(of || cc), caja: cc ? cc.t : '', _cc: !!cc, _icimg: cc ? (p.ic || '') : '',
       pieza: p.pz && p.pp > 0 ? bs(of && p.p > 0 ? Math.round(p.pp * of.n / p.p * 100) / 100 : p.pp) + ' la pieza' : '',   // 11.7
       descripcion: p.d || '', caracteristicas: car.map(x => '• ' + x).join('\n'), usos: p.usos || '', incluye: '', ahorro: '',
       enlace: base ? base + '#p=' + encodeURIComponent(p.mid || p.c) : '',
@@ -815,8 +886,8 @@
   const svgIcono = (k, tam) => '<svg viewBox="0 0 24 24" width="' + (tam || 22) + '" height="' + (tam || 22) + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     (ICONOS[k] || ICONOS.telefono)[1].map(d => '<path d="' + d + '"/>').join('') + '</svg>';
   const TIPOS_CAPA = { texto: 'Texto', sello: 'Sello / cinta', icono: 'Ícono', rect: 'Rectángulo', imagen: 'Imagen subida', foto: 'Foto del producto', nombre: 'Nombre del producto',
-    precio: 'Precio', antes: 'Antes / por separado', logo: 'Logo de la tienda' };
-  const MOSTRAR = [['siempre', 'Siempre'], ['oferta', 'Solo con oferta'], ['sin_oferta', 'Solo sin oferta'], ['combo', 'Solo combos'], ['no_combo', 'Solo productos']];
+    precio: 'Precio', antes: 'Antes / por separado', logo: 'Logo de la tienda', caja: 'Caja cerrada (ícono + texto)', fotocaja: 'Foto de la caja' };
+  const MOSTRAR = [['siempre', 'Siempre'], ['oferta', 'Solo con oferta'], ['sin_oferta', 'Solo sin oferta'], ['combo', 'Solo combos'], ['no_combo', 'Solo productos'], ['caja', 'Solo con oferta de caja cerrada']];
   const T = (o) => Object.assign({ vis: true, mostrar: 'siempre' }, o);
   const BASES = [
     { id: 'base-clasica-v', base: true, nombre: 'Clásica (estado)', fmt: 'v', fondo: { tipo: 'color', a: '#ffffff', b: '#eeeeee', img: '' }, capas: [
@@ -828,6 +899,8 @@
       T({ t: 'sello', txt: 'OFERTA', mostrar: 'oferta', x: 90, y: 320, w: 260, h: 80, tam: 54, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'sello', txt: 'Hasta el {hasta}', x: 370, y: 320, w: 420, h: 80, tam: 46, fondo: '#1d2733', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'sello', txt: 'COMBO', mostrar: 'combo', x: 90, y: 320, w: 260, h: 80, tam: 54, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'fotocaja', mostrar: 'caja', x: 780, y: 440, w: 220, h: 220, fondo: '#ffffff', radio: 20, ajuste: 'contener' }),
+      T({ t: 'caja', mostrar: 'caja', x: 80, y: 1072, w: 920, h: 84, tam: 40, fondo: 'c1', color: 't1', peso: 700, fuente: 'tit', al: 'left', radio: 18 }),
       T({ t: 'nombre', x: 60, y: 1195, w: 960, h: 205, tam: 92, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }),
       T({ t: 'antes', x: 60, y: 1410, w: 960, h: 70, tam: 56, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }),
       T({ t: 'precio', x: 170, y: 1490, w: 740, h: 190, fondo: 'c2', color: 't2', radio: 26 }),
@@ -843,6 +916,8 @@
       T({ t: 'sello', txt: 'OFERTA', mostrar: 'oferta', x: 85, y: 200, w: 220, h: 64, tam: 44, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'sello', txt: 'Hasta el {hasta}', x: 320, y: 200, w: 360, h: 64, tam: 38, fondo: '#1d2733', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'sello', txt: 'COMBO', mostrar: 'combo', x: 85, y: 200, w: 220, h: 64, tam: 44, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'fotocaja', mostrar: 'caja', x: 840, y: 280, w: 160, h: 160, fondo: '#ffffff', radio: 16, ajuste: 'contener' }),
+      T({ t: 'caja', mostrar: 'caja', x: 80, y: 602, w: 920, h: 66, tam: 34, fondo: 'c1', color: 't1', peso: 700, fuente: 'tit', al: 'left', radio: 14 }),
       T({ t: 'nombre', x: 60, y: 695, w: 960, h: 95, tam: 66, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }),
       T({ t: 'antes', x: 60, y: 792, w: 960, h: 50, tam: 40, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }),
       T({ t: 'precio', x: 230, y: 848, w: 620, h: 120, fondo: 'c2', color: 't2', radio: 20 }),
@@ -854,6 +929,8 @@
       T({ t: 'logo', x: 860, y: 60, w: 170, h: 170 }),
       T({ t: 'sello', txt: 'OFERTA', mostrar: 'oferta', x: 60, y: 80, w: 300, h: 96, tam: 66, fondo: '#c0392b', color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'sello', txt: 'Válido del {desde} al {hasta}', x: 60, y: 190, w: 760, h: 76, tam: 44, fondo: '#ffffff', color: '#1d2733', peso: 700, fuente: 'tit', al: 'left' }),
+      T({ t: 'fotocaja', mostrar: 'caja', x: 840, y: 280, w: 190, h: 190, fondo: '#ffffff', radio: 18, ajuste: 'contener' }),
+      T({ t: 'caja', mostrar: 'caja', x: 60, y: 1140, w: 960, h: 76, tam: 40, fondo: 'c2', color: 't2', peso: 700, fuente: 'tit', al: 'left', radio: 16 }),
       T({ t: 'nombre', x: 60, y: 1270, w: 960, h: 215, tam: 98, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'antes', x: 60, y: 1495, w: 960, h: 70, tam: 54, color: '#d5d9de', peso: 600, fuente: 'txt', al: 'left' }),
       T({ t: 'precio', x: 60, y: 1575, w: 640, h: 180, fondo: 'c2', color: 't2', radio: 24 }),
@@ -864,6 +941,8 @@
       T({ t: 'nombre', x: 60, y: 310, w: 500, h: 330, tam: 76, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'texto', txt: 'Hasta el {hasta}', x: 60, y: 660, w: 500, h: 60, tam: 44, color: 'c2', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'foto', x: 600, y: 60, w: 420, h: 760, fondo: '#ffffff', radio: 28, ajuste: 'contener' }),
+      T({ t: 'fotocaja', mostrar: 'caja', x: 860, y: 650, w: 150, h: 150, fondo: '#ffffff', radio: 14, ajuste: 'contener' }),
+      T({ t: 'caja', mostrar: 'caja', x: 60, y: 728, w: 520, h: 96, tam: 32, fondo: '#ffffff', color: '#1d2733', peso: 700, fuente: 'tit', al: 'left', radio: 14 }),
       T({ t: 'logo', x: 60, y: 840, w: 130, h: 130 }),
       T({ t: 'texto', txt: '{tienda}', x: 210, y: 850, w: 810, h: 64, tam: 52, color: '#ffffff', peso: 700, fuente: 'tit', al: 'left' }),
       T({ t: 'texto', txt: 'Pedidos por WhatsApp {telefono}', x: 210, y: 915, w: 810, h: 56, tam: 40, color: '#ffffff', peso: 600, fuente: 'txt', al: 'left' })] }
@@ -980,6 +1059,7 @@
       case 'sin_oferta': return !v._oferta;
       case 'combo': return !!v._combo;
       case 'no_combo': return !v._combo;
+      case 'caja': return !!v._cc;
       default: return true;
     }
   }
@@ -996,7 +1076,7 @@
     const W = 1080, H = tpl.fmt === 'v' ? 1920 : 1080;
     try { await Promise.all(['700 80px "Barlow Condensed"', '600 40px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) { /* letras del sistema */ }
     const fondoImg = tpl.fondo && tpl.fondo.tipo === 'imagen' ? (/^https:|^data:/.test(tpl.fondo.img || '') ? tpl.fondo.img : fondoLocal[tpl.id] || '') : '';
-    const urls = [fondoImg, v._img, c.logo].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img), tpl.capas.filter(x => x.t === 'icono' && miIcono(x.ico)).map(x => miIcono(x.ico).url));
+    const urls = [fondoImg, v._img, c.logo, v._icimg || ''].concat(tpl.capas.filter(x => x.t === 'imagen').map(x => x.img), tpl.capas.filter(x => x.t === 'icono' && miIcono(x.ico)).map(x => miIcono(x.ico).url));
     const ims = await Promise.all(urls.map(cargarFoto));
     const imPor = {}; urls.forEach((u, i) => { if (u) imPor[u] = ims[i]; });
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -1023,6 +1103,26 @@
           cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.lineWidth = Math.max(0.5, Math.min(4, Number(cp.grosor) || 2));
           ic[1].forEach(d => { const pa = new Path2D(d); if (cp.estilo === 'relleno') { cx.fillStyle = col; cx.fill(pa); } cx.strokeStyle = col; cx.stroke(pa); });
           cx.restore();
+          break;
+        }
+        case 'fotocaja': {   // 11.7.3: foto de la caja cerrada (solo si el producto la tiene)
+          const im = imPor[v._icimg];
+          if (!im) break;
+          if (colorDe(cp.fondo, C)) { cx.fillStyle = colorDe(cp.fondo, C); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); }
+          const pad = colorDe(cp.fondo, C) ? Math.round(Math.min(cp.w, cp.h) * 0.06) : 0;
+          dibujarImagen(cx, im, { x: cp.x + pad, y: cp.y + pad, w: cp.w - pad * 2, h: cp.h - pad * 2, radio: 0 }, cp.ajuste);
+          break;
+        }
+        case 'caja': {   // 11.7.3: ícono de caja + texto de la oferta de caja cerrada
+          if (!v._cc || !v.caja) break;
+          const fondo = colorDe(cp.fondo, C), col = colorDe(cp.color, C) || '#1d2733';
+          const pad = Math.min(cp.h * 0.16, 22), lado = Math.min(cp.h - pad * 2, 90);
+          if (fondo) { cx.fillStyle = fondo; redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); }
+          cx.save(); cx.translate(cp.x + pad, cp.y + (cp.h - lado) / 2); cx.scale(lado / 24, lado / 24);
+          cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.lineWidth = 2; cx.strokeStyle = col;
+          ICONOS.caja[1].forEach(d => cx.stroke(new Path2D(d))); cx.restore();
+          const zona = Object.assign({}, cp, { x: cp.x + pad * 2 + lado, w: cp.w - pad * 3 - lado, h: cp.h - pad * 0.6, y: cp.y + pad * 0.3 });
+          escribir(cx, medirTexto(cx, v.caja, zona), zona, col);
           break;
         }
         case 'rect': if (colorDe(cp.fondo, C)) { cx.fillStyle = colorDe(cp.fondo, C); redondo(cx, cp.x, cp.y, cp.w, cp.h, cp.radio); cx.fill(); } break;
@@ -1251,7 +1351,7 @@
       const box = $('#edProp', el);
       if (!sel) { box.innerHTML = '<p class="nota">Elija un elemento en la imagen o en la lista para cambiarlo.</p>'; return; }
       const cp = sel, num = (k, t, mn, mx, st) => '<label class="campo">' + t + '<input type="number" data-num="' + k + '" value="' + (cp[k] == null ? '' : cp[k]) + '" min="' + mn + '" max="' + mx + '" step="' + (st || 1) + '"></label>';
-      const textual = ['texto', 'sello', 'nombre', 'antes'].indexOf(cp.t) >= 0;
+      const textual = ['texto', 'sello', 'nombre', 'antes', 'caja'].indexOf(cp.t) >= 0;
       box.innerHTML = '<h3>' + TIPOS_CAPA[cp.t] + '</h3>' +
         (cp.t === 'texto' || cp.t === 'sello' ? '<label class="campo">Texto <small class="nota">({nombre}, {precio}, {desde}, {hasta}, {telefono}, {tienda}…)</small><textarea data-k="txt" rows="2" maxlength="200">' + esc(cp.txt || '') + '</textarea></label>' : '') +
         (cp.t === 'icono' ? '<div class="campo"><b>Elija el ícono</b><div class="iconos-grilla">' + Object.keys(ICONOS).map(k => '<button type="button" class="ico-op' + (cp.ico === k ? ' activo' : '') + '" data-ico="' + k + '" title="' + ICONOS[k][0] + '" aria-label="' + ICONOS[k][0] + '">' + svgIcono(k, 26) + '</button>').join('') + '</div>' +
@@ -1267,9 +1367,10 @@
           '<label class="campo">Letra<select data-k="fuente"><option value="tit">Angosta (títulos)</option><option value="txt">Normal</option></select></label>' +
           '<label class="campo">Alinear<select data-k="al"><option value="left">Izquierda</option><option value="center">Centro</option><option value="right">Derecha</option></select></label></div>' : '') +
         (textual || cp.t === 'precio' ? campoColor('color', 'Color de letra', cp.color) : '') +
-        (['rect', 'precio', 'texto', 'sello', 'foto', 'imagen'].indexOf(cp.t) >= 0 ? campoColor('fondo', 'Color de fondo', cp.fondo, true) : '') +
-        '<div class="fila">' + (['rect', 'precio', 'texto', 'sello', 'foto', 'imagen'].indexOf(cp.t) >= 0 ? num('radio', 'Esquinas redondas', 0, 500) : '') + num('op', 'Opacidad (0 a 1)', 0, 1, 0.05) + '</div>' +
-        (cp.t === 'foto' || cp.t === 'imagen' ? '<label class="campo">Ajuste<select data-k="ajuste"><option value="contener">Que se vea entera</option><option value="cubrir">Que llene el espacio (recorta)</option></select></label>' : '') +
+        (['rect', 'precio', 'texto', 'sello', 'foto', 'imagen', 'caja', 'fotocaja'].indexOf(cp.t) >= 0 ? campoColor('fondo', 'Color de fondo', cp.fondo, true) : '') +
+        '<div class="fila">' + (['rect', 'precio', 'texto', 'sello', 'foto', 'imagen', 'caja', 'fotocaja'].indexOf(cp.t) >= 0 ? num('radio', 'Esquinas redondas', 0, 500) : '') + num('op', 'Opacidad (0 a 1)', 0, 1, 0.05) + '</div>' +
+        (cp.t === 'caja' ? '<p class="nota">Muestra el texto de la oferta de caja cerrada (se escribe en la promoción). Solo aparece en productos con esa oferta.</p>' : '') +
+        (cp.t === 'foto' || cp.t === 'imagen' || cp.t === 'fotocaja' ? '<label class="campo">Ajuste<select data-k="ajuste"><option value="contener">Que se vea entera</option><option value="cubrir">Que llene el espacio (recorta)</option></select></label>' : '') +
         '<label class="campo">Mostrar<select data-k="mostrar">' + MOSTRAR.map(o => '<option value="' + o[0] + '">' + o[1] + '</option>').join('') + '</select></label>';
       $$('select[data-k]', box).forEach(s => { s.value = String(cp[s.dataset.k] == null ? s.options[0].value : cp[s.dataset.k]); });
       if (cp.op == null) $('[data-num="op"]', box).value = 1;
@@ -1336,6 +1437,8 @@
         rect: { w: 500, h: 200, fondo: 'c1', radio: 0, op: 1 }, imagen: { w: 600, h: 600, img: '', ajuste: 'contener' }, foto: { w: 700, h: 700, fondo: '', radio: 0, ajuste: 'contener' },
         nombre: { w: 900, h: 160, tam: 80, color: '#1d2733', peso: 700, fuente: 'tit', al: 'center' }, precio: { w: 600, h: 160, fondo: 'c2', color: 't2', radio: 20 },
         antes: { w: 800, h: 60, tam: 48, color: '#5b6573', peso: 600, fuente: 'txt', al: 'center' }, logo: { w: 180, h: 180 },
+        caja: { w: 900, h: 84, tam: 40, color: 't1', fondo: 'c1', peso: 700, fuente: 'tit', al: 'left', radio: 18, mostrar: 'caja' },
+        fotocaja: { w: 240, h: 240, fondo: '#ffffff', radio: 20, ajuste: 'contener', mostrar: 'caja' },
         icono: { w: 140, h: 140, ico: 'chat', color: 't1', fondo: 'c1', forma: 'circulo', estilo: 'linea', grosor: 2 } }[t];
       const cp = T(Object.assign({ t: t, x: Math.round((1080 - base.w) / 2), y: Math.round((H - base.h) / 2) }, base));
       if (t === 'imagen') { const u = await subirA('elemento'); if (!u) return; cp.img = u; }
@@ -1429,7 +1532,7 @@
   // ============================================================
   //  CÓDIGO QR (11.7.2) — generador propio, sin librerías de internet.
   //  Modo byte (UTF-8), corrección de errores M (~15 %), versiones 1 a 10 (hasta 213 bytes: sobra para un enlace).
-  //  qrMatriz(texto) → matriz de booleanos (true = cuadrito negro). qrSvg(texto, px) → <svg> listo para imprimir.
+  //  qrMatriz(texto) → matriz de booleanos (true = cuadrito negro). El PDF la dibuja en vectores.
   // ============================================================
   const QR_DATOS = [0, 16, 28, 44, 64, 86, 108, 124, 154, 182, 216];          // palabras de datos por versión (nivel M)
   const QR_EC = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];                 // palabras de corrección por bloque
@@ -1558,24 +1661,192 @@
     aplicar(mejor); formato(mejor);
     return m;
   }
-  /** SVG del QR con 4 módulos de margen blanco. */
-  function qrSvg(texto, px) {
-    const m = qrMatriz(texto), n = m.length, t = n + 8;
-    let d = '';
-    m.forEach((f, y) => f.forEach((on, x) => { if (on) d += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z'; }));
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + t + ' ' + t + '" width="' + (px || 96) + '" height="' + (px || 96) + '" shape-rendering="crispEdges">' +
-      '<rect width="' + t + '" height="' + t + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+  // ============================================================
+  //  PDF PROPIO (11.7.3): arma el archivo .pdf directo, sin librerías de afuera.
+  //  Letras Helvetica (las trae todo lector de PDF), fotos en JPEG, QR en vectores y enlaces que se pueden tocar.
+  //  Medidas en puntos (72 por pulgada), origen ARRIBA a la izquierda (se da vuelta al escribir).
+  // ============================================================
+  const PDF_ANCHOS = [[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,761,556,0,222,556,333,1000,556,556,333,1000,667,333,1000,0,611,0,0,222,222,333,333,350,556,1000,333,1000,500,333,944,0,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,761,556,0,278,556,500,1000,556,556,333,1000,667,333,1000,0,611,0,0,278,278,500,500,350,556,1000,333,1000,556,333,944,0,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556]];   // Helvetica y Helvetica-Bold, códigos 32 a 255 (WinAnsi), en milésimas
+  const PDF_CP = '\u20ac\u0000\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u0000\u017d\u0000\u0000\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u0000\u017e\u0178';   // letras de 0x80 a 0x9F en WinAnsi (€ … • – — ™ …)
+  const pdfNum = n => (Math.round(n * 100) / 100).toString();
+  const pdfRgb = hex => { const n = parseInt(String(hex || '#000000').slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255].map(v => pdfNum(v)).join(' '); };
+  /** Texto a bytes WinAnsi (las letras que no existen ahí, como emojis, se quitan). */
+  function pdfBytes(t) {
+    const out = [];
+    for (const ch of String(t == null ? '' : t).normalize('NFC').replace(/[→➜]/g, '->').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ')) {
+      const c = ch.codePointAt(0);
+      if ((c >= 32 && c < 127) || (c >= 160 && c < 256)) out.push(c);
+      else { const i = PDF_CP.indexOf(ch); if (i >= 0 && ch !== '\u0000') out.push(0x80 + i); }
+    }
+    return out;
+  }
+  function pdfAncho(t, tam, negrita) {
+    const tb = PDF_ANCHOS[negrita ? 1 : 0];
+    return pdfBytes(t).reduce((s, b) => s + (tb[b - 32] || 556), 0) * tam / 1000;
+  }
+  /** Parte el texto en líneas que entran en `ancho`; corta con "…" si pasa de `max` líneas. */
+  function pdfPartir(t, ancho, tam, negrita, max) {
+    const pal = String(t || '').split(/\s+/).filter(Boolean), l = [];
+    let a = '';
+    pal.forEach(w => {
+      const p = a ? a + ' ' + w : w;
+      if (pdfAncho(p, tam, negrita) > ancho && a) { l.push(a); a = w; } else a = p;
+    });
+    if (a) l.push(a);
+    if (max && l.length > max) {
+      const r = l.slice(0, max);
+      let u = r[max - 1] + '…';
+      while (u.length > 1 && pdfAncho(u, tam, negrita) > ancho) u = u.slice(0, -2) + '…';
+      r[max - 1] = u;
+      return r;
+    }
+    return l;
+  }
+  function Pdf(ancho, alto) {
+    this.W = ancho; this.H = alto; this.paginas = []; this.imgs = []; this.p = null;
+  }
+  Pdf.prototype = {
+    pagina() { this.p = { ops: [], enlaces: [] }; this.paginas.push(this.p); return this; },
+    op(s) { this.p.ops.push(s); return this; },
+    /** Rectángulo (con esquinas redondas si radio > 0). relleno/borde: color hex. */
+    rect(x, y, w, h, o) {
+      o = o || {};
+      if (o.relleno) this.op(pdfRgb(o.relleno) + ' rg');
+      if (o.borde) this.op(pdfRgb(o.borde) + ' RG ' + pdfNum(o.grosor || 0.75) + ' w');
+      this.ruta(x, y, w, h, o.radio || 0);
+      return this.op(o.relleno && o.borde ? 'B' : o.relleno ? 'f' : 'S');
+    },
+    ruta(x, y, w, h, r) {
+      const Y = this.H - y - h;
+      r = Math.max(0, Math.min(r, w / 2, h / 2));
+      if (!r) return this.op([x, Y, w, h].map(pdfNum).join(' ') + ' re');
+      const k = r * 0.5523, X2 = x + w, Y2 = Y + h, n = pdfNum;
+      return this.op(n(x + r) + ' ' + n(Y) + ' m ' + n(X2 - r) + ' ' + n(Y) + ' l ' + n(X2 - r + k) + ' ' + n(Y) + ' ' + n(X2) + ' ' + n(Y + r - k) + ' ' + n(X2) + ' ' + n(Y + r) + ' c ' +
+        n(X2) + ' ' + n(Y2 - r) + ' l ' + n(X2) + ' ' + n(Y2 - r + k) + ' ' + n(X2 - r + k) + ' ' + n(Y2) + ' ' + n(X2 - r) + ' ' + n(Y2) + ' c ' +
+        n(x + r) + ' ' + n(Y2) + ' l ' + n(x + r - k) + ' ' + n(Y2) + ' ' + n(x) + ' ' + n(Y2 - r + k) + ' ' + n(x) + ' ' + n(Y2 - r) + ' c ' +
+        n(x) + ' ' + n(Y + r) + ' l ' + n(x) + ' ' + n(Y + r - k) + ' ' + n(x + r - k) + ' ' + n(Y) + ' ' + n(x + r) + ' ' + n(Y) + ' c h');
+    },
+    linea(x1, y1, x2, y2, color, grosor) {
+      return this.op(pdfRgb(color) + ' RG ' + pdfNum(grosor || 0.75) + ' w ' + pdfNum(x1) + ' ' + pdfNum(this.H - y1) + ' m ' + pdfNum(x2) + ' ' + pdfNum(this.H - y2) + ' l S');
+    },
+    /** Texto en una línea. y = parte de arriba de la letra. al: left | center | right (x es el borde o el centro). */
+    texto(t, x, y, o) {
+      o = o || {};
+      const tam = o.tam || 10, b = pdfBytes(t);
+      if (!b.length) return this;
+      const w = pdfAncho(t, tam, o.negrita);
+      const xx = o.al === 'center' ? x - w / 2 : o.al === 'right' ? x - w : x;
+      const hex = b.map(c => c.toString(16).padStart(2, '0')).join('');
+      this.op('BT /' + (o.negrita ? 'F2' : 'F1') + ' ' + pdfNum(tam) + ' Tf ' + pdfRgb(o.color || '#1d2733') + ' rg ' + pdfNum(xx) + ' ' + pdfNum(this.H - y - tam * 0.78) + ' Td <' + hex + '> Tj ET');
+      if (o.tachado) this.linea(xx - 1, y + tam * 0.42, xx + w + 1, y + tam * 0.42, o.tachado, Math.max(0.6, tam * 0.07));
+      return this;
+    },
+    /** Varias líneas; devuelve la altura usada. */
+    parrafo(lineas, x, y, o) {
+      const ll = (o.lh || 1.22) * (o.tam || 10);
+      lineas.forEach((l, i) => this.texto(l, x, y + i * ll, o));
+      return lineas.length * ll;
+    },
+    /** Foto JPEG ya preparada: { bytes, w, h }. Se reutiliza si se dibuja dos veces. */
+    imagen(img, x, y, w, h) {
+      if (!img) return this;
+      let i = this.imgs.indexOf(img);
+      if (i < 0) { this.imgs.push(img); i = this.imgs.length - 1; }
+      return this.op('q ' + pdfNum(w) + ' 0 0 ' + pdfNum(h) + ' ' + pdfNum(x) + ' ' + pdfNum(this.H - y - h) + ' cm /Im' + i + ' Do Q');
+    },
+    /** Recorta lo que se dibuje dentro de fn a un rectángulo redondeado. */
+    recortar(x, y, w, h, r, fn) { this.op('q'); this.ruta(x, y, w, h, r); this.op('W n'); fn(); return this.op('Q'); },
+    /** QR: matriz de qrMatriz(), cuadrado de `lado` puntos con margen blanco. */
+    qr(m, x, y, lado) {
+      const n = m.length, t = lado / (n + 2);
+      this.rect(x, y, lado, lado, { relleno: '#ffffff' });
+      this.op('0 0 0 rg');
+      m.forEach((fila, r) => {
+        let c = 0;
+        while (c < n) {
+          if (!fila[c]) { c++; continue; }
+          let e = c; while (e < n && fila[e]) e++;
+          this.op(pdfNum(x + (c + 1) * t) + ' ' + pdfNum(this.H - y - (r + 2) * t) + ' ' + pdfNum((e - c) * t + 0.02) + ' ' + pdfNum(t + 0.02) + ' re');
+          c = e;
+        }
+      });
+      return this.op('f');
+    },
+    /** Ícono de caja (el mismo de la tienda), en un cuadrado de `lado`. */
+    iconoCaja(x, y, lado, color) {
+      const k = lado / 24, P = (a, b) => pdfNum(x + a * k) + ' ' + pdfNum(this.H - y - b * k);
+      return this.op('q ' + pdfRgb(color) + ' RG ' + pdfNum(Math.max(0.6, 2 * k)) + ' w 1 J 1 j ' +
+        P(3, 7.5) + ' m ' + P(12, 3) + ' l ' + P(21, 7.5) + ' l ' + P(21, 16.5) + ' l ' + P(12, 21) + ' l ' + P(3, 16.5) + ' l h S ' +
+        P(3, 7.5) + ' m ' + P(12, 12) + ' l ' + P(21, 7.5) + ' l S ' + P(12, 12) + ' m ' + P(12, 21) + ' l S Q');
+    },
+    enlace(x, y, w, h, url) { if (url) this.p.enlaces.push([x, this.H - y - h, x + w, this.H - y, url]); return this; },
+    /** Arma el archivo. alFinal(pdf, índice, total) dibuja lo que va en cada página al terminar (pie con "página n de N"). */
+    salida(alFinal) {
+      if (alFinal) this.paginas.forEach((p, i) => { this.p = p; alFinal(this, i, this.paginas.length); });
+      const enc = new TextEncoder(), partes = [], pos = [];
+      let largo = 0;
+      const poner = x => { const b = typeof x === 'string' ? enc.encode(x) : x; partes.push(b); largo += b.length; };
+      const objs = [];   // [texto antes, bytes del stream?, texto después]
+      const nuevo = () => { objs.push(null); return objs.length; };
+      const catalogo = nuevo(), raiz = nuevo(), f1 = nuevo(), f2 = nuevo();
+      const imgIds = this.imgs.map(() => nuevo());
+      const pagIds = this.paginas.map(p => ({ pag: nuevo(), cont: nuevo(), links: p.enlaces.map(() => nuevo()) }));
+      objs[catalogo - 1] = ['<< /Type /Catalog /Pages ' + raiz + ' 0 R >>'];
+      objs[raiz - 1] = ['<< /Type /Pages /Count ' + this.paginas.length + ' /Kids [' + pagIds.map(p => p.pag + ' 0 R').join(' ') + '] >>'];
+      objs[f1 - 1] = ['<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+      objs[f2 - 1] = ['<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];
+      this.imgs.forEach((im, i) => { objs[imgIds[i] - 1] = ['<< /Type /XObject /Subtype /Image /Width ' + im.w + ' /Height ' + im.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + im.bytes.length + ' >>\nstream\n', im.bytes, '\nendstream']; });
+      const recursos = '<< /Font << /F1 ' + f1 + ' 0 R /F2 ' + f2 + ' 0 R >> /XObject << ' + imgIds.map((id, i) => '/Im' + i + ' ' + id + ' 0 R').join(' ') + ' >> >>';
+      this.paginas.forEach((p, i) => {
+        const ids = pagIds[i], c = enc.encode(p.ops.join('\n'));
+        objs[ids.pag - 1] = ['<< /Type /Page /Parent ' + raiz + ' 0 R /MediaBox [0 0 ' + pdfNum(this.W) + ' ' + pdfNum(this.H) + '] /Resources ' + recursos + ' /Contents ' + ids.cont + ' 0 R' +
+          (ids.links.length ? ' /Annots [' + ids.links.map(l => l + ' 0 R').join(' ') + ']' : '') + ' >>'];
+        objs[ids.cont - 1] = ['<< /Length ' + c.length + ' >>\nstream\n', c, '\nendstream'];
+        p.enlaces.forEach((e, k) => {
+          const url = String(e[4]).replace(/[^\x21-\x7e]/g, ch => encodeURIComponent(ch)).replace(/[()\\]/g, ch => '\\' + ch);
+          objs[ids.links[k] - 1] = ['<< /Type /Annot /Subtype /Link /Rect [' + e.slice(0, 4).map(pdfNum).join(' ') + '] /Border [0 0 0] /A << /S /URI /URI (' + url + ') >> >>'];
+        });
+      });
+      poner('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
+      objs.forEach((o, i) => { pos.push(largo); poner((i + 1) + ' 0 obj\n'); o.forEach(poner); poner('\nendobj\n'); });
+      const xref = largo;
+      poner('xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + pos.map(p => String(p).padStart(10, '0') + ' 00000 n \n').join(''));
+      poner('trailer\n<< /Size ' + (objs.length + 1) + ' /Root ' + catalogo + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+      return new Blob(partes, { type: 'application/pdf' });
+    }
+  };
+  /** Foto → JPEG para el PDF, del tamaño de la caja (en píxeles), con fondo blanco. ajuste: contener | cubrir. gris: en blanco y negro (agotados). */
+  function pdfFoto(im, wpx, hpx, o) {
+    if (!im) return null;
+    o = o || {};
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(wpx)); cv.height = Math.max(1, Math.round(hpx));
+    const cx = cv.getContext('2d');
+    cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, cv.width, cv.height);
+    const r = o.ajuste === 'cubrir' ? Math.max(cv.width / im.width, cv.height / im.height) : Math.min(cv.width / im.width, cv.height / im.height);
+    const w = im.width * r, h = im.height * r;
+    if (o.gris) cx.filter = 'grayscale(1) opacity(0.55)';
+    try { cx.drawImage(im, (cv.width - w) / 2, (cv.height - h) / 2, w, h); } catch (e) { return null; }
+    let datos;
+    try { datos = cv.toDataURL('image/jpeg', 0.82).split(',')[1]; } catch (e) { return null; }   // foto de otro sitio sin permiso: va sin foto
+    const bin = atob(datos), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return { bytes: bytes, w: cv.width, h: cv.height };
   }
 
   // ============================================================
-  //  CATÁLOGO EN PDF (11.7.2): para imprimir o mandar por WhatsApp. Se arma en una ventana nueva → "Guardar como PDF".
+  //  CATÁLOGO EN PDF (11.7.3): el archivo .pdf se arma aquí mismo y se descarga (o se comparte desde el celular).
+  //  Portada editable: imagen y textos propios (la imagen NO se guarda: vive solo mientras el panel está abierto).
   // ============================================================
-  let catOpc = (() => { try { return Object.assign({ titulo: '', nota: '', cat: '', marca: '', solo: 'todos', combos: true, agotados: true, qr: true, portada: true, tam: 'mediano', hoja: 'letter', orden: 'categoria' },
-    JSON.parse(localStorage.getItem('tienda_catalogo') || '{}')); } catch (e) { return { titulo: '', nota: '', cat: '', marca: '', solo: 'todos', combos: true, agotados: true, qr: true, portada: true, tam: 'mediano', hoja: 'letter', orden: 'categoria' }; } })();
+  const CAT_DEF = { titulo: '', nota: '', cat: '', marca: '', solo: 'todos', combos: true, agotados: true, qr: true, portada: true, tam: 'mediano', hoja: 'letter', orden: 'categoria',
+    destacado: '', chico: '', ajuste: 'cubrir' };
+  let catOpc = (() => { try { return Object.assign({}, CAT_DEF, JSON.parse(localStorage.getItem('tienda_catalogo') || '{}')); } catch (e) { return Object.assign({}, CAT_DEF); } })();
+  let portadaImg = null;    // { im: Image, nombre } — no se guarda en ningún lado
+  let ultimoPdf = null;     // { blob, nombre }
   const guardarCatOpc = () => { try { localStorage.setItem('tienda_catalogo', JSON.stringify(catOpc)); } catch (e) { /* sin almacenamiento */ } };
   function catalogoItems() {
     const o = catOpc;
-    let prods = visibles().filter(p => (!o.cat || p.cat === o.cat) && (!o.marca || p.m === o.marca) && (o.agotados || p.disp !== 'AGOTADO') && (o.solo !== 'ofertas' || ofertaDe(p)));
+    let prods = visibles().filter(p => (!o.cat || p.cat === o.cat) && (!o.marca || p.m === o.marca) && (o.agotados || p.disp !== 'AGOTADO') && (o.solo !== 'ofertas' || ofertaDe(p) || cajaDe(p)));
     prods = o.orden === 'nombre' ? prods.sort((a, b) => a.n.localeCompare(b.n, 'es'))
       : o.orden === 'tienda' ? prods.sort((a, b) => (n0(a.ord) || 1e9) - (n0(b.ord) || 1e9) || a.n.localeCompare(b.n, 'es'))
       : prods.sort((a, b) => (a.cat || 'zzz').localeCompare(b.cat || 'zzz', 'es') || a.n.localeCompare(b.n, 'es'));
@@ -1588,116 +1859,282 @@
     const opc = (t, l, v) => '<option value="">' + t + '</option>' + l.map(x => '<option' + (x === v ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
     const sel = (id, l, v) => '<select id="' + id + '">' + l.map(x => '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>';
     const chk = (id, t, v) => '<label class="check"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '> ' + t + '</label>';
-    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Catálogo PDF</h2><button class="btn prim" id="bCat">Armar catálogo</button></div>' +
-      '<p class="nota">Arma un catálogo con fotos, precios, ofertas y combos, con el logo y los colores de la tienda. Se abre en una ventana nueva: ' +
-      'elija <b>"Guardar como PDF"</b> para mandarlo por WhatsApp, o imprímalo. Cada producto lleva un <b>QR</b> que abre su ficha en la tienda. ' +
-      'Los precios son los de hoy (ofertas vigentes con su fecha de fin).</p>' +
-      (!c.url_tienda ? '<p class="nota" style="color:#a3262a">Falta la dirección de la tienda (Apariencia → Enlaces): el catálogo saldrá sin QR.</p>' : '') +
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Catálogo PDF</h2><button class="btn prim" id="bCat">Descargar PDF</button></div>' +
+      '<p class="nota">Arma un catálogo en PDF con fotos, precios, ofertas, cajas cerradas y combos, con el logo y los colores de la tienda. El archivo se descarga directo ' +
+      '(en el celular puede compartirlo por WhatsApp). Cada producto lleva un <b>QR</b> y se puede tocar para abrirlo en la tienda. Los precios son los de hoy.</p>' +
+      (!c.url_tienda ? '<p class="nota" style="color:#a3262a">Falta la dirección de la tienda (Apariencia → Enlaces): el catálogo saldrá sin QR ni enlaces.</p>' : '') +
       '<div class="tarjeta"><h3>Qué productos</h3><div class="fila">' +
       '<label class="campo">Categoría<select id="ctCat">' + opc('Todas', unicos(vis.map(p => p.cat)), catOpc.cat) + '</select></label>' +
       '<label class="campo">Marca<select id="ctMarca">' + opc('Todas', unicos(vis.map(p => p.m)), catOpc.marca) + '</select></label>' +
-      '<label class="campo">Mostrar' + sel('ctSolo', [['todos', 'Todos'], ['ofertas', 'Solo con oferta']], catOpc.solo) + '</label>' +
+      '<label class="campo">Mostrar' + sel('ctSolo', [['todos', 'Todos'], ['ofertas', 'Solo con oferta o caja cerrada']], catOpc.solo) + '</label>' +
       '<label class="campo">Orden' + sel('ctOrden', [['categoria', 'Por categoría'], ['tienda', 'Como en la tienda (destacados y orden)'], ['nombre', 'Por nombre']], catOpc.orden) + '</label></div>' +
       '<div class="fila-btn">' + chk('ctCombos', 'Incluir combos', catOpc.combos) + chk('ctAgot', 'Incluir agotados (salen marcados "Agotado")', catOpc.agotados) + '</div>' +
       '<p class="nota" id="ctCuenta"></p></div>' +
-      '<div class="tarjeta"><h3>Cómo se ve</h3><label class="campo">Título<input id="ctTit" maxlength="60" placeholder="Catálogo ' + esc(c.nombre_tienda || '') + '" value="' + esc(catOpc.titulo) + '"></label>' +
-      '<label class="campo">Nota (opcional)<input id="ctNota" maxlength="140" placeholder="Ej: Precios válidos hasta el 31/01. Envíos a todo el país." value="' + esc(catOpc.nota) + '"></label><div class="fila">' +
+      '<div class="tarjeta"><h3>Portada</h3>' + chk('ctPort', 'Con portada (logo, contacto y QR de la tienda)', catOpc.portada) +
+      '<div id="ctPortOpc"><label class="campo">Título<input id="ctTit" maxlength="60" placeholder="Catálogo ' + esc(c.nombre_tienda || '') + '" value="' + esc(catOpc.titulo) + '"></label>' +
+      '<label class="campo">Nota (opcional)<input id="ctNota" maxlength="140" placeholder="Ej: Precios válidos hasta el 31/01. Envíos a todo el país." value="' + esc(catOpc.nota) + '"></label>' +
+      '<div class="campo"><b>Imagen de la portada</b> <small class="nota">(opcional, no se guarda: hágala en Canva u otro programa y elíjala aquí cada vez)</small>' +
+      '<div class="foto" style="margin-top:6px"><img id="ctPImg" class="portada-prev" alt="" hidden><div><button type="button" class="btn chico" id="ctPElegir">Elegir imagen</button> ' +
+      '<button type="button" class="btn chico peligro" id="ctPQuitar" hidden>Quitar</button><p class="nota">Horizontal, por ejemplo <b>1600 × 1000 px</b>. JPG o PNG.</p></div></div></div>' +
+      '<div class="fila"><label class="campo">La imagen' + sel('ctAjuste', [['cubrir', 'Llena el espacio (recorta los bordes)'], ['contener', 'Se ve entera']], catOpc.ajuste) + '</label></div>' +
+      '<label class="campo">Texto grande (opcional)<input id="ctDest" maxlength="80" placeholder="Ej: ¡Ofertas de fin de año!" value="' + esc(catOpc.destacado) + '"></label>' +
+      '<label class="campo">Texto chico (opcional)<textarea id="ctChico" rows="2" maxlength="300" placeholder="Ej: Herramientas, pinturas y material eléctrico. Envíos a todo Santa Cruz.">' + esc(catOpc.chico) + '</textarea></label></div></div>' +
+      '<div class="tarjeta"><h3>Cómo se ve</h3><div class="fila">' +
       '<label class="campo">Tamaño de las tarjetas' + sel('ctTam', [['grande', 'Grandes (2 por fila)'], ['mediano', 'Medianas (3 por fila)'], ['chico', 'Chicas (4 por fila)']], catOpc.tam) + '</label>' +
       '<label class="campo">Hoja' + sel('ctHoja', [['letter', 'Carta'], ['A4', 'A4']], catOpc.hoja) + '</label></div>' +
-      '<div class="fila-btn">' + chk('ctPort', 'Portada con logo, contacto y QR de la tienda', catOpc.portada) + chk('ctQr', 'QR en cada producto', catOpc.qr) + '</div></div>';
+      '<div class="fila-btn">' + chk('ctQr', 'QR en cada producto', catOpc.qr) + '</div></div>' +
+      '<div class="tarjeta" id="ctSalida" hidden><p id="ctEst" class="nota" style="margin:0"></p><div class="fila-btn" id="ctBotones" hidden>' +
+      '<button type="button" class="btn prim" id="ctBajar">Descargar otra vez</button><button type="button" class="btn" id="ctComp" hidden>Compartir</button></div></div>';
     const leer = () => {
       catOpc = { titulo: $('#ctTit').value.trim(), nota: $('#ctNota').value.trim(), cat: $('#ctCat').value, marca: $('#ctMarca').value, solo: $('#ctSolo').value,
         orden: $('#ctOrden').value, combos: $('#ctCombos').checked, agotados: $('#ctAgot').checked, qr: $('#ctQr').checked, portada: $('#ctPort').checked,
-        tam: $('#ctTam').value, hoja: $('#ctHoja').value };
+        tam: $('#ctTam').value, hoja: $('#ctHoja').value, destacado: $('#ctDest').value.trim(), chico: $('#ctChico').value.trim(), ajuste: $('#ctAjuste').value };
       guardarCatOpc();
+      $('#ctPortOpc').hidden = !catOpc.portada;
       const it = catalogoItems();
       $('#ctCuenta').textContent = it.prods.length + (it.prods.length === 1 ? ' producto' : ' productos') + (it.combos.length ? ' y ' + it.combos.length + (it.combos.length === 1 ? ' combo' : ' combos') : '') +
         ((catOpc.cat || catOpc.marca || catOpc.solo === 'ofertas') && catOpc.combos ? ' (con filtros no se agregan combos)' : '');
     };
+    const verPortada = () => { const i = $('#ctPImg'); i.hidden = !portadaImg; $('#ctPQuitar').hidden = !portadaImg; if (portadaImg) i.src = portadaImg.im.src; };
     $('#cuerpo').addEventListener('input', leer); $('#cuerpo').addEventListener('change', leer);
-    leer();
-    $('#bCat').onclick = () => {
+    leer(); verPortada();
+    $('#ctPElegir').onclick = () => {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/jpeg,image/png,image/webp';
+      i.onchange = () => ocupado(null, async () => {
+        if (!i.files[0]) return;
+        const im = await prepararImagen(i.files[0], 2000);
+        const x = await new Promise((ok, mal) => { const y = new Image(); y.onload = () => ok(y); y.onerror = () => mal(new Error('No se pudo abrir la imagen.')); y.src = im.dataUrl; });
+        portadaImg = { im: x, nombre: i.files[0].name }; verPortada(); avisar('Imagen elegida (no se guarda)');
+      });
+      i.click();
+    };
+    $('#ctPQuitar').onclick = () => { portadaImg = null; verPortada(); };
+    const mostrarSalida = () => {
+      if (!ultimoPdf) return;
+      $('#ctBotones').hidden = false;
+      $('#ctBajar').onclick = () => bajarPdf(ultimoPdf);
+      const fl = new File([ultimoPdf.blob], ultimoPdf.nombre, { type: 'application/pdf' });
+      const s = $('#ctComp');
+      s.hidden = !(navigator.canShare && navigator.canShare({ files: [fl] }));
+      s.onclick = () => navigator.share({ files: [fl], title: ultimoPdf.nombre }).catch(() => { /* cancelado */ });
+    };
+    $('#bCat').onclick = ev => ocupado(ev.target, async () => {
       leer();
       const it = catalogoItems();
-      if (!it.prods.length && !it.combos.length) return avisar('No hay productos con esos filtros.', true);
-      const w = window.open('', '_blank');
-      if (!w) return avisar('El navegador bloqueó la ventana nueva: permita ventanas emergentes para esta página.', true);
-      w.document.open(); w.document.write(htmlCatalogo(it)); w.document.close();
-    };
+      if (!it.prods.length && !it.combos.length) throw new Error('No hay productos con esos filtros.');
+      $('#ctSalida').hidden = false; $('#ctBotones').hidden = true;
+      const est = t => { $('#ctEst').textContent = t; };
+      const blob = await armarCatalogoPdf(it, est);
+      const tienda = String(D.config.nombre_tienda || 'tienda').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+      ultimoPdf = { blob: blob, nombre: 'catalogo-' + tienda + '-' + new Date().toISOString().slice(0, 10) + '.pdf' };
+      est('Listo: ' + ultimoPdf.nombre + ' (' + Math.max(1, Math.round(blob.size / 1024)) + ' KB).');
+      bajarPdf(ultimoPdf); mostrarSalida();
+    });
+    if (ultimoPdf) { $('#ctSalida').hidden = false; $('#ctEst').textContent = 'Último: ' + ultimoPdf.nombre; mostrarSalida(); }
   }
-  function htmlCatalogo(it) {
+  function bajarPdf(x) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(x.blob); a.download = x.nombre;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  /** Arma el PDF del catálogo. est(texto) muestra el avance. */
+  async function armarCatalogoPdf(it, est) {
     const c = D.config, C = colores(), o = catOpc;
-    const base = String(c.url_tienda || '');
-    const hoy = new Date().toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const carta = o.hoja !== 'A4', W = carta ? 612 : 595.28, H = carta ? 792 : 841.89, M = 28;
+    const pdf = new Pdf(W, H);
+    const base = String(c.url_tienda || ''), urlDe = id => base ? base + '#p=' + encodeURIComponent(id) : '';
     const tel = String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1');
-    const qr = (id, px) => o.qr && base ? '<div class="qr">' + qrSvg(base + '#p=' + encodeURIComponent(id), px) + '<span>Ver y pedir</span></div>' : '';
+    const hoy = new Date().toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const publicar = String(c.precios_publicar || '').split(',').map(x => x.trim()).filter(Boolean);
-    const unidad = p => String(p.u || '').toLowerCase();
-    const tarjeta = p => {
-      const of = ofertaDe(p), ag = p.disp === 'AGOTADO', pr = of ? of.n : p.p;
+    const cols = o.tam === 'grande' ? 2 : o.tam === 'chico' ? 4 : 3, gap = 8, cw = (W - 2 * M - gap * (cols - 1)) / cols;
+    const ph = cols === 2 ? 150 : cols === 4 ? 84 : 112, qrS = cols === 2 ? 60 : cols === 4 ? 42 : 50, pad = 6, nTam = cols === 4 ? 8 : 9.5;
+    const GRIS = '#5b6573', ROJO = '#c0392b';
+    // ---- fotos (de a 6 a la vez)
+    const urls = new Set();
+    it.prods.forEach(p => { if (p.img) urls.add(p.img); if (p.ic && cajaDe(p)) urls.add(p.ic); });
+    it.combos.forEach(x => { const u = x.imagen || ((porId((itemsCombo(x)[0] || {}).id) || {}).img); if (u) urls.add(u); });
+    if (c.logo) urls.add(c.logo);
+    const lista = Array.from(urls), ims = new Map();
+    let hechas = 0;
+    est('Preparando fotos… 0 de ' + lista.length);
+    for (let i = 0; i < lista.length; i += 6) {
+      await Promise.all(lista.slice(i, i + 6).map(async u => { ims.set(u, await cargarFoto(u)); hechas++; est('Preparando fotos… ' + hechas + ' de ' + lista.length); }));
+    }
+    const jpegs = new Map();
+    const jpeg = (u, w, h, gris, ajuste) => {
+      const k = u + '|' + Math.round(w) + 'x' + Math.round(h) + (gris ? 'g' : '') + (ajuste || '');
+      if (!jpegs.has(k)) jpegs.set(k, pdfFoto(ims.get(u), w * 2, h * 2, { gris: gris, ajuste: ajuste }));
+      return jpegs.get(k);
+    };
+    est('Armando el PDF…');
+    // ---- portada
+    if (o.portada) {
+      pdf.pagina();
+      pdf.rect(M, M, W - 2 * M, 112, { relleno: C.c1, radio: 10 });
+      let tx = M + 20;
+      const logo = c.logo && ims.get(c.logo);
+      if (logo) {
+        pdf.rect(M + 16, M + 14, 84, 84, { relleno: '#ffffff', radio: 10 });
+        const r = Math.min(76 / logo.width, 76 / logo.height), lw = logo.width * r, lh = logo.height * r;
+        pdf.imagen(jpeg(c.logo, lw, lh), M + 16 + (84 - lw) / 2, M + 14 + (84 - lh) / 2, lw, lh);
+        tx = M + 116;
+      }
+      let nt = 30; const nom = c.nombre_tienda || '';
+      while (nt > 14 && pdfAncho(nom, nt, true) > W - M - 16 - tx) nt -= 1;
+      pdf.texto(nom, tx, M + (c.slogan ? 30 : 42), { tam: nt, negrita: true, color: C.t1 });
+      if (c.slogan) pdf.parrafo(pdfPartir(c.slogan, W - M - 16 - tx, 12, false, 2), tx, M + 34 + nt, { tam: 12, color: C.t1 });
+      let y = M + 132;
+      const tit = o.titulo || 'Catálogo ' + (c.nombre_tienda || '');
+      y += pdf.parrafo(pdfPartir(tit, W - 2 * M, 24, true, 2), M, y, { tam: 24, negrita: true, color: C.c1, lh: 1.15 }) + 4;
+      if (o.nota) y += pdf.parrafo(pdfPartir(o.nota, W - 2 * M, 12, false, 3), M, y, { tam: 12 }) + 2;
+      pdf.texto('Precios al ' + hoy, M, y, { tam: 9, color: GRIS }); y += 18;
+      // contacto abajo
+      const yc = H - M - 120;
+      pdf.linea(M, yc, W - M, yc, C.c2, 2.5);
+      let yy = yc + 16;
+      if (tel) { pdf.texto('Pedidos por WhatsApp', M, yy, { tam: 11, negrita: true }); yy += 15; pdf.texto(tel, M, yy, { tam: 26, negrita: true, color: C.c1 }); yy += 32;
+        pdf.enlace(M, yc + 14, 260, 48, 'https://wa.me/' + c.whatsapp); }
+      [c.direccion, c.horario].filter(Boolean).forEach(t => { pdf.texto(pdfPartir(t, W - 2 * M - 130, 10, false, 1)[0], M, yy, { tam: 10 }); yy += 13; });
+      if (base) {
+        pdf.qr(qrMatriz(base), W - M - 100, yc + 8, 100); pdf.enlace(W - M - 100, yc + 8, 100, 100, base);
+        pdf.texto('Escanee para ver la tienda', W - M - 50, yc + 110, { tam: 8, al: 'center', color: GRIS });
+      }
+      // aviso para mayoristas, arriba del contacto
+      let libreFin = yc - 12;
+      if (c.texto_mayoristas) {
+        const l = pdfPartir(c.texto_mayoristas, W - 2 * M - 28, 10.5, false, 4), h = l.length * 13 + 16;
+        const ym = yc - 12 - h;
+        pdf.rect(M, ym, W - 2 * M, h, { relleno: '#f4f5f7', radio: 6 }); pdf.rect(M, ym, 6, h, { relleno: C.c2 });
+        pdf.parrafo(l, M + 18, ym + 8, { tam: 10.5, lh: 1.24 });
+        libreFin = ym - 12;
+      }
+      // espacio libre: imagen propia + textos
+      const dl = o.destacado ? pdfPartir(o.destacado, W - 2 * M, 22, true, 3) : [], cl = o.chico ? pdfPartir(o.chico, W - 2 * M - 20, 11.5, false, 4) : [];
+      const th = (dl.length ? dl.length * 25 + 4 : 0) + (cl.length ? cl.length * 15 : 0);
+      const libre = libreFin - y;
+      if (portadaImg && libre - th - 10 > 60) {
+        const ih = libre - th - (th ? 12 : 0);
+        const im = portadaImg.im;
+        let iw = W - 2 * M, ihh = ih, ix = M, iy = y;
+        if (o.ajuste === 'contener') { const r = Math.min(iw / im.width, ih / im.height); iw = im.width * r; ihh = im.height * r; ix = M + (W - 2 * M - iw) / 2; }
+        const j = pdfFoto(im, Math.min(2000, iw * 2.2), Math.min(2000 * ihh / iw, ihh * 2.2), { ajuste: o.ajuste === 'contener' ? 'contener' : 'cubrir' });
+        pdf.recortar(ix, iy, iw, ihh, 10, () => pdf.imagen(j, ix, iy, iw, ihh));
+        y += ihh + 12;
+      } else if (th) y += Math.max(0, (libre - th) / 2);
+      if (dl.length) y += pdf.parrafo(dl, W / 2, y, { tam: 22, negrita: true, color: C.c1, al: 'center', lh: 1.14 }) + 4;
+      if (cl.length) pdf.parrafo(cl, W / 2, y, { tam: 11.5, al: 'center', lh: 1.3 });
+    }
+    // ---- tarjetas
+    const anchoTxt = cw - pad * 2;
+    function medir(t) {
+      const p = t.p, x = t.x;
+      t.nombre = pdfPartir(x ? x.nombre : p.n, anchoTxt, nTam, true, 3);
+      t.alto = pad + ph + 6 + (p && p.m ? 10 : 0) + t.nombre.length * nTam * 1.18 + 10;
+      if (x) { t.incluye = pdfPartir('Incluye: ' + t.its.map(i => i.cant + ' × ' + i.p.n).join(', '), anchoTxt, 7, false, 4); t.alto += t.incluye.length * 8.6; }
+      if (t.cc) { t.cajaL = pdfPartir(t.cc.t, anchoTxt - 20, 7.5, true, 3); t.alto += t.cajaL.length * 9 + 8; }
+      const precioH = (t.tachar ? 10 : 0) + (cols === 4 ? 16 : 19) + t.extras.length * 8.6;
+      const qrH = o.qr && base ? qrS + 8 : 0;
+      t.alto += Math.max(precioH, qrH) + pad;
+      return t;
+    }
+    const tarjetas = (lst, tipo) => lst.map(z => {
+      if (tipo === 'combo') {
+        const its = itemsCombo(z).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
+        const sep = its.reduce((s, i) => s + n0(i.p.p) * i.cant, 0), pr = n0(z.precio);
+        return medir({ x: z, its: its, img: z.imagen || (its[0] ? its[0].p.img : ''), precio: pr, tachar: sep > pr ? sep : 0, rojo: true, suf: '',
+          chips: [['Combo', C.c1, C.t1]], extras: [sep > pr ? 'Ahorra ' + bs(sep - pr) : '', z.fin ? 'Hasta el ' + fechaCorta(z.fin) : ''].filter(Boolean), url: urlDe(z.id), qr: z.id });
+      }
+      const p = z, of = ofertaDe(p), cc = cajaDe(p), ag = p.disp === 'AGOTADO';
+      const pr = of ? of.n : p.p;
       const pieza = p.pz && p.pp > 0 ? (of && p.p > 0 ? Math.round(p.pp * of.n / p.p * 100) / 100 : p.pp) : 0;
-      const otros = publicar.map(k => ({ n: nombreTipoPrecio(k), v: n0((p.ex || {})[k]) })).filter(x => x.v > 0);
-      return '<div class="t' + (ag ? ' ag' : '') + '"><div class="f">' + (p.img ? '<img src="' + esc(p.img) + '" alt="">' : '<div class="sinf">Sin foto</div>') +
-        '<div class="chips">' + (ag ? '<span class="ch gris">Agotado</span>' : of ? '<span class="ch rojo">Oferta' + (of.x.fin ? ' hasta el ' + esc(fechaCorta(of.x.fin).slice(0, 5)) : '') + '</span>' : '') + '</div></div>' +
-        '<div class="d">' + (p.m ? '<div class="m">' + esc(p.m) + '</div>' : '') + '<div class="n">' + esc(p.n) + '</div><div class="c">Cód. ' + esc(p.c) + '</div>' +
-        '<div class="pie"><div>' + (pr > 0 ? (of ? '<s>' + bs(p.p) + '</s>' : '') + '<b class="' + (of ? 'rojo' : '') + '">' + bs(pr) + '</b><small>' + (p.pz ? ' c/' + esc(unidad(p)) : ' c/u') + '</small>' : '<b class="cons">Consultar precio</b>') +
-        (pieza ? '<div class="x">Por pieza ' + bs(pieza) + '</div>' : '') +
-        otros.map(x => '<div class="x">' + esc(x.n) + ': ' + bs(x.v) + '</div>').join('') +
-        (p.may || p.caja ? '<div class="x">Precio por ' + (p.may && p.caja ? 'mayor y caja' : p.may ? 'mayor' : 'caja') + ': consulte</div>' : '') + '</div>' + qr(p.mid || p.c, o.tam === 'chico' ? 62 : 74) + '</div></div></div>';
-    };
-    const tarjetaCombo = x => {
-      const its = itemsCombo(x).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
-      const sep = its.reduce((t, i) => t + n0(i.p.p) * i.cant, 0), pr = n0(x.precio);
-      const img = x.imagen || (its[0] ? its[0].p.img : '');
-      return '<div class="t"><div class="f">' + (img ? '<img src="' + esc(img) + '" alt="">' : '<div class="sinf">Sin foto</div>') + '<div class="chips"><span class="ch c1">Combo</span></div></div>' +
-        '<div class="d"><div class="n">' + esc(x.nombre) + '</div><div class="c">Incluye: ' + esc(its.map(i => i.cant + ' × ' + i.p.n).join(', ')) + '</div>' +
-        '<div class="pie"><div>' + (sep > pr ? '<s>' + bs(sep) + '</s>' : '') + '<b class="rojo">' + bs(pr) + '</b>' + (sep > pr ? '<div class="x">Ahorra ' + bs(sep - pr) + '</div>' : '') +
-        (x.fin ? '<div class="x">Hasta el ' + esc(fechaCorta(x.fin)) + '</div>' : '') + '</div>' + qr(x.id, o.tam === 'chico' ? 62 : 74) + '</div></div></div>';
-    };
-    let cuerpo = '';
+      const otros = publicar.map(k => ({ n: nombreTipoPrecio(k), v: n0((p.ex || {})[k]) })).filter(e => e.v > 0);
+      const chips = [];
+      if (ag) chips.push(['Agotado', '#555555', '#ffffff']);
+      else if (of) chips.push(['Oferta' + (of.x.fin ? ' hasta el ' + fechaCorta(of.x.fin).slice(0, 5) : ''), ROJO, '#ffffff']);
+      if (cc && !ag) chips.push(['Caja cerrada' + (cc.fin ? ' hasta el ' + fechaCorta(cc.fin).slice(0, 5) : ''), C.c1, C.t1]);
+      return medir({ p: p, cc: cc, ag: ag, img: p.img, precio: pr, tachar: of ? p.p : 0, rojo: !!of, suf: pr > 0 ? (p.pz ? ' c/' + String(p.u || 'unidad').toLowerCase() : ' c/u') : '',
+        chips: chips, ic: cc && p.ic ? p.ic : '',
+        extras: [pieza ? 'Por pieza ' + bs(pieza) : ''].concat(otros.map(e => e.n + ': ' + bs(e.v)),
+          [p.may || (p.caja && !cc) ? 'Precio por ' + (p.may && p.caja && !cc ? 'mayor y caja' : p.may ? 'mayor' : 'caja') + ': consulte' : '']).filter(Boolean),
+        url: urlDe(p.mid || p.c), qr: p.mid || p.c });
+    });
+    function dibujar(t, x, y, alto) {
+      pdf.rect(x, y, cw, alto, { relleno: '#ffffff', borde: '#d7dbe1', radio: 6, grosor: 0.7 });
+      const j = t.img ? jpeg(t.img, cw - 12, ph - 8, t.ag) : null;
+      if (j) pdf.imagen(j, x + 6, y + 4, cw - 12, ph - 8); else pdf.texto('Sin foto', x + cw / 2, y + ph / 2 - 4, { tam: 8, al: 'center', color: '#9aa3ad' });
+      if (t.ic) {
+        const s = Math.min(ph * 0.42, cw * 0.36), bx = x + cw - s - 6, by = y + ph - s - 4;
+        pdf.rect(bx, by, s, s, { relleno: '#ffffff', borde: C.c1, radio: 5, grosor: 1.2 });
+        const jb = jpeg(t.ic, s - 6, s - 6, false); if (jb) pdf.imagen(jb, bx + 3, by + 3, s - 6, s - 6);
+      }
+      let cxp = x + 6;
+      t.chips.forEach(ch => {
+        const w = pdfAncho(ch[0], 6.5, true) + 9;
+        if (cxp + w > x + cw - 4) return;
+        pdf.rect(cxp, y + 6, w, 11, { relleno: ch[1], radio: 5.5 }); pdf.texto(ch[0], cxp + 4.5, y + 8.2, { tam: 6.5, negrita: true, color: ch[2] });
+        cxp += w + 3;
+      });
+      pdf.linea(x, y + ph, x + cw, y + ph, '#eef0f3', 0.7);
+      let yy = y + ph + 6;
+      const tx = x + pad;
+      if (t.p && t.p.m) { pdf.texto(t.p.m.toUpperCase(), tx, yy, { tam: 6.5, color: GRIS }); yy += 10; }
+      yy += pdf.parrafo(t.nombre, tx, yy, { tam: nTam, negrita: true, lh: 1.18 });
+      pdf.texto(t.x ? '' : 'Cód. ' + (t.p.c || ''), tx, yy + 1, { tam: 6.5, color: GRIS }); yy += t.x ? 2 : 10;
+      if (t.incluye) yy += pdf.parrafo(t.incluye, tx, yy, { tam: 7, color: '#3a4552', lh: 1.23 });
+      if (t.cajaL) {
+        const h = t.cajaL.length * 9 + 6;
+        pdf.rect(tx, yy + 1, anchoTxt, h, { relleno: '#f0f2f6', radio: 4 });
+        pdf.iconoCaja(tx + 3, yy + 3, 13, C.c1);
+        pdf.parrafo(t.cajaL, tx + 19, yy + 4, { tam: 7.5, negrita: true, color: C.c1, lh: 1.2 });
+        yy += h + 2;
+      }
+      // precio abajo a la izquierda, QR abajo a la derecha
+      const conQr = o.qr && base, pb = y + alto - pad;
+      if (conQr) {
+        pdf.qr(qrMatriz(t.url), x + cw - pad - qrS, pb - qrS - 7, qrS);
+        pdf.texto('Ver y pedir', x + cw - pad - qrS / 2, pb - 6, { tam: 5.5, al: 'center', color: GRIS });
+      }
+      const pt = cols === 4 ? 12 : 15;
+      let yp = pb - t.extras.length * 8.6 - pt - (t.tachar ? 10 : 0);
+      if (t.tachar) { pdf.texto(bs(t.tachar), tx, yp, { tam: 7.5, color: GRIS, tachado: GRIS }); yp += 10; }
+      if (t.precio > 0) {
+        pdf.texto(bs(t.precio), tx, yp, { tam: pt, negrita: true, color: t.rojo ? ROJO : C.c1 });
+        if (t.suf) pdf.texto(t.suf, tx + pdfAncho(bs(t.precio), pt, true) + 1, yp + pt * 0.3, { tam: 7, color: GRIS });
+      } else pdf.texto('Consultar precio', tx, yp + 3, { tam: 9, negrita: true, color: GRIS });
+      yp += pt + 4;
+      t.extras.forEach(e => { pdf.texto(pdfPartir(e, cw - pad * 2 - (conQr ? qrS + 4 : 0), 7, false, 1)[0], tx, yp, { tam: 7, color: '#3a4552' }); yp += 8.6; });
+      pdf.enlace(x, y, cw, alto, t.url);
+    }
+    // ---- grupos en páginas
+    const grupos = [];
     if (o.orden === 'categoria') {
-      const grupos = new Map();
-      it.prods.forEach(p => { const k = p.cat || 'Otros'; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
-      grupos.forEach((l, k) => { cuerpo += '<h2>' + esc(k) + '</h2><div class="g">' + l.map(tarjeta).join('') + '</div>'; });
-    } else if (it.prods.length) cuerpo += '<h2>Productos</h2><div class="g">' + it.prods.map(tarjeta).join('') + '</div>';
-    if (it.combos.length) cuerpo += '<h2>Combos</h2><div class="g">' + it.combos.map(tarjetaCombo).join('') + '</div>';
-    const titulo = o.titulo || 'Catálogo ' + (c.nombre_tienda || '');
-    const cols = o.tam === 'grande' ? 2 : o.tam === 'chico' ? 4 : 3;
-    const portada = !o.portada ? '' : '<section class="portada"><div class="banda">' + (c.logo ? '<img class="logo" src="' + esc(c.logo) + '" alt="">' : '') +
-      '<div><h1>' + esc(c.nombre_tienda || '') + '</h1>' + (c.slogan ? '<p>' + esc(c.slogan) + '</p>' : '') + '</div></div>' +
-      '<div class="pt"><div class="tit">' + esc(titulo) + '</div>' + (o.nota ? '<div class="nota">' + esc(o.nota) + '</div>' : '') +
-      '<div class="fecha">Precios al ' + hoy + '</div>' +
-      (c.texto_mayoristas ? '<div class="may">' + esc(c.texto_mayoristas) + '</div>' : '') +
-      '<div class="cont"><div>' + (tel ? '<b>Pedidos por WhatsApp</b><span class="tel">' + esc(tel) + '</span>' : '') + (c.direccion ? '<span>' + esc(c.direccion) + '</span>' : '') +
-      (c.horario ? '<span>' + esc(c.horario) + '</span>' : '') + '</div>' +
-      (base ? '<div class="qrg">' + qrSvg(base, 150) + '<span>Escanee para ver la tienda</span></div>' : '') + '</div></div></section>';
-    return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc(titulo) + '</title><style>' +
-      '@page{size:' + (o.hoja === 'A4' ? 'A4' : 'letter') + ';margin:10mm 9mm}*{box-sizing:border-box}' +
-      'body{margin:0;font:12px/1.3 Arial,Helvetica,sans-serif;color:#1d2733;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
-      '.aviso-imp{background:#fff3cd;padding:10px 14px;font-size:14px;margin-bottom:10px}@media print{.aviso-imp{display:none}}' +
-      '.portada{break-after:page;min-height:92vh;display:flex;flex-direction:column}' +
-      '.banda{background:' + C.c1 + ';color:' + C.t1 + ';display:flex;align-items:center;gap:22px;padding:28px 30px;border-radius:10px}' +
-      '.banda .logo{width:120px;height:120px;object-fit:contain;background:#fff;border-radius:12px;padding:6px}.banda h1{margin:0;font-size:40px;line-height:1.05}.banda p{margin:6px 0 0;font-size:17px;opacity:.9}' +
-      '.pt{flex:1;display:flex;flex-direction:column;gap:14px;padding:30px 6px 0}.tit{font-size:36px;font-weight:700;color:' + C.c1 + '}.nota{font-size:17px}.fecha{font-size:14px;color:#5b6573}' +
-      '.may{border-left:8px solid ' + C.c2 + ';background:#f4f5f7;padding:12px 14px;font-size:15px;border-radius:0 8px 8px 0}' +
-      '.cont{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-top:3px solid ' + C.c2 + ';padding-top:18px}' +
-      '.cont div{display:flex;flex-direction:column;gap:4px;font-size:15px}.cont .tel{font-size:30px;font-weight:700;color:' + C.c1 + '}.qrg{align-items:center;text-align:center;font-size:13px}' +
-      'h2{background:' + C.c1 + ';color:' + C.t1 + ';font-size:17px;margin:14px 0 8px;padding:6px 12px;border-radius:6px;break-after:avoid}' +
-      '.g{display:grid;grid-template-columns:repeat(' + cols + ',1fr);gap:8px}' +
-      '.t{border:1px solid #d7dbe1;border-radius:8px;overflow:hidden;break-inside:avoid;display:flex;flex-direction:column}' +
-      '.f{position:relative;background:#fff;height:' + (cols === 2 ? 210 : cols === 4 ? 110 : 150) + 'px;display:flex;align-items:center;justify-content:center;padding:6px}' +
-      '.f img{max-width:100%;max-height:100%;object-fit:contain}.sinf{color:#9aa3ad}.ag .f img{filter:grayscale(1);opacity:.55}' +
-      '.chips{position:absolute;top:6px;left:6px;display:flex;gap:4px}.ch{font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;color:#fff}.ch.rojo{background:#c0392b}.ch.gris{background:#555}.ch.c1{background:' + C.c1 + ';color:' + C.t1 + '}' +
-      '.d{padding:6px 8px 8px;display:flex;flex-direction:column;gap:2px;flex:1;border-top:1px solid #eef0f3}.m{font-size:10px;color:#5b6573;text-transform:uppercase;letter-spacing:.3px}' +
-      '.n{font-weight:700;font-size:' + (cols === 4 ? 11 : 13) + 'px}.c{font-size:10px;color:#5b6573}' +
-      '.pie{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:6px;padding-top:4px}' +
-      '.pie b{font-size:' + (cols === 4 ? 15 : 18) + 'px;color:' + C.c1 + ';display:inline-block}.pie b.rojo{color:#c0392b}.pie b.cons{font-size:12px;color:#5b6573}.pie s{color:#5b6573;font-size:11px;margin-right:4px}' +
-      '.pie small{color:#5b6573;font-size:10px}.x{font-size:10px;color:#3a4552}.qr{text-align:center;font-size:8px;color:#5b6573;line-height:1}.qr svg{display:block}' +
-      '.piepag{margin-top:14px;border-top:2px solid ' + C.c2 + ';padding-top:6px;font-size:10px;color:#5b6573;display:flex;justify-content:space-between;gap:10px;break-inside:avoid}' +
-      '</style></head><body><div class="aviso-imp">En la ventana de impresión, en <b>Destino</b> elija <b>"Guardar como PDF"</b>. Si no se abrió sola, presione Ctrl + P.</div>' +
-      portada + cuerpo +
-      '<div class="piepag"><span>' + esc(c.nombre_tienda || '') + (tel ? ' · WhatsApp ' + esc(tel) : '') + (base ? ' · ' + esc(base.replace(/^https:\/\//, '')) : '') + '</span><span>Precios al ' + hoy + ', sujetos a cambio y a stock</span></div>' +
-      '<script>window.addEventListener("load",function(){setTimeout(function(){window.print();},500);});<\/script></body></html>';
+      const g = new Map();
+      it.prods.forEach(p => { const k = p.cat || 'Otros'; if (!g.has(k)) g.set(k, []); g.get(k).push(p); });
+      g.forEach((l, k) => grupos.push([k, tarjetas(l, 'p')]));
+    } else if (it.prods.length) grupos.push(['Productos', tarjetas(it.prods, 'p')]);
+    if (it.combos.length) grupos.push(['Combos', tarjetas(it.combos, 'combo')]);
+    const yMax = H - M - 16;
+    let y = H;   // obliga a abrir página
+    const nueva = () => { pdf.pagina(); y = M; };
+    grupos.forEach(g => {
+      const filas = [];
+      for (let i = 0; i < g[1].length; i += cols) filas.push(g[1].slice(i, i + cols));
+      filas.forEach((f, i) => {
+        const alto = Math.max.apply(null, f.map(t => t.alto));
+        const cab = i === 0 ? 30 : 0;
+        if (y + cab + alto > yMax) { nueva(); if (i > 0) { pdf.rect(M, y, W - 2 * M, 20, { relleno: C.c1, radio: 5 }); pdf.texto(g[0] + ' (continúa)', M + 10, y + 5, { tam: 11, negrita: true, color: C.t1 }); y += 28; } }
+        if (i === 0) { pdf.rect(M, y, W - 2 * M, 22, { relleno: C.c1, radio: 5 }); pdf.texto(g[0], M + 10, y + 5.5, { tam: 12.5, negrita: true, color: C.t1 }); y += 30; }
+        f.forEach((t, k) => dibujar(t, M + k * (cw + gap), y, alto));
+        y += alto + gap;
+      });
+      y += 4;
+    });
+    const pie = (c.nombre_tienda || '') + (tel ? ' · WhatsApp ' + tel : '') + (base ? ' · ' + base.replace(/^https:\/\//, '') : '');
+    return pdf.salida((d, i, n) => {
+      if (o.portada && i === 0) return;
+      d.linea(M, H - M - 8, W - M, H - M - 8, C.c2, 1.2);
+      d.texto(pdfPartir(pie, W - 2 * M - 190, 7, false, 1)[0] || '', M, H - M - 3, { tam: 7, color: GRIS });
+      d.texto('Precios al ' + hoy + ', sujetos a cambio y a stock · Página ' + (i + 1) + ' de ' + n, W - M, H - M - 3, { tam: 7, color: GRIS, al: 'right' });
+    });
   }
 
   function pCarruseles() {
