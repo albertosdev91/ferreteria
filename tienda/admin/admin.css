@@ -174,3 +174,6 @@ a.btn { color: inherit; }
 .ref-res img, .ref-elegido img { width: 40px; height: 40px; object-fit: contain; background: #f2f4f7; border-radius: 6px; flex: none; }
 .ref-elegido { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--linea); border-radius: 6px; background: #fbfbfc; }
 .ref-elegido span { flex: 1; min-width: 0; }
+
+/* 11.7: otros precios */
+.checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }

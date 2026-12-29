@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.11';
+  const VERSION = '11.7.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -25,7 +25,7 @@
   let D = null;              // { config, productos }
   let cfg = {};
   const f = { q: '', cat: '', marca: '', soloDisp: false, promo: '' };
-  let carrito = leer('tienda_carrito', []);        // [{ id, cant }]
+  let carrito = leer('tienda_carrito', []);        // [{ id, cant, pz }]  pz: 1 = por pieza (11.7)
 
   const dinero = v => (cfg.moneda || 'Bs') + ' ' + Number(v).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const todos = () => D ? D.productos.concat(D.combos || []) : [];
@@ -33,6 +33,12 @@
   const diaMes = iso => { const d = new Date(iso); return isFinite(d) ? String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') : ''; };
   const wa = texto => 'https://wa.me/' + (cfg.whatsapp || '') + '?text=' + encodeURIComponent(texto);
   const disponible = p => p.disp !== 'AGOTADO';
+  // 11.7: venta por pieza. p.pz = piezas que trae la unidad (ej. DOC = 12), p.pp = precio de la pieza (ya con la oferta)
+  const porPieza = (p, x) => !!(x && x.pz && p && p.pz && p.pp > 0);
+  const precioDe = (p, x) => porPieza(p, x) ? p.pp : (p.p > 0 ? p.p : 0);
+  const unidadDe = p => String(p.u || 'unidad').toLowerCase();
+  const nomCant = (p, x) => porPieza(p, x) ? (x.cant === 1 ? 'pieza' : 'piezas') : unidadDe(p);
+  const mismaLinea = (x, id, pz) => x.id === id && !!x.pz === !!pz;
 
   // ============================================================
   //  DATOS
@@ -136,7 +142,7 @@
   const chipEstado = p => p.disp === 'AGOTADO' ? '<span class="chip no">Agotado</span>' : p.disp === 'POCAS' ? '<span class="chip poco">Pocas unidades</span>'
     : p.disp === 'DISPONIBLE' ? '<span class="chip ok">Disponible</span>' : '';
   const precioTag = p => !(p.p > 0) ? '<span class="tag consultar">Consultar precio</span>' :
-    '<span class="precio">' + (p.pa ? '<s class="antes">' + esc(dinero(p.pa)) + '</s>' : '') + '<span class="tag' + (p.pa ? ' oferta' : '') + '">' + esc(dinero(p.p)) + (p.u && !p.combo ? '<small>c/u</small>' : '') + '</span></span>';
+    '<span class="precio">' + (p.pa ? '<s class="antes">' + esc(dinero(p.pa)) + '</s>' : '') + '<span class="tag' + (p.pa ? ' oferta' : '') + '">' + esc(dinero(p.p)) + (p.u && !p.combo ? '<small>' + (p.pz ? 'c/' + esc(unidadDe(p)) : 'c/u') + '</small>' : '') + '</span></span>';
 
   function selloTemporada(p) {
     const se = cfg.temporada && cfg.temporada.sello;
@@ -151,9 +157,11 @@
       (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
       '<div class="info">' + (p.m ? '<span class="m">' + esc(p.m) + '</span>' : '') + '<span class="n">' + esc(p.n) + '</span>' +
       (p.combo && p.sep > p.p ? '<span class="mayor">Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></span>' : '') +
+      (p.pz && p.pp > 0 ? '<span class="mayor">Por pieza <b>' + esc(dinero(p.pp)) + '</b> · ' + esc(String(p.u || 'unidad').toLowerCase()) + ' de ' + p.pz + '</span>' : '') +
       (p.may || p.caja ? '<span class="mayor">Hay precio ' + (p.may && p.caja ? '<b>por mayor</b> y <b>por caja</b>' : p.may ? '<b>por mayor</b>' : '<b>por caja cerrada</b>') + '</span>' : '') +
       '<div class="abajo">' + precioTag(p) +
       (ag ? '<a class="agregar wa" href="' + esc(wa('Hola, quiero consultar por: ' + p.n + ' (' + p.c + '). Figura agotado.')) + '" target="_blank" rel="noopener" data-no-abrir>Consultar</a>'
+        : p.pz && p.pp > 0 ? '<button type="button" class="agregar" data-elegir="' + esc(p.id) + '" aria-label="Elegir por ' + esc(String(p.u || 'unidad').toLowerCase()) + ' o por pieza: ' + esc(p.n) + '">+</button>'
         : '<button type="button" class="agregar" data-agregar="' + esc(p.id) + '" aria-label="Agregar ' + esc(p.n) + ' a mi pedido">+</button>') +
       '</div></div></article>';
   }
@@ -266,6 +274,11 @@
       '<div class="datos">' + (p.m ? '<p class="sub">' + esc(p.m) + (p.c ? ' · Código ' + esc(p.c) : '') + '</p>' : (p.c ? '<p class="sub">Código ' + esc(p.c) + '</p>' : '')) +
       '<h2>' + esc(p.n) + '</h2>' +
       '<div class="precio-fila">' + precioTag(p) + (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
+      (p.pz && p.pp > 0 ? '<fieldset class="por-pieza"><legend>¿Cómo lo quiere?</legend>' +
+        '<label><input type="radio" name="fComo" value="u" checked> Por ' + esc(unidadDe(p)) + ' (' + p.pz + ' piezas) · <b>' + esc(dinero(p.p)) + '</b></label>' +
+        '<label><input type="radio" name="fComo" value="pz"> Por pieza · <b>' + esc(dinero(p.pp)) + '</b>' + (p.ppa ? ' <s>' + esc(dinero(p.ppa)) + '</s>' : '') + '</label></fieldset>' : '') +
+      (p.x && p.x.length ? '<ul class="otros-precios">' + p.x.map(e => '<li>' + esc(e.n) + ': <b>' + esc(dinero(e.v)) + '</b>' + (p.pz ? ' por ' + esc(unidadDe(p)) : '') +
+        (e.vp ? ' · <b>' + esc(dinero(e.vp)) + '</b> por pieza' : '') + '</li>').join('') + '</ul>' : '') +
       (p.pa && p.promo ? '<p class="sub oferta-txt"><b>' + esc(p.promo.n) + '</b>' + (p.promo.fin ? ' · válida hasta el ' + esc(diaMes(p.promo.fin)) : '') + '</p>' : '') +
       (p.combo ? '<div class="combo-items"><b>Incluye</b><ul>' + (p.items || []).map(x => '<li><a href="#p=' + encodeURIComponent(x.id) + '" class="enlace">' + x.cant + ' × ' + esc(x.n) + '</a></li>').join('') + '</ul>' +
         (p.sep > p.p ? '<p>Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></p>' : '') + (p.fin ? '<p class="sub">Combo válido hasta el ' + esc(diaMes(p.fin)) + '</p>' : '') + '</div>' :
@@ -306,15 +319,16 @@
   // ============================================================
   //  PEDIDO (CARRITO)
   // ============================================================
-  function agregar(id, cant) {
+  function agregar(id, cant, pz) {
     const p = prodPorId(id);
     if (!p || !disponible(p)) return;
+    pz = !!(pz && p.pz && p.pp > 0);
     cant = Math.max(1, Math.floor(Number(cant) || 1));
-    const ya = carrito.find(x => x.id === id);
-    if (ya) ya.cant += cant; else carrito.push({ id: id, cant: cant });
+    const ya = carrito.find(x => mismaLinea(x, id, pz));
+    if (ya) ya.cant += cant; else carrito.push(pz ? { id: id, cant: cant, pz: 1 } : { id: id, cant: cant });
     guardar('tienda_carrito', carrito);
     pintarCuenta();
-    avisar('Agregado: ' + p.n);
+    avisar('Agregado: ' + p.n + (pz ? ' (por pieza)' : ''));
   }
   function pintarCuenta() {
     const n = carrito.reduce((t, x) => t + x.cant, 0);
@@ -322,21 +336,22 @@
     b.hidden = !n; b.textContent = String(n);
     if (!$('#carrito').hidden) pintarCarrito();
   }
-  function total() { return carrito.reduce((t, x) => { const p = prodPorId(x.id); return t + (p && p.p > 0 ? p.p * x.cant : 0); }, 0); }
+  function total() { return carrito.reduce((t, x) => { const p = prodPorId(x.id); return t + (p ? precioDe(p, x) * x.cant : 0); }, 0); }
   function pintarCarrito() {
     const c = $('#carrito');
-    const sinPrecio = carrito.some(x => { const p = prodPorId(x.id); return p && !(p.p > 0); });
+    const sinPrecio = carrito.some(x => { const p = prodPorId(x.id); return p && !(precioDe(p, x) > 0); });
     const datos = leer('tienda_cliente', { nombre: '', nota: '' });
     c.innerHTML = '<header><h2>Mi pedido</h2><button class="cerrar" type="button" data-cerrar-carrito aria-label="Cerrar">×</button></header>' +
       (!carrito.length ? '<div class="lineas"><p class="vacio">Su pedido está vacío. Toque + en un producto para agregarlo.</p></div>' :
-        '<div class="lineas">' + carrito.map(x => {
-          const p = prodPorId(x.id);
+        '<div class="lineas">' + carrito.map((x, i) => {
+          const p = prodPorId(x.id), pr = precioDe(p, x);
           return '<div class="linea"><img src="' + esc(p.img || SIN_IMG) + '" alt="" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"><div><div class="n">' + esc(p.n) + '</div>' +
-            '<div class="p">' + (p.p > 0 ? esc(dinero(p.p)) + (p.combo ? ' el combo' : ' c/u') + ' · ' + esc(dinero(p.p * x.cant)) : 'Precio a consultar') + (p.pa ? ' · oferta' : '') + '</div>' +
+            '<div class="p">' + (pr > 0 ? esc(dinero(pr)) + (p.combo ? ' el combo' : porPieza(p, x) ? ' c/pieza' : p.pz ? ' c/' + esc(unidadDe(p)) : ' c/u') + ' · ' + esc(dinero(pr * x.cant)) : 'Precio a consultar') + (p.pa ? ' · oferta' : '') + '</div>' +
+            (p.pz ? '<div class="p">' + (porPieza(p, x) ? 'Por pieza' : 'Por ' + esc(unidadDe(p)) + ' (' + p.pz + ' piezas)') + '</div>' : '') +
             (p.combo ? '<div class="p">Incluye: ' + esc((p.items || []).map(i => i.cant + ' × ' + i.n).join(', ')) + '</div>' : '') + '</div>' +
-            '<div class="derecha"><div class="cantidad"><button type="button" data-c-menos="' + esc(p.id) + '" aria-label="Menos">−</button>' +
-            '<input type="number" min="1" value="' + x.cant + '" data-c-cant="' + esc(p.id) + '" aria-label="Cantidad"><button type="button" data-c-mas="' + esc(p.id) + '" aria-label="Más">+</button></div>' +
-            '<button type="button" class="quitar" data-c-quitar="' + esc(p.id) + '">Quitar</button></div></div>';
+            '<div class="derecha"><div class="cantidad"><button type="button" data-c-menos="' + i + '" aria-label="Menos">−</button>' +
+            '<input type="number" min="1" value="' + x.cant + '" data-c-cant="' + i + '" aria-label="Cantidad"><button type="button" data-c-mas="' + i + '" aria-label="Más">+</button></div>' +
+            '<button type="button" class="quitar" data-c-quitar="' + i + '">Quitar</button></div></div>';
         }).join('') + '</div>' +
         '<footer><div class="total"><span>Total</span><span>' + esc(dinero(total())) + '</span></div>' +
         '<p class="nota">Precio por unidad' + (sinPrecio ? ' (algunos productos son a consultar)' : '') + '. Si compra por mayor (desde ' + esc(cfg.mayor_desde || 3) +
@@ -357,14 +372,15 @@
   }
   /** Enlace que abre la tienda con este pedido (#pedido=CODIGO:CANT,...). */
   function enlacePedido() {
-    return location.origin + location.pathname + '#pedido=' + carrito.map(x => encodeURIComponent(x.id) + ':' + x.cant).join(',');
+    return location.origin + location.pathname + '#pedido=' + carrito.map(x => encodeURIComponent(x.id) + ':' + x.cant + (x.pz ? 'p' : '')).join(',');   // 11.7: "5p" = 5 piezas
   }
   function leerPedido(txt) {
     return String(txt || '').split(',').slice(0, 100).map(par => {
       const i = par.lastIndexOf(':');
       let id = '';
       try { id = decodeURIComponent(i > 0 ? par.slice(0, i) : par); } catch (e) { id = ''; }
-      return { id: id, cant: Math.min(9999, Math.max(1, Math.floor(Number(i > 0 ? par.slice(i + 1) : 1)) || 1)) };
+      const c = i > 0 ? par.slice(i + 1) : '1', pz = /p$/i.test(c);
+      return { id: id, cant: Math.min(9999, Math.max(1, Math.floor(Number(c.replace(/p$/i, ''))) || 1)), pz: pz ? 1 : 0 };
     }).filter(x => x.id);
   }
   /** Ventana "Pedido compartido": lo que pidió el cliente, con los precios de hoy. */
@@ -375,9 +391,9 @@
     const filas = items.map(x => {
       const p = x.p;
       if (!p) return '<tr><td>' + x.cant + ' ×</td><td>' + esc(x.id) + '<br><small class="sub">Ya no está en la tienda</small></td><td></td></tr>';
-      const sub = p.p > 0 ? p.p * x.cant : 0; tot += sub;
-      return '<tr><td>' + x.cant + ' ×</td><td><a href="#p=' + encodeURIComponent(p.id) + '" class="enlace">' + esc((p.combo ? 'COMBO ' : '') + p.n) + '</a>' +
-        '<br><small class="sub">' + (p.p > 0 ? esc(dinero(p.p)) + (p.combo ? ' el combo' : ' c/u') + (p.pa ? ' · oferta' : '') : 'Precio a consultar') +
+      const pr = precioDe(p, x), sub = pr > 0 ? pr * x.cant : 0; tot += sub;
+      return '<tr><td>' + x.cant + (p.pz ? ' ' + esc(nomCant(p, x)) : '') + ' ×</td><td><a href="#p=' + encodeURIComponent(p.id) + '" class="enlace">' + esc((p.combo ? 'COMBO ' : '') + p.n) + '</a>' +
+        '<br><small class="sub">' + (pr > 0 ? esc(dinero(pr)) + (p.combo ? ' el combo' : porPieza(p, x) ? ' c/pieza' : ' c/u') + (p.pa ? ' · oferta' : '') : 'Precio a consultar') +
         (!disponible(p) ? ' · <b>agotado</b>' : '') + '</small>' +
         (p.combo ? '<br><small class="sub">Incluye: ' + esc((p.items || []).map(i => i.cant * x.cant + ' × ' + i.n).join(', ')) + '</small>' : '') +
         '</td><td class="der">' + (sub ? esc(dinero(sub)) : '') + '</td></tr>';
@@ -404,8 +420,9 @@
     }
     carrito.forEach(x => {
       const p = prodPorId(x.id);
-      l.push('• ' + x.cant + ' x ' + (p.combo ? 'COMBO ' : '') + p.n + (p.c ? ' (' + p.c + ')' : '') +
-        (p.p > 0 ? ' — ' + dinero(p.p) + (p.combo ? ' c/combo' : ' c/u') + (p.pa ? ' (oferta)' : '') + ' = ' + dinero(p.p * x.cant) : ' — precio a consultar'));
+      const pr = precioDe(p, x);
+      l.push('• ' + x.cant + (p.pz ? ' ' + nomCant(p, x) : '') + ' x ' + (p.combo ? 'COMBO ' : '') + p.n + (p.c ? ' (' + p.c + ')' : '') +
+        (pr > 0 ? ' — ' + dinero(pr) + (p.combo ? ' c/combo' : porPieza(p, x) ? ' c/pieza' : ' c/u') + (p.pa ? ' (oferta)' : '') + ' = ' + dinero(pr * x.cant) : ' — precio a consultar'));
       if (p.combo) (p.items || []).forEach(i => l.push('    incluye: ' + (i.cant * x.cant) + ' x ' + i.n + ' (' + i.id + ')'));
     });
     l.push('', 'Total aprox.: ' + dinero(total()));
@@ -418,8 +435,8 @@
   function actualizarEnlacePedido() { const a = $('#enviarPedido'); if (a) a.href = wa(textoPedido()); }
   function abrirCarrito() { $('#carrito').hidden = false; $('#velo').hidden = false; pintarCarrito(); const b = $('[data-cerrar-carrito]'); if (b) b.focus(); }
   function cerrarCarrito() { $('#carrito').hidden = true; $('#velo').hidden = true; $('#abrirCarrito').focus(); }
-  function cambiarCant(id, v) {
-    const x = carrito.find(y => y.id === id);
+  function cambiarCant(i, v) {
+    const x = carrito[Number(i)];
     if (!x) return;
     x.cant = Math.max(1, Math.floor(Number(v) || 1));
     guardar('tienda_carrito', carrito);
@@ -453,6 +470,8 @@
     const vo = ev.target.closest('[data-ver-promo]'); if (vo) { f.promo = vo.dataset.verPromo; pintarListado(); window.scrollTo({ top: $('#secciones').offsetTop - 80, behavior: 'smooth' }); return; }
     const add = ev.target.closest('[data-agregar]');
     if (add) { agregar(add.dataset.agregar, 1); return; }
+    const el = ev.target.closest('[data-elegir]');
+    if (el) { abrirFicha(el.dataset.elegir); return; }
     const card = ev.target.closest('.prod');
     if (card) abrirFicha(card.dataset.p);
   });
@@ -466,19 +485,19 @@
     if (ev.target.closest('[data-mas]')) { i.value = (Number(i.value) || 1) + 1; return; }
     if (ev.target.closest('[data-cargar-pedido]')) {
       let n = 0;
-      (dlg._pedido || []).forEach(x => { if (x.p && disponible(x.p)) { agregar(x.p.id, x.cant); n++; } });
+      (dlg._pedido || []).forEach(x => { if (x.p && disponible(x.p)) { agregar(x.p.id, x.cant, x.pz); n++; } });
       cerrarFicha(); avisar(n + (n === 1 ? ' producto agregado' : ' productos agregados') + ' a su pedido'); abrirCarrito(); return;
     }
     const a = ev.target.closest('[data-agregar-ficha]');
-    if (a) { agregar(a.dataset.agregarFicha, i.value); cerrarFicha(); }
+    if (a) { const como = dlg.querySelector('input[name="fComo"]:checked'); agregar(a.dataset.agregarFicha, i.value, como && como.value === 'pz'); cerrarFicha(); }
   });
   $('#ficha').addEventListener('close', () => { if (/^#(p|pedido)=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); });
   $('#carrito').addEventListener('click', ev => {
     if (ev.target.closest('[data-cerrar-carrito]')) { cerrarCarrito(); return; }
     const m = ev.target.closest('[data-c-menos]'), s = ev.target.closest('[data-c-mas]'), q = ev.target.closest('[data-c-quitar]');
-    if (m) { const x = carrito.find(y => y.id === m.dataset.cMenos); if (x) cambiarCant(x.id, x.cant - 1); }
-    if (s) { const x = carrito.find(y => y.id === s.dataset.cMas); if (x) cambiarCant(x.id, x.cant + 1); }
-    if (q) { carrito = carrito.filter(y => y.id !== q.dataset.cQuitar); guardar('tienda_carrito', carrito); pintarCuenta(); }
+    if (m) { const x = carrito[Number(m.dataset.cMenos)]; if (x) cambiarCant(m.dataset.cMenos, x.cant - 1); }
+    if (s) { const x = carrito[Number(s.dataset.cMas)]; if (x) cambiarCant(s.dataset.cMas, x.cant + 1); }
+    if (q) { carrito.splice(Number(q.dataset.cQuitar), 1); guardar('tienda_carrito', carrito); pintarCuenta(); }
     if (ev.target.closest('#enviarPedido') && !carrito.length) ev.preventDefault();
   });
   $('#carrito').addEventListener('change', ev => {

@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.6.9';
+  const VERSION = '11.7.0';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -340,6 +340,17 @@
   //  APARIENCIA
   // ============================================================
   const SECC_BASE = [['promociones', 'Promociones'], ['combos', 'Combos'], ['destacados', 'Destacados'], ['nuevo_stock', 'Llegó nuevo stock'], ['todos', 'Todos los productos']];
+  /** 11.7: otros precios (con factura, de lista…) que se ven en la tienda. Los nombres los manda el sistema; competencia nunca llega. */
+  function tarjetaOtrosPrecios(c) {
+    const tipos = leerJSON(c.precios_tipos, []).filter(t => t && t.codigo && !/^COMPETENCIA$/i.test(t.codigo));
+    const marcados = String(c.precios_publicar || '').split(',').map(x => x.trim());
+    return '<div class="tarjeta"><h3>Otros precios que se muestran en la tienda</h3>' +
+      (tipos.length ? '<p class="nota">Se ven en la ficha del producto (por la unidad y por pieza, si se vende por pieza), solo en los productos que tienen ese precio en el sistema. ' +
+        'El precio de adquisición y el de competencia nunca se publican.</p><div class="checks">' +
+        tipos.map(t => '<label class="check"><input type="checkbox" data-pp="' + esc(t.codigo) + '"' + (marcados.indexOf(t.codigo) >= 0 ? ' checked' : '') + '> ' + esc(t.nombre) + '</label>').join('') + '</div>'
+        : '<p class="nota">Todavía no llegaron los tipos de precio del sistema. Aparecen después del próximo envío de productos (o de la actualización automática de 12 horas).</p>') + '</div>';
+  }
+
   function pApariencia() {
     const c = D.config;
     const SECC = SECC_BASE.concat(leerJSON(c.carruseles, []).map(x => ['carrusel:' + x.id, 'Carrusel: ' + (x.titulo || 'sin título')]));
@@ -369,6 +380,7 @@
       '<code>{unidades_caja}</code>, <code>{nombre}</code>, <code>{codigo}</code>. <code>**así**</code> = negrita. Si deja un campo vacío, vuelve el texto original.</p>' +
       campo('txt_ficha_mayor', 'Línea de precio por mayor') + campo('txt_ficha_caja', 'Línea de caja cerrada') + campo('txt_ficha_negocio', 'Mensaje para negocios') +
       '<div class="fila">' + campo('txt_ficha_boton', 'Texto del botón') + campo('txt_ficha_wa', 'Mensaje que se manda por WhatsApp') + '</div></div>' +
+      tarjetaOtrosPrecios(c) +
       '<div class="tarjeta"><h3>Enlaces</h3>' + campo('url_tienda', 'Dirección de la tienda (para el catálogo de Meta)', '', ' placeholder="https://usuario.github.io/ferreteria/tienda/" inputmode="url"') +
       '<div class="fila">' + campo('facebook', 'Página de Facebook (opcional)', '', ' placeholder="https://facebook.com/…" inputmode="url"') +
       campo('instagram', 'Instagram (opcional)', '', ' placeholder="https://instagram.com/…" inputmode="url"') + '</div>' +
@@ -419,6 +431,7 @@
       if (!orden.length) throw new Error('Deje al menos una sección visible.');
       const valores = { logo: $('#aLogo').value, banner_imagen: $('#aBanner').value, secciones: orden.join(',') };
       $$('[data-k]').forEach(i => { valores[i.dataset.k] = i.value.trim(); });
+      if ($('[data-pp]')) valores.precios_publicar = $$('[data-pp]:checked').map(i => i.dataset.pp).join(',');   // 11.7
       if (!valores.url_tienda && !D.config.url_tienda && location.protocol === 'https:') valores.url_tienda = location.href.replace(/admin\/.*$/, '');
       await api('guardarConfig', { valores: valores });
       avisar('Apariencia guardada. La tienda se actualiza al recargarla.');
@@ -440,7 +453,8 @@
     ['desde', 'fecha en que empieza la oferta o el combo'], ['hasta', 'fecha en que termina la oferta o el combo'], ['descripcion', 'descripción'], ['caracteristicas', 'características (una por línea)'],
     ['usos', 'ideal para'], ['incluye', 'productos del combo'], ['ahorro', 'cuánto ahorra con el combo'], ['codigo', 'código'],
     ['enlace', 'enlace al producto en la tienda'], ['whatsapp', 'enlace de WhatsApp'], ['tienda', 'nombre de la tienda'],
-    ['direccion', 'dirección'], ['horario', 'horario'], ['telefono', 'número de WhatsApp (+591 …)'], ['slogan', 'slogan de la tienda']];
+    ['direccion', 'dirección'], ['horario', 'horario'], ['telefono', 'número de WhatsApp (+591 …)'], ['slogan', 'slogan de la tienda'],
+    ['pieza', 'precio por pieza, solo si se vende por pieza (ej. "Bs 2,00 la pieza")']];
   let pubSel = null, pubFiltro = 'todos';
   const fechaCorta = iso => { const d = new Date(iso); return isFinite(d) && iso ? d.toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
   const ahoraMs = () => Date.now();
@@ -471,7 +485,7 @@
       const it = itemsCombo(x).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
       const sep = it.reduce((t, i) => t + n0(i.p.p) * i.cant, 0), pr = n0(x.precio);
       return Object.assign(comunes, { nombre: 'Combo: ' + x.nombre, marca: '', precio: bs(pr), normal: bs(pr), antes: '', oferta: '', hasta: fechaCorta(x.fin),
-        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id, desde: fechaCorta(x.inicio), _combo: true, _oferta: false,
+        descripcion: x.descripcion || '', caracteristicas: '', usos: '', codigo: x.id, desde: fechaCorta(x.inicio), _combo: true, _oferta: false, pieza: '',
         incluye: it.map(i => i.cant + ' x ' + i.p.n).join(', '), ahorro: sep > pr ? 'Por separado ' + bs(sep) + ': ahorra ' + bs(sep - pr) : '',
         enlace: base ? base + '#p=' + encodeURIComponent(x.id) : '',
         _img: x.imagen || (it[0] ? it[0].p.img : ''), _titulo: 'Combo ' + x.nombre, _num: pr, _cat: 'Combos', _antes: 0, _sep: sep > pr ? sep : 0 });
@@ -484,6 +498,7 @@
       precio: p.p > 0 ? bs(of ? of.n : p.p) : 'Precio a consultar', normal: of ? '' : (p.p > 0 ? bs(p.p) : 'Precio a consultar'),
       antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : '', hasta: of ? fechaCorta(of.x.fin) : '', desde: of ? fechaCorta(of.x.inicio) : '',
       _combo: false, _oferta: !!of,
+      pieza: p.pz && p.pp > 0 ? bs(of && p.p > 0 ? Math.round(p.pp * of.n / p.p * 100) / 100 : p.pp) + ' la pieza' : '',   // 11.7
       descripcion: p.d || '', caracteristicas: car.map(x => '• ' + x).join('\n'), usos: p.usos || '', incluye: '', ahorro: '',
       enlace: base ? base + '#p=' + encodeURIComponent(p.mid || p.c) : '',
       _img: p.img, _titulo: (p.n + (marca ? ' ' + marca : '')).slice(0, 99), _num: p.p > 0 ? (of ? of.n : p.p) : 0, _cat: p.cat, _antes: of ? p.p : 0, _sep: 0 });

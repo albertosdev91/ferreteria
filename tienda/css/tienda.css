@@ -255,3 +255,14 @@ body.tema-oscuro .enlace { color: var(--c2); }
   .diapo-foto { position: relative; right: auto; top: auto; transform: none; height: 160px; max-width: none; width: 160px; margin: 14px auto 0; }
   .diapo-prod .diapo-txt { max-width: none; }
 }
+
+/* Venta por pieza y otros precios (11.7) */
+.por-pieza { border: 1px solid var(--linea); border-radius: var(--radio); padding: 8px 12px 10px; margin: 0; }
+.por-pieza legend { font-weight: 600; padding: 0 4px; font-size: 15px; }
+.por-pieza label { display: flex; gap: 8px; align-items: center; margin: 6px 0; cursor: pointer; }
+.por-pieza input { width: auto; margin: 0; }
+.por-pieza s { color: var(--suave); font-size: 14px; }
+.otros-precios { list-style: none; padding: 0; margin: 0; font-size: 15px; }
+.otros-precios li { padding: 4px 0; border-bottom: 1px dashed var(--linea); }
+.otros-precios li:last-child { border-bottom: 0; }
+.datos .otros-precios { padding-left: 0; }
