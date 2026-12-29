@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.7.3';
+  const VERSION = '11.7.4';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -170,7 +170,7 @@
       (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
       '<div class="info">' + (p.m ? '<span class="m">' + esc(p.m) + '</span>' : '') + '<span class="n">' + esc(p.n) + '</span>' +
       (p.combo && p.sep > p.p ? '<span class="mayor">Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></span>' : '') +
-      (conCaja(p) ? '<span class="caja-oferta">' + ICONO_CAJA + '<span>' + esc(textoCaja(p)) + '</span></span>' : '') +
+      (conCaja(p) ? '<span class="caja-oferta">' + ICONO_CAJA + '<span>' + esc(textoCaja(p)) + (p.cc.pa ? ' <s>antes ' + esc(dinero(p.cc.pa)) + '</s>' : '') + '</span></span>' : '') +
       (p.pz && p.pp > 0 ? '<span class="mayor">Por pieza <b>' + esc(dinero(p.pp)) + '</b> · ' + esc(String(p.u || 'unidad').toLowerCase()) + ' de ' + p.pz + '</span>' : '') +
       (p.may || (p.caja && !conCaja(p)) ? '<span class="mayor">Hay precio ' + (p.may && p.caja && !conCaja(p) ? '<b>por mayor</b> y <b>por caja</b>' : p.may ? '<b>por mayor</b>' : '<b>por caja cerrada</b>') + '</span>' : '') +
       '<div class="abajo">' + precioTag(p) +
@@ -291,8 +291,9 @@
       ((p.pz && p.pp > 0) || (conCaja(p) && !p.cc.ag) ? '<fieldset class="por-pieza"><legend>¿Cómo lo quiere?</legend>' +
         '<label><input type="radio" name="fComo" value="u" checked><span>Por ' + esc(unidadDe(p)) + (p.pz ? ' (' + p.pz + ' piezas)' : '') + ' · <b>' + (p.p > 0 ? esc(dinero(p.p)) : 'a consultar') + '</b></span></label>' +
         (p.pz && p.pp > 0 ? '<label><input type="radio" name="fComo" value="pz"><span>Por pieza · <b>' + esc(dinero(p.pp)) + '</b>' + (p.ppa ? ' <s>' + esc(dinero(p.ppa)) + '</s>' : '') + '</span></label>' : '') +
-        (conCaja(p) && !p.cc.ag ? '<label><input type="radio" name="fComo" value="cj"><span>Caja cerrada de ' + p.cc.u + ' · <b>' + esc(dinero(p.cc.p)) + '</b> (' + esc(dinero(p.cc.pu)) + ' c/u)</span></label>' : '') + '</fieldset>' : '') +
+        (conCaja(p) && !p.cc.ag ? '<label><input type="radio" name="fComo" value="cj"><span>Caja cerrada de ' + p.cc.u + ' · ' + (p.cc.pa ? '<s>' + esc(dinero(p.cc.pa)) + '</s> ' : '') + '<b>' + esc(dinero(p.cc.p)) + '</b> (' + esc(dinero(p.cc.pu)) + ' c/u)</span></label>' : '') + '</fieldset>' : '') +
       (conCaja(p) ? '<div class="oferta-caja">' + ICONO_CAJA + '<div><b>' + esc(p.cc.n) + '</b><p>' + esc(textoCaja(p)) + '</p>' +
+        (p.cc.pa ? '<p class="sub">Precio normal de la caja: <s>' + esc(dinero(p.cc.pa)) + '</s> · ahorra ' + esc(dinero(p.cc.pa - p.cc.p)) + '</p>' : '') +
         (p.cc.conf ? '<p class="aviso-confirmar"><b>Consulte oferta:</b> terminaba el ' + esc(diaMes(p.cc.fin)) + '. <a class="enlace" target="_blank" rel="noopener" href="' + esc(wa('Hola, ¿sigue disponible la oferta de caja cerrada de: ' + p.n + ' (' + p.c + ')?')) + '">Pregunte si sigue disponible</a>.</p>'
           : p.cc.fin ? '<small class="sub">Válida hasta el ' + esc(diaMes(p.cc.fin)) + '</small>' : '') +
         (p.cc.ag ? '<p class="sub">Ahora no hay stock para una caja completa: <a class="enlace" target="_blank" rel="noopener" href="' + esc(wa('Hola, quiero la caja cerrada de: ' + p.n + ' (' + p.c + ').')) + '">consúltenos</a>.</p>' : '') + '</div>' +

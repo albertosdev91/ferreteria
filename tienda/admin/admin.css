@@ -194,3 +194,22 @@ a.btn { color: inherit; }
 .celda-caja .btn { margin-right: 4px; }
 @media (max-width: 600px) { .caja-fila { grid-template-columns: 48px 1fr; } .caja-fila input, .caja-fila .fila-btn { grid-column: 2; } }
 .portada-prev { width: 100%; max-width: 360px; border: 1px solid var(--linea); border-radius: 6px; background: #fff; display: block; }
+
+/* Precios de partida y foto de la caja en el formulario de promociones (11.7.4) */
+.herr-precios { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; background: #f4f6f9; border: 1px solid var(--linea); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.herr-precios[hidden] { display: none; }
+.herr-precios .campo { margin: 0; }
+.precios-op { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.chip-precio { font-size: 11px; padding: 2px 7px; border: 1px solid #b8c2cf; border-radius: 10px; background: #fff; cursor: pointer; color: #1d2733; }
+.chip-precio:hover, .chip-precio:focus-visible { border-color: #1a73e8; color: #1a73e8; }
+.precio-mano { display: flex; flex-direction: column; gap: 2px; }
+.precio-mano .dto { font-size: 11px; color: #2e7d32; font-weight: 600; min-height: 14px; }
+.mano-fila { grid-template-columns: 1fr 120px; }
+.caja-fila { grid-template-columns: 56px 1fr 120px auto; }
+.pick-caja { grid-column: 1 / -1; background: #f7f8fa; border-radius: 8px; padding: 6px 8px; }
+.pick-fotos { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.pick-foto { width: 64px; height: 64px; padding: 2px; border: 2px solid var(--linea); border-radius: 8px; background: #fff; cursor: pointer; }
+.pick-foto img { width: 100%; height: 100%; object-fit: contain; }
+.pick-foto.activa { border-color: #1a73e8; }
+.pick-subir { font-size: 11px; color: #1a73e8; font-weight: 600; }
+@media (max-width: 600px) { .caja-fila { grid-template-columns: 48px 1fr; } .caja-fila .precio-mano, .caja-fila .fila-btn { grid-column: 2; } }

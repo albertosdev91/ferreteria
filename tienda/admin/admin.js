@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.7.3';
+  const VERSION = '11.7.4';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -194,7 +194,7 @@
       const pc = precioCajaCon(p, x);
       if (pc > 0 && (!mejor || pc < mejor.p)) mejor = { p: pc, u: p.upc, pu: Math.round(pc / p.upc * 100) / 100, n: x.nombre, fin: x.fin, x: x };
     });
-    if (mejor) mejor.t = textoCajaDe(mejor.x.texto, mejor, p.n);
+    if (mejor) { mejor.t = textoCajaDe(mejor.x.texto, mejor, p.n); if (n0(p.pcj) > mejor.p) mejor.pa = n0(p.pcj); }   // 11.7.4: caja del sistema tachada
     return mejor;
   }
   /** Sube la foto de la caja cerrada de un producto (queda guardada en el producto, en Drive). */
@@ -284,7 +284,12 @@
       '<label class="campo" id="pAC">Categoría<select id="pCat">' + cats.map(c => '<option' + (x && x.categoria === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
       '<label class="campo" id="pAM">Marca<select id="pMar">' + marcas.map(c => '<option' + (x && x.marca === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
       fotoCampo('pImg', x ? x.imagen : '', 'Foto de la promoción (opcional)', '1080 × 1080 px (cuadrada)') +
-      '<div class="tarjeta"><b>Vista previa</b><div id="pPrev" class="prev"></div></div>',
+      '<div class="tarjeta"><b>Vista previa</b>' +
+      '<div class="herr-precios" id="pHerr"><label class="campo">Partir del precio<select id="pBase"></select></label>' +
+      '<label class="campo">Bajar<span class="color-fila"><input id="pPct" inputmode="decimal" value="0" style="width:70px"> %</span></label>' +
+      '<button type="button" class="btn chico prim" id="pLlenar">Poner en todos</button><button type="button" class="btn chico" id="pVaciar">Vaciar</button>' +
+      '<p class="nota" style="flex-basis:100%;margin:0">Después puede cambiar cada precio a mano, o tocar uno de los precios del producto para copiarlo.</p></div>' +
+      '<div id="pPrev" class="prev"></div></div>',
       async el2 => {
         const aplica = $('#pA', el2).value;
         const tipo = $('#pT', el2).value;
@@ -308,8 +313,29 @@
     const NOTA_TIPO = { CAJA: 'Cada producto se vende al precio de su caja cerrada (por unidad), aunque el cliente lleve 1. Solo los que tienen precio de caja.',
       MAYOR: 'Cada producto se vende a su precio por mayor, aunque el cliente lleve 1. Solo los que tienen precio por mayor.',
       EXTRA: 'Cada producto se vende al precio elegido (el que tiene en el sistema). Solo cuenta si es MÁS BAJO que su precio por unidad.',
-      MANO: 'Elija los productos y escriba el precio de cada uno (de referencia ve el de unidad, mayor y caja). Ej.: un precio intermedio entre mayor y caja.',
-      CAJA_CERRADA: 'El cliente compra la caja completa a su precio (el del sistema o el que escriba aquí) y ve cuánto sale cada unidad. El precio por unidad no cambia. Suba la foto de la caja: queda guardada en el producto.' };
+      MANO: 'Elija los productos, elija de qué precio parte y cuánto lo baja, y ajuste cada precio a mano. Ej.: un precio intermedio entre mayor y caja.',
+      CAJA_CERRADA: 'El cliente compra la caja completa a su precio y ve cuánto sale cada unidad. Elija de qué precio parte y cuánto lo baja (ej. enero: caja 5 % más barata), y ajuste cada caja a mano. ' +
+        'Si la caja queda más barata que la del sistema, la tienda muestra la del sistema tachada. La foto de la caja se elige entre las fotos del producto o se sube, y queda guardada en el producto.' };
+    // 11.7.4: precios de partida para escribir a mano (MANO = precio por unidad; CAJA_CERRADA = precio de la caja entera)
+    const fotosCajaAbiertas = new Set();
+    const bases = t => {
+      const l = t === 'CAJA_CERRADA' ? [['caja', 'Caja del sistema', 'caja'], ['unidad', 'Unidad × unidades de la caja', 'unidad ×'], ['mayor', 'Mayor × unidades de la caja', 'mayor ×']]
+        : [['unidad', 'Precio por unidad', 'unidad'], ['mayor', 'Precio por mayor', 'mayor'], ['caja', 'Caja cerrada (por unidad)', 'caja c/u']];
+      return l.concat(tiposPrecio().map(x => ['x:' + x.codigo, x.nombre + (t === 'CAJA_CERRADA' ? ' × unidades de la caja' : ''), x.nombre + (t === 'CAJA_CERRADA' ? ' ×' : '')]));
+    };
+    const valorBase = (p, k, t) => {
+      const caja = t === 'CAJA_CERRADA', u = caja ? (p.upc > 1 ? p.upc : 0) : 1;
+      const v = k === 'unidad' ? n0(p.p) * u : k === 'mayor' ? n0(p.pm) * u : k === 'caja' ? (caja ? n0(p.pcj) : n0(p.pcu)) : k.indexOf('x:') === 0 ? n0((p.ex || {})[k.slice(2)]) * u : 0;
+      return Math.round(v * 100) / 100;
+    };
+    const refDe = (p, t) => t === 'CAJA_CERRADA' ? n0(p.pcj) : n0(p.p);
+    const dto = (p, t) => {
+      const v = n0(manos[p.id]), r = refDe(p, t);
+      if (!(v > 0)) return t === 'CAJA_CERRADA' && r > 0 ? 'usa la del sistema' : '';
+      if (!(r > 0)) return '';
+      return v < r ? '−' + Math.round((1 - v / r) * 1000) / 10 + ' %' : v > r ? 'no baja el precio' : 'igual al normal';
+    };
+    const botonesPrecio = (p, t) => '<span class="precios-op">' + bases(t).map(b => { const v = valorBase(p, b[0], t); return v > 0 ? '<button type="button" class="chip-precio" data-usar="' + esc(p.id) + '" data-v="' + v + '" title="Copiar este precio">' + esc(b[2]) + ' ' + bs(v) + '</button>' : ''; }).join('') + '</span>';
     const afectados = () => {
       const a = $('#pT', el).value === 'MANO' ? 'PRODUCTOS' : $('#pA', el).value;
       return visibles().filter(p => a === 'CATEGORIA' ? p.cat === $('#pCat', el).value : a === 'MARCA' ? p.m === $('#pMar', el).value : sel.has(p.id));
@@ -329,6 +355,12 @@
       $('#pVc', el).hidden = CON_VALOR.indexOf(t) < 0; $('#pRc', el).hidden = t !== 'EXTRA'; $('#pAc', el).hidden = t === 'MANO'; $('#pXc', el).hidden = t !== 'CAJA_CERRADA';
       if (t === 'MANO') { $('#pAP', el).hidden = false; $('#pAC', el).hidden = true; $('#pAM', el).hidden = true; }
       $('#pTn', el).textContent = NOTA_TIPO[t] || '';
+      const herr = t === 'MANO' || t === 'CAJA_CERRADA';
+      $('#pHerr', el).hidden = !herr || !af.length;
+      if (herr) {
+        const sb = $('#pBase', el), ant = sb.value, ops = bases(t);
+        if (sb.dataset.tipo !== t) { sb.innerHTML = ops.map(b => '<option value="' + esc(b[0]) + '">' + esc(b[1]) + '</option>').join(''); sb.dataset.tipo = t; if (ops.some(b => b[0] === ant)) sb.value = ant; }
+      }
       const promo = { tipo: t, valor: v, precio_ref: $('#pR', el).value, precios: manos };
       const ref = p => '<small class="nota">unidad ' + (p.p > 0 ? bs(p.p) : '—') + (p.pm ? ' · mayor ' + bs(p.pm) : '') + (p.pcu ? ' · caja c/u ' + bs(p.pcu) : '') + '</small>';
       const filas = af.slice(0, t === 'MANO' || t === 'CAJA_CERRADA' ? 200 : 40).map(p => {
@@ -336,24 +368,50 @@
           if (!(p.upc > 1)) return '<div class="mano-fila"><span>' + esc(p.n) + '</span><span class="chip gris">sin unidades por caja: no se muestra</span></div>';
           const pc = precioCajaCon(p, { precios: manos });
           const c = { p: pc, u: p.upc, pu: pc > 0 ? Math.round(pc / p.upc * 100) / 100 : 0, fin: deLocal($('#pF', el).value) };
+          const fotos = [p.img].concat(p.imgs || []).filter((u, i, a) => u && a.indexOf(u) === i);
           return '<div class="mano-fila caja-fila">' + (p.ic ? img(p.ic) : '<span class="sin-caja">sin foto de caja</span>') + '<span>' + esc(p.n) + '<br><small class="nota">' + p.upc + ' unidades · caja en el sistema ' + (p.pcj > 0 ? bs(p.pcj) : '—') + '</small>' +
-            (pc > 0 ? '<br><small class="caja-prev">' + ICONO_CAJA_SVG + ' ' + esc(textoCajaDe($('#pX', el).value, c, p.n)) + '</small>' : '<br><span class="chip gris">escriba el precio de la caja</span>') + '</span>' +
-            '<input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="' + (p.pcj > 0 ? esc(String(p.pcj)) : 'Bs') + '" aria-label="Precio de la caja de ' + esc(p.n) + '">' +
-            '<span class="fila-btn"><button type="button" class="btn chico" data-subir-caja="' + esc(p.id) + '">' + (p.ic ? 'Cambiar foto' : 'Subir foto de la caja') + '</button></span></div>';
+            '<br>' + botonesPrecio(p, t) +
+            (pc > 0 ? '<br><small class="caja-prev" data-caja-prev="' + esc(p.id) + '">' + ICONO_CAJA_SVG + ' ' + esc(textoCajaDe($('#pX', el).value, c, p.n)) + '</small>' : '<br><span class="chip gris">escriba el precio de la caja</span>') + '</span>' +
+            '<span class="precio-mano"><input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="' + (p.pcj > 0 ? esc(String(p.pcj)) : 'Bs') + '" aria-label="Precio de la caja de ' + esc(p.n) + '">' +
+            '<small class="dto" data-dto="' + esc(p.id) + '">' + esc(dto(p, t)) + '</small></span>' +
+            '<span class="fila-btn"><button type="button" class="btn chico" data-foto-caja="' + esc(p.id) + '" aria-expanded="' + fotosCajaAbiertas.has(p.id) + '">Foto de la caja</button></span>' +
+            (fotosCajaAbiertas.has(p.id) ? '<div class="pick-caja"><small class="nota">Toque la foto que muestra la caja cerrada (queda guardada en el producto):</small><div class="pick-fotos">' +
+              fotos.map(u => '<button type="button" class="pick-foto' + (u === p.ic ? ' activa' : '') + '" data-pick-caja="' + esc(p.id) + '" data-url="' + esc(u) + '" aria-label="Usar esta foto">' + img(u) + '</button>').join('') +
+              '<button type="button" class="pick-foto pick-subir" data-subir-caja="' + esc(p.id) + '">+ Subir otra</button>' +
+              (p.ic ? '<button type="button" class="btn chico peligro" data-quitar-caja="' + esc(p.id) + '">Quitar foto</button>' : '') + '</div></div>' : '') + '</div>';
         }
         if (t === 'MANO') {
           const n = precioPromo(p, promo);
-          return '<div class="mano-fila"><span>' + esc(p.n) + '<br>' + ref(p) + '</span><input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="Bs" aria-label="Precio de ' + esc(p.n) + '">' +
-            (manos[p.id] && n === null ? '<span class="chip gris">no baja el precio</span>' : '') + '</div>';
+          return '<div class="mano-fila"><span>' + esc(p.n) + '<br>' + botonesPrecio(p, t) + '</span><span class="precio-mano"><input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="Bs" aria-label="Precio de ' + esc(p.n) + '">' +
+            '<small class="dto" data-dto="' + esc(p.id) + '">' + esc(dto(p, t)) + '</small></span></div>';
         }
         const n = p.p > 0 ? precioPromo(p, promo) : null;
         return '<div>' + esc(p.n) + ': ' + (n === null ? '<span class="chip gris">no baja el precio</span>' : '<s>' + bs(p.p) + '</s> → <b>' + bs(n) + '</b>') + '</div>';
       });
       $('#pPrev', el).innerHTML = af.length ? (t === 'CAJA_CERRADA' ? '<p class="nota">Precio de la caja: vacío = el del sistema.</p>' : '') + filas.join('') + (af.length > filas.length ? '<p class="nota">y ' + (af.length - filas.length) + ' más…</p>' : '') : '<p class="nota">Elija productos, una categoría o una marca.</p>';
     };
-    el.addEventListener('click', ev => { const b = ev.target.closest('[data-subir-caja]'); if (b) { ev.preventDefault(); subirFotoCaja(porId(b.dataset.subirCaja), prev); } });
+    const marcarDto = id => { const d = $('[data-dto="' + id + '"]', el), p = porId(id); if (d && p) d.textContent = dto(p, $('#pT', el).value); };
+    el.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-subir-caja]'); if (b) { ev.preventDefault(); subirFotoCaja(porId(b.dataset.subirCaja), prev); return; }
+      const u = ev.target.closest('[data-usar]');
+      if (u) { manos[u.dataset.usar] = u.dataset.v; const i = $('[data-mano="' + u.dataset.usar + '"]', el); if (i) { i.value = u.dataset.v; i.focus(); i.select(); } marcarDto(u.dataset.usar); return; }
+      const f = ev.target.closest('[data-foto-caja]');
+      if (f) { const id = f.dataset.fotoCaja; if (fotosCajaAbiertas.has(id)) fotosCajaAbiertas.delete(id); else fotosCajaAbiertas.add(id); prev(); return; }
+      const pk = ev.target.closest('[data-pick-caja]');
+      if (pk) { const p = porId(pk.dataset.pickCaja); ocupado(null, async () => { await api('fotoCaja', { id: p.id, url: pk.dataset.url }); p.ic = pk.dataset.url; avisar('Foto de la caja guardada'); prev(); }); return; }
+      const qc = ev.target.closest('[data-quitar-caja]'); if (qc) { quitarFotoCaja(porId(qc.dataset.quitarCaja), prev); return; }
+      if (ev.target.closest('#pLlenar')) {
+        const t = $('#pT', el).value, k = $('#pBase', el).value, pct = n0($('#pPct', el).value);
+        if (pct < 0 || pct >= 100) { avisar('El % debe estar entre 0 y 99.', true); return; }
+        let n = 0;
+        afectados().forEach(p => { const v = valorBase(p, k, t); if (v > 0 && (t !== 'CAJA_CERRADA' || p.upc > 1)) { manos[p.id] = String(Math.round(v * (1 - pct / 100) * 100) / 100); n++; } });
+        prev(); avisar(n ? 'Precio puesto en ' + n + (n === 1 ? ' producto' : ' productos') + '. Ajuste a mano el que quiera.' : 'Ninguno de esos productos tiene ese precio.', !n); return;
+      }
+      if (ev.target.closest('#pVaciar')) { afectados().forEach(p => { delete manos[p.id]; }); prev(); }
+    });
     el.addEventListener('input', ev => {
-      if (ev.target.dataset && ev.target.dataset.mano) { manos[ev.target.dataset.mano] = ev.target.value; return; }   // no se redibuja mientras escribe
+      if (ev.target.dataset && ev.target.dataset.mano) { manos[ev.target.dataset.mano] = ev.target.value; marcarDto(ev.target.dataset.mano); return; }   // no se redibuja mientras escribe
+      if (ev.target.id === 'pPct') return;
       if (ev.target.id === 'pB') lista(); prev();
     });
     el.addEventListener('change', ev => {
@@ -635,7 +693,7 @@
     return Object.assign(comunes, { nombre: p.n, marca: marca, codigo: p.c,
       precio: p.p > 0 ? bs(of ? of.n : p.p) : 'Precio a consultar', normal: of ? '' : (p.p > 0 ? bs(p.p) : 'Precio a consultar'),
       antes: of ? bs(p.p) : '', oferta: of ? (of.x.nombre || 'Oferta') : cc ? cc.n : '', hasta: of ? fechaCorta(of.x.fin) : cc ? fechaCorta(cc.fin) : '', desde: of ? fechaCorta(of.x.inicio) : cc ? fechaCorta(cc.x.inicio) : '',
-      _combo: false, _oferta: !!(of || cc), caja: cc ? cc.t : '', _cc: !!cc, _icimg: cc ? (p.ic || '') : '',
+      _combo: false, _oferta: !!(of || cc), caja: cc ? cc.t + (cc.pa ? ' · antes ' + bs(cc.pa) : '') : '', _cc: !!cc, _icimg: cc ? (p.ic || '') : '',
       pieza: p.pz && p.pp > 0 ? bs(of && p.p > 0 ? Math.round(p.pp * of.n / p.p * 100) / 100 : p.pp) + ' la pieza' : '',   // 11.7
       descripcion: p.d || '', caracteristicas: car.map(x => '• ' + x).join('\n'), usos: p.usos || '', incluye: '', ahorro: '',
       enlace: base ? base + '#p=' + encodeURIComponent(p.mid || p.c) : '',
@@ -2030,7 +2088,7 @@
       t.nombre = pdfPartir(x ? x.nombre : p.n, anchoTxt, nTam, true, 3);
       t.alto = pad + ph + 6 + (p && p.m ? 10 : 0) + t.nombre.length * nTam * 1.18 + 10;
       if (x) { t.incluye = pdfPartir('Incluye: ' + t.its.map(i => i.cant + ' × ' + i.p.n).join(', '), anchoTxt, 7, false, 4); t.alto += t.incluye.length * 8.6; }
-      if (t.cc) { t.cajaL = pdfPartir(t.cc.t, anchoTxt - 20, 7.5, true, 3); t.alto += t.cajaL.length * 9 + 8; }
+      if (t.cc) { t.cajaL = pdfPartir(t.cc.t + (t.cc.pa ? ' · antes ' + bs(t.cc.pa) : ''), anchoTxt - 20, 7.5, true, 3); t.alto += t.cajaL.length * 9 + 8; }
       const precioH = (t.tachar ? 10 : 0) + (cols === 4 ? 16 : 19) + t.extras.length * 8.6;
       const qrH = o.qr && base ? qrS + 8 : 0;
       t.alto += Math.max(precioH, qrH) + pad;
