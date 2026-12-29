@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.7.1';
+  const VERSION = '11.7.2';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -77,7 +77,7 @@
   }
 
   // ---------- Estructura ----------
-  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['carruseles', 'Carruseles'], ['temporadas', 'Temporadas'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
+  const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['catalogo', 'Catálogo PDF'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['carruseles', 'Carruseles'], ['temporadas', 'Temporadas'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
   function pintar() {
     const tabs = PESTANAS.filter(t => t[0] !== 'usuarios' || ses.rol === 'ADMIN');
     const nVenc = { promociones: (D.promociones || []).filter(x => vencidaSinApagar(x, 'ACTIVA')).length, combos: (D.combos || []).filter(x => vencidaSinApagar(x, 'ACTIVO')).length };
@@ -89,7 +89,7 @@
       '<main id="cuerpo"></main>';
     $('#bSalir').onclick = () => salir(false);
     $$('[data-tab]').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
-    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, productos: pProductos, apariencia: pApariencia, carruseles: pCarruseles, temporadas: pTemporadas, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
+    ({ promociones: pPromos, combos: pCombos, publicar: pPublicar, catalogo: pCatalogo, productos: pProductos, apariencia: pApariencia, carruseles: pCarruseles, temporadas: pTemporadas, meta: pMeta, usuarios: pUsuarios, cuenta: pCuenta }[pestana] || pPromos)();
   }
   const visibles = () => D.productos.filter(p => p.visible);
   const porId = id => D.productos.find(p => p.id === id);
@@ -1426,6 +1426,280 @@
     if (ref && !l.some(x => x[0] === ref)) l.unshift([ref, '(ya no está disponible: ' + ref + ')']);
     return '<option value="">Elegir…</option>' + l.map(x => '<option value="' + esc(x[0]) + '"' + (x[0] === ref ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('');
   }
+  // ============================================================
+  //  CÓDIGO QR (11.7.2) — generador propio, sin librerías de internet.
+  //  Modo byte (UTF-8), corrección de errores M (~15 %), versiones 1 a 10 (hasta 213 bytes: sobra para un enlace).
+  //  qrMatriz(texto) → matriz de booleanos (true = cuadrito negro). qrSvg(texto, px) → <svg> listo para imprimir.
+  // ============================================================
+  const QR_DATOS = [0, 16, 28, 44, 64, 86, 108, 124, 154, 182, 216];          // palabras de datos por versión (nivel M)
+  const QR_EC = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];                 // palabras de corrección por bloque
+  const QR_BLOQUES = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];                      // cantidad de bloques
+  const QR_ALINEA = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+  function qrGf() {
+    const exp = new Array(512), log = new Array(256);
+    let x = 1;
+    for (let i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x & 256) x ^= 0x11d; }
+    for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+    return { exp: exp, log: log, mul: (a, b) => a && b ? exp[log[a] + log[b]] : 0 };
+  }
+  const QR_GF = qrGf();
+  function qrReed(datos, n) {
+    let gen = [1];
+    for (let i = 0; i < n; i++) {
+      const sig = new Array(gen.length + 1).fill(0);
+      gen.forEach((c, j) => { sig[j] ^= c; sig[j + 1] ^= QR_GF.mul(c, QR_GF.exp[i]); });
+      gen = sig;
+    }
+    const res = new Array(n).fill(0);
+    datos.forEach(b => {
+      const f = b ^ res.shift(); res.push(0);
+      for (let j = 0; j < n; j++) res[j] ^= QR_GF.mul(gen[j + 1], f);
+    });
+    return res;
+  }
+  function qrMatriz(texto) {
+    const bytes = Array.from(new TextEncoder().encode(String(texto)));
+    let v = 1;
+    while (v <= 10 && bytes.length + (v < 10 ? 2 : 3) > QR_DATOS[v]) v++;
+    if (v > 10) throw new Error('Enlace demasiado largo para el QR.');
+    // 1) bits: modo byte (0100) + largo + datos + fin + relleno
+    const bits = [];
+    const poner = (val, n) => { for (let i = n - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+    poner(4, 4); poner(bytes.length, v < 10 ? 8 : 16); bytes.forEach(b => poner(b, 8));
+    const cap = QR_DATOS[v] * 8;
+    poner(0, Math.min(4, cap - bits.length));
+    while (bits.length % 8) bits.push(0);
+    const datos = [];
+    for (let i = 0; i < bits.length; i += 8) datos.push(parseInt(bits.slice(i, i + 8).join(''), 2));
+    for (let p = 0xEC; datos.length < QR_DATOS[v]; p ^= 0xEC ^ 0x11) datos.push(p);
+    // 2) bloques + corrección + intercalado
+    const nb = QR_BLOQUES[v], ec = QR_EC[v], cortos = nb - QR_DATOS[v] % nb, largoCorto = Math.floor(QR_DATOS[v] / nb);
+    const bloques = [], ecs = [];
+    for (let b = 0, k = 0; b < nb; b++) {
+      const l = largoCorto + (b < cortos ? 0 : 1);
+      bloques.push(datos.slice(k, k + l)); ecs.push(qrReed(datos.slice(k, k + l), ec)); k += l;
+    }
+    const final = [];
+    for (let i = 0; i <= largoCorto; i++) bloques.forEach(bl => { if (i < bl.length) final.push(bl[i]); });
+    for (let i = 0; i < ec; i++) ecs.forEach(e => final.push(e[i]));
+    // 3) matriz: patrones fijos
+    const n = 17 + 4 * v;
+    const m = Array.from({ length: n }, () => new Array(n).fill(false));
+    const fijo = Array.from({ length: n }, () => new Array(n).fill(false));
+    const set = (x, y, on) => { m[y][x] = on; fijo[y][x] = true; };
+    const buscador = (cx, cy) => {
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const x = cx + dx, y = cy + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+        if (x >= 0 && x < n && y >= 0 && y < n) set(x, y, d !== 2 && d !== 4);
+      }
+    };
+    buscador(3, 3); buscador(n - 4, 3); buscador(3, n - 4);
+    for (let i = 0; i < n; i++) { if (!fijo[6][i]) set(i, 6, i % 2 === 0); if (!fijo[i][6]) set(6, i, i % 2 === 0); }
+    const al = QR_ALINEA[v];
+    al.forEach(ay => al.forEach(ax => {
+      if ((ax === 6 && ay === 6) || (ax === 6 && ay === n - 7) || (ax === n - 7 && ay === 6)) return;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }));
+    const formato = mask => {
+      let d = (0 << 3) | mask, r = d;                       // nivel M = 00
+      for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+      const b = ((d << 10) | r) ^ 0x5412;
+      for (let i = 0; i <= 5; i++) set(8, i, ((b >>> i) & 1) === 1);
+      set(8, 7, ((b >>> 6) & 1) === 1); set(8, 8, ((b >>> 7) & 1) === 1); set(7, 8, ((b >>> 8) & 1) === 1);
+      for (let i = 9; i < 15; i++) set(14 - i, 8, ((b >>> i) & 1) === 1);
+      for (let i = 0; i < 8; i++) set(n - 1 - i, 8, ((b >>> i) & 1) === 1);
+      for (let i = 8; i < 15; i++) set(8, n - 15 + i, ((b >>> i) & 1) === 1);
+      set(8, n - 8, true);
+    };
+    formato(0);                                              // reserva las celdas de formato
+    if (v >= 7) {
+      let r = v;
+      for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1F25);
+      const b = (v << 12) | r;
+      for (let i = 0; i < 18; i++) { const on = ((b >>> i) & 1) === 1, a = n - 11 + i % 3, c = Math.floor(i / 3); set(a, c, on); set(c, a, on); }
+    }
+    // 4) datos en zigzag
+    let i = 0;
+    for (let der = n - 1; der >= 1; der -= 2) {
+      if (der === 6) der = 5;
+      for (let vert = 0; vert < n; vert++) for (let j = 0; j < 2; j++) {
+        const x = der - j, arriba = ((der + 1) & 2) === 0, y = arriba ? n - 1 - vert : vert;
+        if (!fijo[y][x] && i < final.length * 8) { m[y][x] = ((final[i >>> 3] >>> (7 - (i & 7))) & 1) === 1; i++; }
+      }
+    }
+    // 5) máscara: se prueban las 8 y se queda la de menor penalización
+    const MASCARAS = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, (x) => x % 3 === 0, (x, y) => (x + y) % 3 === 0,
+      (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => x * y % 2 + x * y % 3 === 0,
+      (x, y) => (x * y % 2 + x * y % 3) % 2 === 0, (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0];
+    const aplicar = k => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!fijo[y][x] && MASCARAS[k](x, y)) m[y][x] = !m[y][x]; };
+    const penal = () => {
+      let p = 0;
+      const lineas = get => {
+        for (let a = 0; a < n; a++) {
+          let run = 1;
+          for (let b = 1; b <= n; b++) {
+            if (b < n && get(a, b) === get(a, b - 1)) run++;
+            else { if (run >= 5) p += run - 2; run = 1; }
+          }
+          for (let b = 0; b + 10 < n; b++) {
+            const s = Array.from({ length: 11 }, (_, k) => get(a, b + k) ? 1 : 0).join('');
+            if (s === '10111010000' || s === '00001011101') p += 40;
+          }
+        }
+      };
+      lineas((a, b) => m[a][b]); lineas((a, b) => m[b][a]);
+      for (let y = 0; y < n - 1; y++) for (let x = 0; x < n - 1; x++) { const c = m[y][x]; if (c === m[y][x + 1] && c === m[y + 1][x] && c === m[y + 1][x + 1]) p += 3; }
+      const negros = m.reduce((t, f) => t + f.filter(Boolean).length, 0);
+      p += Math.floor(Math.abs(negros * 20 - n * n * 10) / (n * n)) * 10;
+      return p;
+    };
+    let mejor = 0, menor = Infinity;
+    for (let k = 0; k < 8; k++) { aplicar(k); formato(k); const p = penal(); if (p < menor) { menor = p; mejor = k; } aplicar(k); }
+    aplicar(mejor); formato(mejor);
+    return m;
+  }
+  /** SVG del QR con 4 módulos de margen blanco. */
+  function qrSvg(texto, px) {
+    const m = qrMatriz(texto), n = m.length, t = n + 8;
+    let d = '';
+    m.forEach((f, y) => f.forEach((on, x) => { if (on) d += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z'; }));
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + t + ' ' + t + '" width="' + (px || 96) + '" height="' + (px || 96) + '" shape-rendering="crispEdges">' +
+      '<rect width="' + t + '" height="' + t + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+  }
+
+  // ============================================================
+  //  CATÁLOGO EN PDF (11.7.2): para imprimir o mandar por WhatsApp. Se arma en una ventana nueva → "Guardar como PDF".
+  // ============================================================
+  let catOpc = (() => { try { return Object.assign({ titulo: '', nota: '', cat: '', marca: '', solo: 'todos', combos: true, agotados: true, qr: true, portada: true, tam: 'mediano', hoja: 'letter', orden: 'categoria' },
+    JSON.parse(localStorage.getItem('tienda_catalogo') || '{}')); } catch (e) { return { titulo: '', nota: '', cat: '', marca: '', solo: 'todos', combos: true, agotados: true, qr: true, portada: true, tam: 'mediano', hoja: 'letter', orden: 'categoria' }; } })();
+  const guardarCatOpc = () => { try { localStorage.setItem('tienda_catalogo', JSON.stringify(catOpc)); } catch (e) { /* sin almacenamiento */ } };
+  function catalogoItems() {
+    const o = catOpc;
+    let prods = visibles().filter(p => (!o.cat || p.cat === o.cat) && (!o.marca || p.m === o.marca) && (o.agotados || p.disp !== 'AGOTADO') && (o.solo !== 'ofertas' || ofertaDe(p)));
+    prods = o.orden === 'nombre' ? prods.sort((a, b) => a.n.localeCompare(b.n, 'es'))
+      : o.orden === 'tienda' ? prods.sort((a, b) => (n0(a.ord) || 1e9) - (n0(b.ord) || 1e9) || a.n.localeCompare(b.n, 'es'))
+      : prods.sort((a, b) => (a.cat || 'zzz').localeCompare(b.cat || 'zzz', 'es') || a.n.localeCompare(b.n, 'es'));
+    const combos = o.combos && !o.cat && !o.marca && o.solo !== 'ofertas' ? (D.combos || []).filter(comboVigente) : [];
+    return { prods: prods, combos: combos };
+  }
+  function pCatalogo() {
+    const vis = visibles(), c = D.config;
+    const unicos = l => Array.from(new Set(l.filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+    const opc = (t, l, v) => '<option value="">' + t + '</option>' + l.map(x => '<option' + (x === v ? ' selected' : '') + '>' + esc(x) + '</option>').join('');
+    const sel = (id, l, v) => '<select id="' + id + '">' + l.map(x => '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>';
+    const chk = (id, t, v) => '<label class="check"><input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + '> ' + t + '</label>';
+    $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Catálogo PDF</h2><button class="btn prim" id="bCat">Armar catálogo</button></div>' +
+      '<p class="nota">Arma un catálogo con fotos, precios, ofertas y combos, con el logo y los colores de la tienda. Se abre en una ventana nueva: ' +
+      'elija <b>"Guardar como PDF"</b> para mandarlo por WhatsApp, o imprímalo. Cada producto lleva un <b>QR</b> que abre su ficha en la tienda. ' +
+      'Los precios son los de hoy (ofertas vigentes con su fecha de fin).</p>' +
+      (!c.url_tienda ? '<p class="nota" style="color:#a3262a">Falta la dirección de la tienda (Apariencia → Enlaces): el catálogo saldrá sin QR.</p>' : '') +
+      '<div class="tarjeta"><h3>Qué productos</h3><div class="fila">' +
+      '<label class="campo">Categoría<select id="ctCat">' + opc('Todas', unicos(vis.map(p => p.cat)), catOpc.cat) + '</select></label>' +
+      '<label class="campo">Marca<select id="ctMarca">' + opc('Todas', unicos(vis.map(p => p.m)), catOpc.marca) + '</select></label>' +
+      '<label class="campo">Mostrar' + sel('ctSolo', [['todos', 'Todos'], ['ofertas', 'Solo con oferta']], catOpc.solo) + '</label>' +
+      '<label class="campo">Orden' + sel('ctOrden', [['categoria', 'Por categoría'], ['tienda', 'Como en la tienda (destacados y orden)'], ['nombre', 'Por nombre']], catOpc.orden) + '</label></div>' +
+      '<div class="fila-btn">' + chk('ctCombos', 'Incluir combos', catOpc.combos) + chk('ctAgot', 'Incluir agotados (salen marcados "Agotado")', catOpc.agotados) + '</div>' +
+      '<p class="nota" id="ctCuenta"></p></div>' +
+      '<div class="tarjeta"><h3>Cómo se ve</h3><label class="campo">Título<input id="ctTit" maxlength="60" placeholder="Catálogo ' + esc(c.nombre_tienda || '') + '" value="' + esc(catOpc.titulo) + '"></label>' +
+      '<label class="campo">Nota (opcional)<input id="ctNota" maxlength="140" placeholder="Ej: Precios válidos hasta el 31/01. Envíos a todo el país." value="' + esc(catOpc.nota) + '"></label><div class="fila">' +
+      '<label class="campo">Tamaño de las tarjetas' + sel('ctTam', [['grande', 'Grandes (2 por fila)'], ['mediano', 'Medianas (3 por fila)'], ['chico', 'Chicas (4 por fila)']], catOpc.tam) + '</label>' +
+      '<label class="campo">Hoja' + sel('ctHoja', [['letter', 'Carta'], ['A4', 'A4']], catOpc.hoja) + '</label></div>' +
+      '<div class="fila-btn">' + chk('ctPort', 'Portada con logo, contacto y QR de la tienda', catOpc.portada) + chk('ctQr', 'QR en cada producto', catOpc.qr) + '</div></div>';
+    const leer = () => {
+      catOpc = { titulo: $('#ctTit').value.trim(), nota: $('#ctNota').value.trim(), cat: $('#ctCat').value, marca: $('#ctMarca').value, solo: $('#ctSolo').value,
+        orden: $('#ctOrden').value, combos: $('#ctCombos').checked, agotados: $('#ctAgot').checked, qr: $('#ctQr').checked, portada: $('#ctPort').checked,
+        tam: $('#ctTam').value, hoja: $('#ctHoja').value };
+      guardarCatOpc();
+      const it = catalogoItems();
+      $('#ctCuenta').textContent = it.prods.length + (it.prods.length === 1 ? ' producto' : ' productos') + (it.combos.length ? ' y ' + it.combos.length + (it.combos.length === 1 ? ' combo' : ' combos') : '') +
+        ((catOpc.cat || catOpc.marca || catOpc.solo === 'ofertas') && catOpc.combos ? ' (con filtros no se agregan combos)' : '');
+    };
+    $('#cuerpo').addEventListener('input', leer); $('#cuerpo').addEventListener('change', leer);
+    leer();
+    $('#bCat').onclick = () => {
+      leer();
+      const it = catalogoItems();
+      if (!it.prods.length && !it.combos.length) return avisar('No hay productos con esos filtros.', true);
+      const w = window.open('', '_blank');
+      if (!w) return avisar('El navegador bloqueó la ventana nueva: permita ventanas emergentes para esta página.', true);
+      w.document.open(); w.document.write(htmlCatalogo(it)); w.document.close();
+    };
+  }
+  function htmlCatalogo(it) {
+    const c = D.config, C = colores(), o = catOpc;
+    const base = String(c.url_tienda || '');
+    const hoy = new Date().toLocaleDateString('es-BO', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const tel = String(c.whatsapp || '').replace(/^591(\d{8})$/, '+591 $1');
+    const qr = (id, px) => o.qr && base ? '<div class="qr">' + qrSvg(base + '#p=' + encodeURIComponent(id), px) + '<span>Ver y pedir</span></div>' : '';
+    const publicar = String(c.precios_publicar || '').split(',').map(x => x.trim()).filter(Boolean);
+    const unidad = p => String(p.u || '').toLowerCase();
+    const tarjeta = p => {
+      const of = ofertaDe(p), ag = p.disp === 'AGOTADO', pr = of ? of.n : p.p;
+      const pieza = p.pz && p.pp > 0 ? (of && p.p > 0 ? Math.round(p.pp * of.n / p.p * 100) / 100 : p.pp) : 0;
+      const otros = publicar.map(k => ({ n: nombreTipoPrecio(k), v: n0((p.ex || {})[k]) })).filter(x => x.v > 0);
+      return '<div class="t' + (ag ? ' ag' : '') + '"><div class="f">' + (p.img ? '<img src="' + esc(p.img) + '" alt="">' : '<div class="sinf">Sin foto</div>') +
+        '<div class="chips">' + (ag ? '<span class="ch gris">Agotado</span>' : of ? '<span class="ch rojo">Oferta' + (of.x.fin ? ' hasta el ' + esc(fechaCorta(of.x.fin).slice(0, 5)) : '') + '</span>' : '') + '</div></div>' +
+        '<div class="d">' + (p.m ? '<div class="m">' + esc(p.m) + '</div>' : '') + '<div class="n">' + esc(p.n) + '</div><div class="c">Cód. ' + esc(p.c) + '</div>' +
+        '<div class="pie"><div>' + (pr > 0 ? (of ? '<s>' + bs(p.p) + '</s>' : '') + '<b class="' + (of ? 'rojo' : '') + '">' + bs(pr) + '</b><small>' + (p.pz ? ' c/' + esc(unidad(p)) : ' c/u') + '</small>' : '<b class="cons">Consultar precio</b>') +
+        (pieza ? '<div class="x">Por pieza ' + bs(pieza) + '</div>' : '') +
+        otros.map(x => '<div class="x">' + esc(x.n) + ': ' + bs(x.v) + '</div>').join('') +
+        (p.may || p.caja ? '<div class="x">Precio por ' + (p.may && p.caja ? 'mayor y caja' : p.may ? 'mayor' : 'caja') + ': consulte</div>' : '') + '</div>' + qr(p.mid || p.c, o.tam === 'chico' ? 62 : 74) + '</div></div></div>';
+    };
+    const tarjetaCombo = x => {
+      const its = itemsCombo(x).map(i => ({ p: porId(i.id), cant: i.cant })).filter(i => i.p);
+      const sep = its.reduce((t, i) => t + n0(i.p.p) * i.cant, 0), pr = n0(x.precio);
+      const img = x.imagen || (its[0] ? its[0].p.img : '');
+      return '<div class="t"><div class="f">' + (img ? '<img src="' + esc(img) + '" alt="">' : '<div class="sinf">Sin foto</div>') + '<div class="chips"><span class="ch c1">Combo</span></div></div>' +
+        '<div class="d"><div class="n">' + esc(x.nombre) + '</div><div class="c">Incluye: ' + esc(its.map(i => i.cant + ' × ' + i.p.n).join(', ')) + '</div>' +
+        '<div class="pie"><div>' + (sep > pr ? '<s>' + bs(sep) + '</s>' : '') + '<b class="rojo">' + bs(pr) + '</b>' + (sep > pr ? '<div class="x">Ahorra ' + bs(sep - pr) + '</div>' : '') +
+        (x.fin ? '<div class="x">Hasta el ' + esc(fechaCorta(x.fin)) + '</div>' : '') + '</div>' + qr(x.id, o.tam === 'chico' ? 62 : 74) + '</div></div></div>';
+    };
+    let cuerpo = '';
+    if (o.orden === 'categoria') {
+      const grupos = new Map();
+      it.prods.forEach(p => { const k = p.cat || 'Otros'; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+      grupos.forEach((l, k) => { cuerpo += '<h2>' + esc(k) + '</h2><div class="g">' + l.map(tarjeta).join('') + '</div>'; });
+    } else if (it.prods.length) cuerpo += '<h2>Productos</h2><div class="g">' + it.prods.map(tarjeta).join('') + '</div>';
+    if (it.combos.length) cuerpo += '<h2>Combos</h2><div class="g">' + it.combos.map(tarjetaCombo).join('') + '</div>';
+    const titulo = o.titulo || 'Catálogo ' + (c.nombre_tienda || '');
+    const cols = o.tam === 'grande' ? 2 : o.tam === 'chico' ? 4 : 3;
+    const portada = !o.portada ? '' : '<section class="portada"><div class="banda">' + (c.logo ? '<img class="logo" src="' + esc(c.logo) + '" alt="">' : '') +
+      '<div><h1>' + esc(c.nombre_tienda || '') + '</h1>' + (c.slogan ? '<p>' + esc(c.slogan) + '</p>' : '') + '</div></div>' +
+      '<div class="pt"><div class="tit">' + esc(titulo) + '</div>' + (o.nota ? '<div class="nota">' + esc(o.nota) + '</div>' : '') +
+      '<div class="fecha">Precios al ' + hoy + '</div>' +
+      (c.texto_mayoristas ? '<div class="may">' + esc(c.texto_mayoristas) + '</div>' : '') +
+      '<div class="cont"><div>' + (tel ? '<b>Pedidos por WhatsApp</b><span class="tel">' + esc(tel) + '</span>' : '') + (c.direccion ? '<span>' + esc(c.direccion) + '</span>' : '') +
+      (c.horario ? '<span>' + esc(c.horario) + '</span>' : '') + '</div>' +
+      (base ? '<div class="qrg">' + qrSvg(base, 150) + '<span>Escanee para ver la tienda</span></div>' : '') + '</div></div></section>';
+    return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc(titulo) + '</title><style>' +
+      '@page{size:' + (o.hoja === 'A4' ? 'A4' : 'letter') + ';margin:10mm 9mm}*{box-sizing:border-box}' +
+      'body{margin:0;font:12px/1.3 Arial,Helvetica,sans-serif;color:#1d2733;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      '.aviso-imp{background:#fff3cd;padding:10px 14px;font-size:14px;margin-bottom:10px}@media print{.aviso-imp{display:none}}' +
+      '.portada{break-after:page;min-height:92vh;display:flex;flex-direction:column}' +
+      '.banda{background:' + C.c1 + ';color:' + C.t1 + ';display:flex;align-items:center;gap:22px;padding:28px 30px;border-radius:10px}' +
+      '.banda .logo{width:120px;height:120px;object-fit:contain;background:#fff;border-radius:12px;padding:6px}.banda h1{margin:0;font-size:40px;line-height:1.05}.banda p{margin:6px 0 0;font-size:17px;opacity:.9}' +
+      '.pt{flex:1;display:flex;flex-direction:column;gap:14px;padding:30px 6px 0}.tit{font-size:36px;font-weight:700;color:' + C.c1 + '}.nota{font-size:17px}.fecha{font-size:14px;color:#5b6573}' +
+      '.may{border-left:8px solid ' + C.c2 + ';background:#f4f5f7;padding:12px 14px;font-size:15px;border-radius:0 8px 8px 0}' +
+      '.cont{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-top:3px solid ' + C.c2 + ';padding-top:18px}' +
+      '.cont div{display:flex;flex-direction:column;gap:4px;font-size:15px}.cont .tel{font-size:30px;font-weight:700;color:' + C.c1 + '}.qrg{align-items:center;text-align:center;font-size:13px}' +
+      'h2{background:' + C.c1 + ';color:' + C.t1 + ';font-size:17px;margin:14px 0 8px;padding:6px 12px;border-radius:6px;break-after:avoid}' +
+      '.g{display:grid;grid-template-columns:repeat(' + cols + ',1fr);gap:8px}' +
+      '.t{border:1px solid #d7dbe1;border-radius:8px;overflow:hidden;break-inside:avoid;display:flex;flex-direction:column}' +
+      '.f{position:relative;background:#fff;height:' + (cols === 2 ? 210 : cols === 4 ? 110 : 150) + 'px;display:flex;align-items:center;justify-content:center;padding:6px}' +
+      '.f img{max-width:100%;max-height:100%;object-fit:contain}.sinf{color:#9aa3ad}.ag .f img{filter:grayscale(1);opacity:.55}' +
+      '.chips{position:absolute;top:6px;left:6px;display:flex;gap:4px}.ch{font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;color:#fff}.ch.rojo{background:#c0392b}.ch.gris{background:#555}.ch.c1{background:' + C.c1 + ';color:' + C.t1 + '}' +
+      '.d{padding:6px 8px 8px;display:flex;flex-direction:column;gap:2px;flex:1;border-top:1px solid #eef0f3}.m{font-size:10px;color:#5b6573;text-transform:uppercase;letter-spacing:.3px}' +
+      '.n{font-weight:700;font-size:' + (cols === 4 ? 11 : 13) + 'px}.c{font-size:10px;color:#5b6573}' +
+      '.pie{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:6px;padding-top:4px}' +
+      '.pie b{font-size:' + (cols === 4 ? 15 : 18) + 'px;color:' + C.c1 + ';display:inline-block}.pie b.rojo{color:#c0392b}.pie b.cons{font-size:12px;color:#5b6573}.pie s{color:#5b6573;font-size:11px;margin-right:4px}' +
+      '.pie small{color:#5b6573;font-size:10px}.x{font-size:10px;color:#3a4552}.qr{text-align:center;font-size:8px;color:#5b6573;line-height:1}.qr svg{display:block}' +
+      '.piepag{margin-top:14px;border-top:2px solid ' + C.c2 + ';padding-top:6px;font-size:10px;color:#5b6573;display:flex;justify-content:space-between;gap:10px;break-inside:avoid}' +
+      '</style></head><body><div class="aviso-imp">En la ventana de impresión, en <b>Destino</b> elija <b>"Guardar como PDF"</b>. Si no se abrió sola, presione Ctrl + P.</div>' +
+      portada + cuerpo +
+      '<div class="piepag"><span>' + esc(c.nombre_tienda || '') + (tel ? ' · WhatsApp ' + esc(tel) : '') + (base ? ' · ' + esc(base.replace(/^https:\/\//, '')) : '') + '</span><span>Precios al ' + hoy + ', sujetos a cambio y a stock</span></div>' +
+      '<script>window.addEventListener("load",function(){setTimeout(function(){window.print();},500);});<\/script></body></html>';
+  }
+
   function pCarruseles() {
     const l = listaCarr(), sec = seccionesDe();
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Carruseles</h2><button class="btn prim" id="bNuevoCarr">Nuevo carrusel</button></div>' +
