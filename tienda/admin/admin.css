@@ -177,3 +177,8 @@ a.btn { color: inherit; }
 
 /* 11.7: otros precios */
 .checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+/* 11.7.1: precios por temporada y vencidas */
+.mano-fila { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--linea); }
+.mano-fila input { padding: 6px 8px; border: 1px solid var(--linea); border-radius: 6px; width: 100%; }
+.badge { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: #c98a00; color: #fff; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+.aviso-venc { border-color: #e0b44c; background: #fff8e6; }

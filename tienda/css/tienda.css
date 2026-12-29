@@ -266,3 +266,8 @@ body.tema-oscuro .enlace { color: var(--c2); }
 .otros-precios li { padding: 4px 0; border-bottom: 1px dashed var(--linea); }
 .otros-precios li:last-child { border-bottom: 0; }
 .datos .otros-precios { padding-left: 0; }
+
+/* Oferta vencida sin desactivar: "Consulte oferta" (11.7.1) */
+.chip.confirmar { background: #fff3cd; border-color: #c98a00; color: #7a5200; }
+.aviso-confirmar { background: #fff3cd; border-left: 6px solid #c98a00; border-radius: 0 var(--radio) var(--radio) 0; padding: 8px 12px; font-size: 15px; color: #5c3d00; }
+body.tema-oscuro .chip.confirmar, body.tema-oscuro .aviso-confirmar { background: #3a2f12; color: #ffd98a; }

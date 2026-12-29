@@ -9,7 +9,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.7.0';
+  const VERSION = '11.7.1';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -80,10 +80,12 @@
   const PESTANAS = [['promociones', 'Promociones'], ['combos', 'Combos'], ['publicar', 'Publicar'], ['productos', 'Productos'], ['apariencia', 'Apariencia'], ['carruseles', 'Carruseles'], ['temporadas', 'Temporadas'], ['meta', 'Catálogo Meta'], ['usuarios', 'Usuarios'], ['cuenta', 'Mi clave']];
   function pintar() {
     const tabs = PESTANAS.filter(t => t[0] !== 'usuarios' || ses.rol === 'ADMIN');
+    const nVenc = { promociones: (D.promociones || []).filter(x => vencidaSinApagar(x, 'ACTIVA')).length, combos: (D.combos || []).filter(x => vencidaSinApagar(x, 'ACTIVO')).length };
     $('#app').innerHTML = '<header class="cabeza"><div class="cabeza-in"><h1>' + esc(D.config.nombre_tienda || 'Tienda') + ' · panel</h1>' +
       '<small>' + esc(ses.nombre) + (ses.rol === 'ADMIN' ? ' (administrador)' : '') + '</small>' +
       '<a href="../" target="_blank" rel="noopener">Ver la tienda</a><button class="enlace" id="bSalir">Salir</button></div>' +
-      '<nav class="tabs" role="tablist">' + tabs.map(t => '<button role="tab" data-tab="' + t[0] + '" aria-selected="' + (pestana === t[0]) + '">' + t[1] + '</button>').join('') + '</nav></header>' +
+      '<nav class="tabs" role="tablist">' + tabs.map(t => '<button role="tab" data-tab="' + t[0] + '" aria-selected="' + (pestana === t[0]) + '">' + t[1] +
+      (nVenc[t[0]] ? ' <span class="badge" title="Vencidas que la tienda sigue mostrando">' + nVenc[t[0]] + '</span>' : '') + '</button>').join('') + '</nav></header>' +
       '<main id="cuerpo"></main>';
     $('#bSalir').onclick = () => salir(false);
     $$('[data-tab]').forEach(b => b.onclick = () => { pestana = b.dataset.tab; pintar(); });
@@ -114,7 +116,7 @@
     const ahora = Date.now(), i = x.inicio ? Date.parse(x.inicio) : 0, f = x.fin ? Date.parse(x.fin) : 0;
     if (x.estado !== activo) return '<span class="chip gris">Desactivada</span>';
     if (i && ahora < i) return '<span class="chip poco">Programada</span>';
-    if (f && ahora > f) return '<span class="chip no">Vencida</span>';
+    if (f && ahora > f) return '<span class="chip poco">Vencida · la tienda muestra "Consulte oferta"</span>';
     if (String(x.cupo) === '0') return '<span class="chip no">Sin cupo</span>';
     return '<span class="chip ok">Vigente</span>';
   }
@@ -169,14 +171,41 @@
   // ============================================================
   //  PROMOCIONES
   // ============================================================
-  const TIPOS = [['PORCENTAJE', '% de descuento'], ['MONTO', 'Bs menos'], ['PRECIO', 'Precio fijo (Bs)']];
-  const nuevoPrecio = (p, tipo, v) => { v = n0(v); const n = tipo === 'PORCENTAJE' ? p * (1 - v / 100) : tipo === 'MONTO' ? p - v : v; const r = Math.round(n * 100) / 100; return r > 0 && r < p ? r : null; };
+  const TIPOS = [['PORCENTAJE', '% de descuento'], ['MONTO', 'Bs menos'], ['PRECIO', 'Precio fijo (Bs)'],
+    ['CAJA', 'Precio de caja cerrada (a todos, aunque lleven 1)'], ['MAYOR', 'Precio por mayor (a todos, aunque lleven 1)'],
+    ['EXTRA', 'Otro de sus precios (de lista, con factura…)'], ['MANO', 'Precio a mano por producto (ej. intermedio)']];
+  const CON_VALOR = ['PORCENTAJE', 'MONTO', 'PRECIO'];
+  const tiposPrecio = () => leerJSON(D.config.precios_tipos, []).filter(t => t && t.codigo && !/^COMPETENCIA$/i.test(t.codigo));
+  const nombreTipoPrecio = c => (tiposPrecio().find(t => t.codigo === c) || { nombre: c }).nombre;
+  const preciosMano = x => typeof x.precios === 'object' && x.precios ? x.precios : leerJSON(x.precios, {});
+  /** 11.7.1: precio de un producto con la promoción x ({ tipo, valor, precio_ref, precios }). null = no baja el precio. Igual que Tienda.gs. */
+  function precioPromo(p, x) {
+    const pu = n0(p.p), v = n0(x.valor);
+    let n = 0;
+    switch (x.tipo) {
+      case 'PORCENTAJE': n = pu * (1 - v / 100); break;
+      case 'MONTO': n = pu - v; break;
+      case 'PRECIO': n = v; break;
+      case 'CAJA': n = n0(p.pcu); break;
+      case 'MAYOR': n = n0(p.pm); break;
+      case 'EXTRA': n = n0((p.ex || {})[x.precio_ref]); break;
+      case 'MANO': n = n0(preciosMano(x)[p.id]); break;
+    }
+    const r = Math.round(n * 100) / 100;
+    return r > 0 && r < pu ? r : null;
+  }
+  const nuevoPrecio = (p, tipo, v) => precioPromo({ p: p }, { tipo: tipo, valor: v });
+  /** 11.7.1: promociones y combos cuya fecha ya pasó y siguen activos: la tienda los muestra con "Consulte oferta". */
+  const vencidaSinApagar = (x, activo) => x.estado === activo && !!x.fin && Date.parse(x.fin) < Date.now() && String(x.cupo) !== '0';
   function pPromos() {
     const l = (D.promociones || []).slice().sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
-    const desc = x => (x.tipo === 'PORCENTAJE' ? x.valor + ' % de descuento' : x.tipo === 'MONTO' ? bs(x.valor) + ' menos' : 'a ' + bs(x.valor)) + ' · ' +
+    const desc = x => ({ PORCENTAJE: x.valor + ' % de descuento', MONTO: bs(x.valor) + ' menos', PRECIO: 'a ' + bs(x.valor), CAJA: 'precio de caja cerrada', MAYOR: 'precio por mayor',
+      EXTRA: nombreTipoPrecio(x.precio_ref), MANO: 'precios a mano' }[x.tipo] || x.tipo) + ' · ' +
       (x.aplica === 'CATEGORIA' ? 'categoría ' + x.categoria : x.aplica === 'MARCA' ? 'marca ' + x.marca : String(x.productos || '').split(',').filter(Boolean).length + ' producto(s)');
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Promociones</h2><button class="btn prim" id="bNuevaP">Nueva promoción</button></div>' +
-      '<p class="nota">El cliente ve el precio anterior tachado y el nuevo, con la fecha de fin. Se activan y se apagan solas por fecha. No se borran: se desactivan.</p>' +
+      avisoVencidas(l, 'ACTIVA', 'promoción', 'promociones') +
+      '<p class="nota">El cliente ve el precio anterior tachado y el nuevo, con la fecha de fin. Empiezan solas en su fecha. Al terminar la fecha <b>no se apagan solas</b>: ' +
+      'la tienda las sigue mostrando con la etiqueta "Consulte oferta" hasta que usted las desactive o les cambie la fecha. No se borran: se desactivan.</p>' +
       (!l.length ? '<p class="vacio">Todavía no hay promociones.</p>' : '<div class="lista">' + l.map(x => '<div class="item">' + img(x.imagen || (porId(String(x.productos).split(',')[0]) || {}).img) +
         '<div><b>' + esc(x.nombre) + '</b><small>' + esc(desc(x)) + '</small><small>' + fechaTxt(x.inicio) + ' → ' + fechaTxt(x.fin) + (String(x.cupo) !== '' ? ' · cupo ' + esc(x.cupo) : '') + '</small> ' + situacion(x, 'ACTIVA') + '</div>' +
         '<div class="acc"><button class="btn chico" data-edit-p="' + esc(x.id) + '">Editar</button><button class="btn chico" data-est-p="' + esc(x.id) + '" data-est="' + (x.estado === 'ACTIVA' ? 'INACTIVA' : 'ACTIVA') + '">' +
@@ -184,6 +213,14 @@
     $('#bNuevaP').onclick = () => formPromo(null);
     $$('[data-edit-p]').forEach(b => b.onclick = () => formPromo(l.find(x => x.id === b.dataset.editP)));
     $$('[data-est-p]').forEach(b => b.onclick = () => ocupado(b, async () => { await api('estadoPromo', { id: b.dataset.estP, estado: b.dataset.est }); avisar('Listo'); await cargar(); }));
+  }
+  /** Aviso arriba de la lista: vencidas que la tienda todavía muestra. Los botones Desactivar / Editar son los de cada fila. */
+  function avisoVencidas(l, activo, uno, varios) {
+    const v = l.filter(x => vencidaSinApagar(x, activo));
+    if (!v.length) return '';
+    return '<div class="tarjeta aviso-venc"><b>⚠ ' + v.length + ' ' + (v.length === 1 ? uno + ' vencida' : varios + ' vencidas') + ' que la tienda sigue mostrando con "Consulte oferta"</b>' +
+      '<p class="nota" style="margin:4px 0 0">' + v.map(x => esc(x.nombre) + ' (terminó el ' + fechaTxt(x.fin) + ')').join(' · ') + '</p>' +
+      '<p class="nota" style="margin:4px 0 0">Si ya no va: <b>Desactivar</b>. Si sigue: <b>Editar</b> y cambie la fecha "Hasta".</p></div>';
   }
   function formPromo(x) {
     const cats = Array.from(new Set(visibles().map(p => p.cat).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
@@ -193,11 +230,14 @@
     const el = panel(x ? 'Editar promoción' : 'Nueva promoción',
       '<label class="campo">Nombre (lo ve el cliente)<input id="pN" required maxlength="80" value="' + esc(x ? x.nombre : '') + '" placeholder="Ej: Navidad en herramientas"></label>' +
       '<div class="fila"><label class="campo">Tipo<select id="pT">' + TIPOS.map(t => '<option value="' + t[0] + '"' + (x && x.tipo === t[0] ? ' selected' : '') + '>' + t[1] + '</option>').join('') + '</select></label>' +
-      '<label class="campo">Valor<input id="pV" inputmode="decimal" required value="' + esc(x ? x.valor : '') + '"></label></div>' +
+      '<label class="campo" id="pVc">Valor<input id="pV" inputmode="decimal" value="' + esc(x ? x.valor : '') + '"></label>' +
+      '<label class="campo" id="pRc">Qué precio<select id="pR">' + (tiposPrecio().map(t => '<option value="' + esc(t.codigo) + '"' + (x && x.precio_ref === t.codigo ? ' selected' : '') + '>' + esc(t.nombre) + '</option>').join('') ||
+        '<option value="">(todavía no llegaron sus otros precios)</option>') + '</select></label></div>' +
+      '<p class="nota" id="pTn"></p>' +
       '<div class="fila"><label class="campo">Desde<input id="pI" type="datetime-local" required value="' + esc(x ? aLocal(x.inicio) : aLocal(hoy.toISOString())) + '"></label>' +
       '<label class="campo">Hasta<input id="pF" type="datetime-local" required value="' + esc(x ? aLocal(x.fin) : aLocal(en7.toISOString())) + '"></label></div>' +
       '<label class="campo">Cupo (opcional: unidades en oferta; 0 = se termina la oferta)<input id="pC" inputmode="numeric" value="' + esc(x ? x.cupo : '') + '"></label>' +
-      '<label class="campo">Se aplica a<select id="pA"><option value="PRODUCTOS">Productos que elijo</option><option value="CATEGORIA">Una categoría completa</option><option value="MARCA">Una marca completa</option></select></label>' +
+      '<label class="campo" id="pAc">Se aplica a<select id="pA"><option value="PRODUCTOS">Productos que elijo</option><option value="CATEGORIA">Una categoría completa</option><option value="MARCA">Una marca completa</option></select></label>' +
       '<div id="pAP"><input class="campo" id="pB" placeholder="Buscar producto…" style="width:100%;padding:8px;border:1px solid var(--linea);border-radius:6px;margin-bottom:6px"><div class="selector" id="pL"></div></div>' +
       '<label class="campo" id="pAC">Categoría<select id="pCat">' + cats.map(c => '<option' + (x && x.categoria === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
       '<label class="campo" id="pAM">Marca<select id="pMar">' + marcas.map(c => '<option' + (x && x.marca === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
@@ -205,14 +245,24 @@
       '<div class="tarjeta"><b>Vista previa</b><div id="pPrev" class="prev"></div></div>',
       async el2 => {
         const aplica = $('#pA', el2).value;
-        await api('guardarPromo', { promo: { id: x ? x.id : '', nombre: $('#pN', el2).value, tipo: $('#pT', el2).value, valor: $('#pV', el2).value, aplica: aplica,
+        const tipo = $('#pT', el2).value;
+        if (CON_VALOR.indexOf(tipo) >= 0 && !(n0($('#pV', el2).value) > 0)) throw new Error('Escriba el valor de la promoción.');
+        const mano = {};
+        if (tipo === 'MANO') sel.forEach(id => { if (n0(manos[id]) > 0) mano[id] = n0(manos[id]); });
+        await api('guardarPromo', { promo: { id: x ? x.id : '', nombre: $('#pN', el2).value, tipo: tipo, valor: $('#pV', el2).value, aplica: tipo === 'MANO' ? 'PRODUCTOS' : aplica,
+          precio_ref: $('#pR', el2).value, precios: mano,
           productos: Array.from(sel), categoria: $('#pCat', el2).value, marca: $('#pMar', el2).value,
           inicio: deLocal($('#pI', el2).value), fin: deLocal($('#pF', el2).value), cupo: $('#pC', el2).value, imagen: $('#pImg', el2).value } });
         avisar(x ? 'Promoción guardada' : 'Promoción creada');
       }, x ? 'Guardar' : 'Crear promoción');
     $('#pA', el).value = x ? x.aplica : 'PRODUCTOS';
+    const manos = Object.assign({}, x ? preciosMano(x) : {});   // 11.7.1: precios escritos a mano por producto
+    const NOTA_TIPO = { CAJA: 'Cada producto se vende al precio de su caja cerrada (por unidad), aunque el cliente lleve 1. Solo los que tienen precio de caja.',
+      MAYOR: 'Cada producto se vende a su precio por mayor, aunque el cliente lleve 1. Solo los que tienen precio por mayor.',
+      EXTRA: 'Cada producto se vende al precio elegido (el que tiene en el sistema). Solo cuenta si es MÁS BAJO que su precio por unidad.',
+      MANO: 'Elija los productos y escriba el precio de cada uno (de referencia ve el de unidad, mayor y caja). Ej.: un precio intermedio entre mayor y caja.' };
     const afectados = () => {
-      const a = $('#pA', el).value;
+      const a = $('#pT', el).value === 'MANO' ? 'PRODUCTOS' : $('#pA', el).value;
       return visibles().filter(p => a === 'CATEGORIA' ? p.cat === $('#pCat', el).value : a === 'MARCA' ? p.m === $('#pMar', el).value : sel.has(p.id));
     };
     const lista = () => {
@@ -227,10 +277,26 @@
       $('#pAP', el).hidden = a !== 'PRODUCTOS'; $('#pAC', el).hidden = a !== 'CATEGORIA'; $('#pAM', el).hidden = a !== 'MARCA';
       const af = afectados();
       const t = $('#pT', el).value, v = $('#pV', el).value;
-      const filas = af.slice(0, 40).map(p => { const n = p.p > 0 ? nuevoPrecio(p.p, t, v) : null; return '<div>' + esc(p.n) + ': ' + (n === null ? '<span class="chip gris">no baja el precio</span>' : '<s>' + bs(p.p) + '</s> → <b>' + bs(n) + '</b>') + '</div>'; });
+      $('#pVc', el).hidden = CON_VALOR.indexOf(t) < 0; $('#pRc', el).hidden = t !== 'EXTRA'; $('#pAc', el).hidden = t === 'MANO';
+      if (t === 'MANO') { $('#pAP', el).hidden = false; $('#pAC', el).hidden = true; $('#pAM', el).hidden = true; }
+      $('#pTn', el).textContent = NOTA_TIPO[t] || '';
+      const promo = { tipo: t, valor: v, precio_ref: $('#pR', el).value, precios: manos };
+      const ref = p => '<small class="nota">unidad ' + (p.p > 0 ? bs(p.p) : '—') + (p.pm ? ' · mayor ' + bs(p.pm) : '') + (p.pcu ? ' · caja c/u ' + bs(p.pcu) : '') + '</small>';
+      const filas = af.slice(0, t === 'MANO' ? 200 : 40).map(p => {
+        if (t === 'MANO') {
+          const n = precioPromo(p, promo);
+          return '<div class="mano-fila"><span>' + esc(p.n) + '<br>' + ref(p) + '</span><input inputmode="decimal" data-mano="' + esc(p.id) + '" value="' + esc(manos[p.id] || '') + '" placeholder="Bs" aria-label="Precio de ' + esc(p.n) + '">' +
+            (manos[p.id] && n === null ? '<span class="chip gris">no baja el precio</span>' : '') + '</div>';
+        }
+        const n = p.p > 0 ? precioPromo(p, promo) : null;
+        return '<div>' + esc(p.n) + ': ' + (n === null ? '<span class="chip gris">no baja el precio</span>' : '<s>' + bs(p.p) + '</s> → <b>' + bs(n) + '</b>') + '</div>';
+      });
       $('#pPrev', el).innerHTML = af.length ? filas.join('') + (af.length > 40 ? '<p class="nota">y ' + (af.length - 40) + ' más…</p>' : '') : '<p class="nota">Elija productos, una categoría o una marca.</p>';
     };
-    el.addEventListener('input', ev => { if (ev.target.id === 'pB') lista(); prev(); });
+    el.addEventListener('input', ev => {
+      if (ev.target.dataset && ev.target.dataset.mano) { manos[ev.target.dataset.mano] = ev.target.value; return; }   // no se redibuja mientras escribe
+      if (ev.target.id === 'pB') lista(); prev();
+    });
     el.addEventListener('change', ev => { const c = ev.target.dataset && ev.target.dataset.sel; if (c) { if (ev.target.checked) sel.add(c); else sel.delete(c); } prev(); });
     fotoConectar(el, () => 'promo-' + ($('#pN', el).value || 'oferta'));
     lista(); prev();
@@ -244,7 +310,8 @@
     const items = x => { try { return JSON.parse(x.items || '[]'); } catch (e) { return []; } };
     $('#cuerpo').innerHTML = '<div class="barra-acc"><h2>Combos</h2><button class="btn prim" id="bNuevoC">Nuevo combo</button></div>' +
       '<p class="nota">Un combo junta varios productos con un precio propio. En la tienda se ve como un producto más, con "por separado" y cuánto ahorra. ' +
-      'Si falta stock de uno de sus productos, sale Agotado solo. Las fechas son opcionales.</p>' +
+      'Si falta stock de uno de sus productos, sale Agotado solo. Las fechas son opcionales; al pasar la fecha de fin, el combo sigue con "Consulte oferta" hasta que lo desactive.</p>' +
+      avisoVencidas(l, 'ACTIVO', 'combo', 'combos') +
       (!l.length ? '<p class="vacio">Todavía no hay combos.</p>' : '<div class="lista">' + l.map(x => {
         const it = items(x);
         return '<div class="item">' + img(x.imagen || (porId((it[0] || {}).id) || {}).img) + '<div><b>' + esc(x.nombre) + ' · ' + bs(x.precio) + '</b><small>' +
@@ -465,9 +532,9 @@
       if (x.estado !== 'ACTIVA' || String(x.cupo) === '0') return;
       const i = Date.parse(x.inicio), f = Date.parse(x.fin);
       if (!(i <= ahoraMs() && ahoraMs() <= f)) return;
-      const ok = x.aplica === 'CATEGORIA' ? p.cat === x.categoria : x.aplica === 'MARCA' ? p.m === x.marca : String(x.productos || '').split(',').indexOf(p.id) >= 0;
+      const ok = x.tipo === 'MANO' ? n0(preciosMano(x)[p.id]) > 0 : x.aplica === 'CATEGORIA' ? p.cat === x.categoria : x.aplica === 'MARCA' ? p.m === x.marca : String(x.productos || '').split(',').indexOf(p.id) >= 0;
       if (!ok) return;
-      const n = nuevoPrecio(p.p, x.tipo, x.valor);
+      const n = precioPromo(p, x);
       if (n !== null && (!mejor || n < mejor.n)) mejor = { n: n, x: x };
     });
     return mejor;

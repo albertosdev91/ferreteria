@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '11.7.0';
+  const VERSION = '11.7.1';
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,6 +39,8 @@
   const unidadDe = p => String(p.u || 'unidad').toLowerCase();
   const nomCant = (p, x) => porPieza(p, x) ? (x.cant === 1 ? 'pieza' : 'piezas') : unidadDe(p);
   const mismaLinea = (x, id, pz) => x.id === id && !!x.pz === !!pz;
+  // 11.7.1: oferta o combo cuya fecha ya pasó y nadie desactivó → se muestra con "Consulte oferta"
+  const porConfirmar = p => !!(p && ((p.promo && p.promo.conf) || p.conf));
 
   // ============================================================
   //  DATOS
@@ -153,7 +155,7 @@
     const ag = !disponible(p);
     return '<article class="prod' + (ag ? ' agotado' : '') + '" data-p="' + esc(p.id) + '" tabindex="0" aria-label="' + esc(p.n) + '">' +
       '<div class="foto"><img src="' + esc(p.img || SIN_IMG) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"></div>' +
-      '<div class="estado">' + selloTemporada(p) + (p.combo ? '<span class="chip combo">Combo</span>' : '') + (p.pa ? '<span class="chip oferta">Oferta' + (p.promo && p.promo.fin ? ' hasta el ' + diaMes(p.promo.fin) : '') + '</span>' : '') +
+      '<div class="estado">' + selloTemporada(p) + (p.combo ? '<span class="chip combo">Combo</span>' : '') + (porConfirmar(p) ? '<span class="chip confirmar">Consulte oferta</span>' : p.pa ? '<span class="chip oferta">Oferta' + (p.promo && p.promo.fin ? ' hasta el ' + diaMes(p.promo.fin) : '') + '</span>' : '') +
       (p.nuevo ? '<span class="chip nuevo">Nuevo stock</span>' : '') + chipEstado(p) + '</div>' +
       '<div class="info">' + (p.m ? '<span class="m">' + esc(p.m) + '</span>' : '') + '<span class="n">' + esc(p.n) + '</span>' +
       (p.combo && p.sep > p.p ? '<span class="mayor">Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></span>' : '') +
@@ -279,9 +281,11 @@
         '<label><input type="radio" name="fComo" value="pz"> Por pieza · <b>' + esc(dinero(p.pp)) + '</b>' + (p.ppa ? ' <s>' + esc(dinero(p.ppa)) + '</s>' : '') + '</label></fieldset>' : '') +
       (p.x && p.x.length ? '<ul class="otros-precios">' + p.x.map(e => '<li>' + esc(e.n) + ': <b>' + esc(dinero(e.v)) + '</b>' + (p.pz ? ' por ' + esc(unidadDe(p)) : '') +
         (e.vp ? ' · <b>' + esc(dinero(e.vp)) + '</b> por pieza' : '') + '</li>').join('') + '</ul>' : '') +
-      (p.pa && p.promo ? '<p class="sub oferta-txt"><b>' + esc(p.promo.n) + '</b>' + (p.promo.fin ? ' · válida hasta el ' + esc(diaMes(p.promo.fin)) : '') + '</p>' : '') +
+      (porConfirmar(p) ? '<p class="aviso-confirmar"><b>Consulte oferta:</b> ' + esc(p.promo ? p.promo.n : 'esta oferta') + ' terminaba el ' + esc(diaMes(p.promo ? p.promo.fin : p.fin)) + '. ' +
+        '<a class="enlace" target="_blank" rel="noopener" href="' + esc(wa('Hola, ¿sigue disponible la oferta de: ' + p.n + ' (' + p.c + ')?')) + '">Pregunte si sigue disponible</a>.</p>' :
+        p.pa && p.promo ? '<p class="sub oferta-txt"><b>' + esc(p.promo.n) + '</b>' + (p.promo.fin ? ' · válida hasta el ' + esc(diaMes(p.promo.fin)) : '') + '</p>' : '') +
       (p.combo ? '<div class="combo-items"><b>Incluye</b><ul>' + (p.items || []).map(x => '<li><a href="#p=' + encodeURIComponent(x.id) + '" class="enlace">' + x.cant + ' × ' + esc(x.n) + '</a></li>').join('') + '</ul>' +
-        (p.sep > p.p ? '<p>Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></p>' : '') + (p.fin ? '<p class="sub">Combo válido hasta el ' + esc(diaMes(p.fin)) + '</p>' : '') + '</div>' :
+        (p.sep > p.p ? '<p>Por separado ' + esc(dinero(p.sep)) + ' · <b>ahorra ' + esc(dinero(p.sep - p.p)) + '</b></p>' : '') + (p.fin && !porConfirmar(p) ? '<p class="sub">Combo válido hasta el ' + esc(diaMes(p.fin)) + '</p>' : '') + '</div>' :
         (p.u || p.upp || p.upc ? '<p class="sub">Se vende por ' + esc(String(p.u || 'unidad').toLowerCase()) + (p.upp ? ' · paquete de ' + p.upp : '') + (p.upc ? ' · caja cerrada de ' + p.upc : '') + '</p>' : '')) +
       (p.may || p.caja ? '<div class="caja-mayor">' +
         (p.may ? '<p>' + textoFicha(cfg.txt_ficha_mayor, { desde: desde, unidades_caja: p.upc || '', nombre: p.n, codigo: p.c }) + '</p>' : '') +
@@ -346,7 +350,7 @@
         '<div class="lineas">' + carrito.map((x, i) => {
           const p = prodPorId(x.id), pr = precioDe(p, x);
           return '<div class="linea"><img src="' + esc(p.img || SIN_IMG) + '" alt="" onerror="this.onerror=null;this.src=\'' + SIN_IMG + '\'"><div><div class="n">' + esc(p.n) + '</div>' +
-            '<div class="p">' + (pr > 0 ? esc(dinero(pr)) + (p.combo ? ' el combo' : porPieza(p, x) ? ' c/pieza' : p.pz ? ' c/' + esc(unidadDe(p)) : ' c/u') + ' · ' + esc(dinero(pr * x.cant)) : 'Precio a consultar') + (p.pa ? ' · oferta' : '') + '</div>' +
+            '<div class="p">' + (pr > 0 ? esc(dinero(pr)) + (p.combo ? ' el combo' : porPieza(p, x) ? ' c/pieza' : p.pz ? ' c/' + esc(unidadDe(p)) : ' c/u') + ' · ' + esc(dinero(pr * x.cant)) : 'Precio a consultar') + (porConfirmar(p) ? ' · oferta por confirmar' : p.pa ? ' · oferta' : '') + '</div>' +
             (p.pz ? '<div class="p">' + (porPieza(p, x) ? 'Por pieza' : 'Por ' + esc(unidadDe(p)) + ' (' + p.pz + ' piezas)') + '</div>' : '') +
             (p.combo ? '<div class="p">Incluye: ' + esc((p.items || []).map(i => i.cant + ' × ' + i.n).join(', ')) + '</div>' : '') + '</div>' +
             '<div class="derecha"><div class="cantidad"><button type="button" data-c-menos="' + i + '" aria-label="Menos">−</button>' +
@@ -422,7 +426,7 @@
       const p = prodPorId(x.id);
       const pr = precioDe(p, x);
       l.push('• ' + x.cant + (p.pz ? ' ' + nomCant(p, x) : '') + ' x ' + (p.combo ? 'COMBO ' : '') + p.n + (p.c ? ' (' + p.c + ')' : '') +
-        (pr > 0 ? ' — ' + dinero(pr) + (p.combo ? ' c/combo' : porPieza(p, x) ? ' c/pieza' : ' c/u') + (p.pa ? ' (oferta)' : '') + ' = ' + dinero(pr * x.cant) : ' — precio a consultar'));
+        (pr > 0 ? ' — ' + dinero(pr) + (p.combo ? ' c/combo' : porPieza(p, x) ? ' c/pieza' : ' c/u') + (porConfirmar(p) ? ' (oferta por confirmar)' : p.pa ? ' (oferta)' : '') + ' = ' + dinero(pr * x.cant) : ' — precio a consultar'));
       if (p.combo) (p.items || []).forEach(i => l.push('    incluye: ' + (i.cant * x.cant) + ' x ' + i.n + ' (' + i.id + ')'));
     });
     l.push('', 'Total aprox.: ' + dinero(total()));
