@@ -358,7 +358,7 @@
               (txt(p.descripcion) ? '<span class="sub">' + esc(txt(p.descripcion).slice(0, 90)) + (txt(p.descripcion).length > 90 ? '…' : '') + '</span>' : '') +
               (nombresMarcas(c, p).length ? '<span class="sub"><b>Marcas:</b> ' + esc(nombresMarcas(c, p).join(', ')) + '</span>' : '') + '</td>' +
             '<td>' + esc(p.contacto || '—') + (p.telefono ? '<span class="sub">' + esc(p.telefono) + '</span>' : '') + '</td>' +
-            '<td>' + esc(p.condiciones_pago || '—') + (n0(p.plazo_pago_dias) ? '<span class="sub">Plazo ' + fmt(p.plazo_pago_dias) + ' días</span>' : '') + '</td>' +
+            '<td>' + (n0(p.plazo_pago_dias) > 0 ? '<span class="etiqueta naranja">Plazo ' + fmt(p.plazo_pago_dias) + (n0(p.plazo_pago_dias) === 1 ? ' día' : ' días') + '</span>' : '<span class="etiqueta verde">Pago al contado</span>') + (p.condiciones_pago ? '<span class="sub">' + esc(p.condiciones_pago) + '</span>' : '') + '</td>' +
             '<td class="num">' + (nProd.get(String(p.id)) || 0) + '</td>' +
             '<td class="num">' + (deuda.get(String(p.id)) > 0 ? '<b class="txt-rojo">' + bs(deuda.get(String(p.id))) + '</b>' : '<span class="suave">—</span>') + '</td>' +
             '<td>' + (activo(p) ? '<span class="etiqueta verde">Activo</span>' : '<span class="etiqueta roja">Inactivo</span>') + '</td>' +
@@ -410,7 +410,9 @@
           '<div class="campo todo" style="position:relative"><label for="vMarca">Marcas que maneja</label><div class="chips" id="vMarcasSel" style="margin:0 0 6px"></div>' +
             '<input class="entrada" id="vMarca" autocomplete="off" placeholder="Escriba para buscar una marca"><div class="dv-sug" id="vMarcaSug" style="top:100%;max-height:230px;overflow:auto"></div></div>' +
           campo('vCond', 'Condiciones de pago', p.condiciones_pago, { clase: 'todo', ph: 'Ej. Crédito 30 días · 2% de descuento por pronto pago', attrs: ' maxlength="150"' }) +
-          campoNum('vPlazo', 'Plazo de pago (días)', p.plazo_pago_dias, { ayuda: 'Se usa para la fecha de vencimiento de las compras a crédito.' }) +
+          // Fase 12.5.14: contado = plazo 0
+          '<div class="campo todo"><label class="check"><input type="checkbox" id="vContado"' + (n0(p.plazo_pago_dias) > 0 ? '' : ' checked') + '><span><b>Pago al contado</b><small>Desmárquelo si el proveedor le da días de plazo.</small></span></label></div>' +
+          campoNum('vPlazo', 'Plazo de pago (días)', n0(p.plazo_pago_dias), { ayuda: 'Se usa para la fecha de vencimiento de las compras a crédito.' }) +
           (nuevo ? '' : campoLista('vEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo']], p.estado || 'ACTIVO')) +
           '</div><div class="f-msg"></div>',
         botones: [{ t: 'Cancelar', accion: () => listo(null) }, { t: 'Guardar', clase: 'btn-principal', accion: async m => {
@@ -421,7 +423,9 @@
             if (otros.some(x => norm(x.razon_social) === norm(razon))) return mensaje(m, 'Ya existe un proveedor con ese nombre.');
             const nit = txt($('#vNit', m).value);
             if (nit && otros.some(x => txt(x.nit) === nit) && !(await App.confirmar('NIT repetido', 'Otro proveedor tiene el NIT ' + nit + '. ¿Guardar igual?', 'Guardar'))) return false;
-            const plazo = leerNumero(m, 'vPlazo', 'el plazo', { dec: 0 });
+            const contado = $('#vContado', m).checked;
+            const plazo = contado ? 0 : leerNumero(m, 'vPlazo', 'el plazo', { dec: 0 });
+            if (!contado && !(n0(plazo) > 0)) return mensaje(m, 'Escriba los días de plazo, o marque «Pago al contado».');
             const fila = { razon_social: razon, nit: nit, contacto: txt($('#vContacto', m).value), telefono: txt($('#vTel', m).value),
               email: txt($('#vEmail', m).value), direccion: txt($('#vDir', m).value), condiciones_pago: txt($('#vCond', m).value), plazo_pago_dias: plazo,
               descripcion: txt($('#vDesc', m).value), marcas: elegidas.join(',') };
@@ -434,6 +438,15 @@
           } catch (e) { return mensaje(m, e.message || String(e)); }
         } }]
       });
+      const cCont = $('#vContado', f), iPlazo = $('#vPlazo', f);
+      let ultimo = n0(p.plazo_pago_dias) > 0 ? iPlazo.value : '';
+      iPlazo.disabled = cCont.checked;
+      cCont.onchange = () => {
+        if (cCont.checked) { ultimo = n0(iPlazo.value) > 0 ? iPlazo.value : ultimo; iPlazo.value = '0'; }
+        else iPlazo.value = ultimo;
+        iPlazo.disabled = cCont.checked;
+        if (!cCont.checked) iPlazo.focus();
+      };
       // Marcas: se buscan y quedan como etiquetas con ✕
       const inp = $('#vMarca', f), sug = $('#vMarcaSug', f), sel = $('#vMarcasSel', f);
       const pintarSel = () => { sel.innerHTML = elegidas.map(id => '<button type="button" class="chip" data-quitar="' + esc(id) + '" title="Quitar">' + esc(c.nombreMarca(id) || '(marca borrada)') + ' ✕</button>').join('') || '<span class="suave">Ninguna</span>'; };
@@ -522,7 +535,7 @@
         { t: 'Dirección', w: 30 }, { t: 'Condiciones de pago', w: 30 }, { t: 'Plazo (días)', w: 10, tipo: 'num' }, { t: 'Productos', w: 10, tipo: 'num' },
         { t: 'Deuda', w: 13, tipo: 'bs' }, { t: 'Estado', w: 10 }, { t: 'Descripción', w: 36 }, { t: 'Marcas', w: 36 }],
       filas: provs.map(p => [txt(p.razon_social), txt(p.nit), txt(p.contacto), txt(p.telefono), txt(p.email), txt(p.direccion), txt(p.condiciones_pago),
-        n0(p.plazo_pago_dias) || '', nProd.get(String(p.id)) || 0, deuda.get(String(p.id)) || 0, p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO', txt(p.descripcion), nombresMarcas(c, p).join(', ')])
+        n0(p.plazo_pago_dias) || 'Contado', nProd.get(String(p.id)) || 0, deuda.get(String(p.id)) || 0, p.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO', txt(p.descripcion), nombresMarcas(c, p).join(', ')])
     }]);
   }
 
