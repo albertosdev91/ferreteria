@@ -520,13 +520,46 @@
           : 'No se pudo traer el reporte: ' + esc((e && e.message) || e);
     return { titulo: titulo, sub: T.textoRango(F10.rango()), kpis: [], secciones: [], avisos: [{ clase: sinRed ? 'msg-aviso' : 'msg-error', html: html }] };
   }
-  /** "campo: antes → ahora" a partir de los JSON de AUDITORIA (pueden venir cortados). */
-  function cambiosTexto(a, d) {
+  // Fase 12.5.12: nombres claros de lo que cambió
+  const CAMPOS = { precio_unidad: 'P. unidad', precio_mayor: 'P. mayor', cantidad_min_mayor: 'Mayor desde', precio_caja: 'Total caja', piezas_por_unidad: 'Piezas por unidad', precio_pieza: 'P. pieza',
+    precios_extra: 'Otros precios', costo_promedio: 'P. adquisición', ubicacion: 'Ubicación', stock_minimo: 'Stock mínimo', producto_especial: 'Especial', revisar_precios: 'Precios por revisar', estado: 'Estado',
+    nombre: 'Nombre', codigo: 'Código', razon_social: 'Nombre', nit_ci: 'NIT/CI', telefono: 'Teléfono', direccion: 'Dirección', limite_credito: 'Límite de crédito', plazo_pago_dias: 'Plazo (días)',
+    marca_id: 'Marca', categoria_id: 'Categoría', unidades_por_caja: 'Unid. por caja', unidades_por_paquete: 'Unid. por paquete', imagen_principal_url: 'Imagen', descripcion: 'Descripción',
+    caracteristicas: 'Características', peso_caja_kg: 'Peso caja (kg)', motivo_anulacion: 'Motivo', aprobacion: 'Aprobación', total: 'Total', solo_contado: 'Solo al contado', cuenta_semanal: 'Cuenta semanal',
+    responsable_nombre: 'Responsable', responsable_telefono: 'Tel. responsable', ve_costo: 'Ve costo', puede_cobrar: 'Puede cobrar', fecha_vencimiento: 'Vence' };
+  const OCULTOS = ['id', 'sincronizado_en', 'actualizado_en', 'actualizado_por', 'creado_en', 'creado_por', 'dispositivo_id', 'empresa_id', 'anulado_en', 'anulado_por', 'aprobado_en', 'aprobado_por', 'credito_permiso'];
+  const nomCampo = k => CAMPOS[k] || String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+  /** "Campo: antes → ahora" a partir de los JSON de AUDITORIA (si vienen cortados, solo los nombres de los campos). */
+  function cambiosTexto(a, d, cat) {
+    const ver = (k, v) => v === '' || v == null ? '—' : k === 'precios_extra' ? Catalogo.textoExtras(v) || '—' : k === 'marca_id' ? (cat && cat.nombreMarca(v)) || '?' : k === 'categoria_id' ? (cat && cat.rutaCategoria(v)) || '?'
+      : typeof v === 'number' ? fmt(v) : /^[0-9a-f-]{36}$/i.test(String(v)) ? '(otro)' : String(v).slice(0, 60);
     try {
       const x = JSON.parse(a || '{}'), y = JSON.parse(d || '{}');
-      return Object.keys(y).filter(k => ['sincronizado_en', 'actualizado_en', 'actualizado_por'].indexOf(k) < 0).slice(0, 4)
-        .map(k => k + ': ' + (x[k] === '' || x[k] == null ? '—' : String(x[k]).slice(0, 30)) + ' → ' + (y[k] === '' || y[k] == null ? '—' : String(y[k]).slice(0, 30))).join(' · ');
-    } catch (e) { return ''; }
+      const k = Object.keys(y).filter(c => OCULTOS.indexOf(c) < 0);
+      return k.slice(0, 8).map(c => nomCampo(c) + ': ' + ver(c, x[c]) + ' → ' + ver(c, y[c])).join(' · ') + (k.length > 8 ? ' · y ' + (k.length - 8) + ' más' : '');
+    } catch (e) {
+      const k = (String(d || '').match(/"([a-z_]+)":/g) || []).map(c => c.replace(/[":]/g, '')).filter(c => OCULTOS.indexOf(c) < 0);
+      return k.length ? 'Cambió: ' + k.map(nomCampo).join(', ') : '';
+    }
+  }
+  /** Fase 12.5.12: ¿en qué se hizo? Busca el registro (en este equipo) y devuelve f → { t: producto o documento, sub }. */
+  async function buscadorDe(filas) {
+    const cat = await Catalogo.cargar();
+    const PADRE = { venta_id: 'VENTAS', cotizacion_id: 'COTIZACIONES', compra_id: 'COMPRAS', pedido_id: 'PEDIDOS', traspaso_id: 'TRASPASOS', ajuste_id: 'AJUSTES', devolucion_id: 'DEVOLUCIONES', pago_id: 'PAGOS_CLIENTES', caja_id: 'CAJAS' };
+    const mapas = new Map();
+    const mapa = async t => { if (!mapas.has(t)) { let l = []; try { l = await Datos.listar(t); } catch (e) { /* esa tabla no está en el equipo */ } mapas.set(t, new Map(l.map(x => [String(x.id), x]))); } return mapas.get(t); };
+    for (const t of new Set(filas.map(f => f.tabla).filter(Boolean))) if (['CONFIG', 'LISTAS', 'ROLES', 'PRODUCTOS'].indexOf(t) < 0) await mapa(t);
+    for (const t of Array.from(mapas.keys()).filter(x => /_DETALLE$|_PAGOS$|_MOVIMIENTOS$/.test(x))) for (const x of mapas.get(t).values()) for (const k in PADRE) if (x[k]) await mapa(PADRE[k]);
+    await mapa('CLIENTES');
+    const prod = id => { const p = id && cat.porId.get(String(id)); return p ? [p.codigo, p.nombre].filter(Boolean).join(' · ') : ''; };
+    return f => {
+      let x = f.tabla === 'PRODUCTOS' ? cat.porId.get(String(f.registro_id)) : (mapas.get(f.tabla) || new Map()).get(String(f.registro_id));
+      if (!x) { try { x = JSON.parse(f.despues || '{}'); } catch (e) { x = {}; } }
+      if (f.tabla === 'PRODUCTOS') return prod(f.registro_id) || [x.codigo, x.nombre].filter(Boolean).join(' · ') || f.detalle || '';
+      const doc = Object.keys(PADRE).map(k => x[k] && ((mapas.get(PADRE[k]) || new Map()).get(String(x[k])) || {}).numero).filter(Boolean)[0] || '';
+      const cli = x.cliente_nombre || (x.cliente_id && (mapas.get('CLIENTES').get(String(x.cliente_id)) || {}).razon_social) || '';
+      return [x.numero || doc, prod(x.producto_id), x.numero ? cli : x.producto_id ? '' : x.nombre || x.razon_social || ''].filter(Boolean).join(' · ') || f.detalle || '(ese registro no está en este equipo)';
+    };
   }
 
   async function repBitacora(rep, al) {
@@ -537,6 +570,7 @@
     const disp = id => (res.dispositivos || {})[id] || '';
     const rs = res.resumen || {};
     const filas = res.filas || [];
+    const enQue = await buscadorDe(filas), cat = await Catalogo.cargar();
     const pu = T.acumulador({ n: 0, CREAR: 0, EDITAR: 0, ANULAR: 0, LOGIN: 0, LOGIN_FALLIDO: 0 });
     const grupo = a => ({ CREAR: 'CREAR', EDITAR: 'EDITAR', ANULAR: 'ANULAR', LOGIN: 'LOGIN', LOGOUT: 'LOGIN', LOGIN_FALLIDO: 'LOGIN_FALLIDO' })[a] || '';
     filas.forEach(f => { const g = pu.get(f.usuario_id, nomU(f.usuario_id) || '(desconocido)'); g.n++; const k = grupo(f.accion); if (k) g[k]++; });
@@ -550,17 +584,21 @@
       secciones: [{ titulo: 'Por usuario', cols: [{ t: 'Usuario', k: 'txt' }, { t: 'Registros', k: 'num' }, { t: 'Creó', k: 'num' }, { t: 'Modificó', k: 'num' }, { t: 'Anuló', k: 'num' },
         { t: 'Sesiones', k: 'num' }, { t: 'Claves incorrectas', k: 'num' }],
       filas: fu.map(g => [g.etq, g.n, g.CREAR, g.EDITAR, g.ANULAR, g.LOGIN, g.LOGIN_FALLIDO]), clic: F.usuario ? null : i => { F.usuario = fu[i].k; T.refrescar(); } },
-      { titulo: 'Bitácora (' + filas.length + ')', cols: [{ t: 'Fecha y hora', k: 'txt' }, { t: 'Usuario', k: 'txt' }, { t: 'Acción', k: 'txt' }, { t: 'Qué', k: 'txt' }, { t: 'Detalle', k: 'txt' },
+      { titulo: 'Bitácora (' + filas.length + ')', cols: [{ t: 'Fecha y hora', k: 'txt' }, { t: 'Usuario', k: 'txt' }, { t: 'Acción', k: 'txt' }, { t: 'Dónde', k: 'txt' }, { t: 'En qué y qué cambió', k: 'txt' },
         { t: 'Sucursal', k: 'txt' }, { t: 'Equipo', k: 'txt' }],
       filas: filas.map(f => [U.fechaCorta(f.fecha), nomU(f.usuario_id) || '(desconocido)', { t: ACCIONES[f.accion] || f.accion, c: f.accion === 'ANULAR' ? 'amarilla' : f.accion === 'LOGIN_FALLIDO' ? 'roja' : '' },
-        nombreTabla(f.tabla), { t: f.detalle || '', sub: f.accion === 'EDITAR' ? cambiosTexto(f.antes, f.despues) : '' }, al.nomSuc(f.sucursal_id), disp(f.dispositivo_id)]) }],
+        nombreTabla(f.tabla), { t: enQue(f), sub: f.accion === 'EDITAR' ? cambiosTexto(f.antes, f.despues, cat) : f.accion === 'ANULAR' ? 'Motivo: ' + (f.detalle || '—') : '' }, al.nomSuc(f.sucursal_id), disp(f.dispositivo_id)]) }],
       nombreArchivo: 'Bitacora ' + F10.rango().join(' ') };
   }
 
   async function repActividad(rep, al) {
     if (!navigator.onLine) return errorServidor('Actividad por usuario', { codigo: 'SIN_RED' });
     let res;
-    try { res = await delServidor('ACTIVIDAD', al); } catch (e) { return errorServidor('Actividad por usuario', e); }
+    let bit = null;
+    try { [res, bit] = await Promise.all([delServidor('ACTIVIDAD', al), delServidor('BITACORA', al, { accion: '' }).catch(() => null)]); } catch (e) { return errorServidor('Actividad por usuario', e); }
+    // Fase 12.5.12: en qué trabajó (producto, documento, cliente…) y qué cambió. Sin inicios de sesión ni las líneas de cada documento.
+    const hechos = ((bit && bit.filas) || []).filter(f => f.tabla && ['LOGIN', 'LOGOUT', 'LOGIN_FALLIDO'].indexOf(f.accion) < 0 && !/_DETALLE$|^VENTAS_PAGOS$/.test(f.tabla));
+    const enQue = await buscadorDe(hechos), cat = await Catalogo.cargar(), nomU = await nombresUsuarios();
     const usuarios = new Map((await Datos.listar('USUARIOS')).map(u => [String(u.id), u]));
     const NROL = { ADMIN_GENERAL: 'Admin general', ADMINISTRADOR: 'Administrador', ALMACEN: 'Almacén', VENDEDOR: 'Vendedor', CAJERO: 'Cajero', CONTADOR: 'Contador', EDITOR: 'Editor' };
     const disp = id => (res.dispositivos || {})[id] || '?';
@@ -572,7 +610,8 @@
     const fd = T.ordenar(accDia, 'DIA', r, 'v');
     const sum = k => l.reduce((s, u) => s + (u[k] || 0), 0);
     return { titulo: 'Actividad por usuario', pdfTitulo: 'ACTIVIDAD POR USUARIO', sub: T.textoRango(r),
-      avisos: [{ clase: 'msg-info', html: 'Traído del servidor el ' + esc(U.fechaCorta(res.servidor_en)) + '. Lo hecho sin internet aparece cuando el equipo sincroniza.' }],
+      avisos: [{ clase: 'msg-info', html: 'Traído del servidor el ' + esc(U.fechaCorta(res.servidor_en)) + '. Lo hecho sin internet aparece cuando el equipo sincroniza.' }]
+        .concat(!bit ? [{ clase: 'msg-aviso', html: 'No se pudo traer el detalle de los cambios. Vuelva a abrir el reporte.' }] : bit.total > (bit.filas || []).length ? [{ clase: 'msg-aviso', html: 'Hay muchos registros: el detalle muestra solo los más recientes. Acorte el periodo o elija un usuario.' }] : []),
       kpis: [{ t: 'Usuarios con actividad', v: l.length, tipo: 'num', clase: 'grande' }, { t: 'Acciones registradas', v: res.total || 0, tipo: 'num' },
         { t: 'Sincronizaciones', v: sum('syncs'), tipo: 'num', sub: fmt(sum('subidos')) + ' registros subidos' },
         { t: 'Sincronizaciones con errores', v: sum('sync_errores'), tipo: 'num', clase: sum('sync_errores') ? 'roja' : '' },
@@ -585,7 +624,10 @@
         u.errores ? { t: String(u.errores), c: 'roja' } : 0, U.fechaCorta(u.ultimo)]; }),
       totales: ['TOTAL', sum('total'), sum('crear'), sum('editar'), sum('anular'), sum('login'), sum('fallido'), null, sum('syncs'), sum('errores'), null],
       clic: i => { F.usuario = l[i].usuario_id; location.hash = '#/reportes?r=bitacora'; } },
-      { titulo: 'En qué trabajó cada usuario', cols: [{ t: 'Usuario', k: 'txt' }, { t: 'Lo que más registró', k: 'txt' }],
+      { titulo: 'Qué hizo cada usuario (' + hechos.length + ')', cols: [{ t: 'Fecha y hora', k: 'txt' }, { t: 'Usuario', k: 'txt' }, { t: 'Acción', k: 'txt' }, { t: 'Dónde', k: 'txt' }, { t: 'En qué y qué cambió', k: 'txt' }, { t: 'Sucursal', k: 'txt' }],
+        filas: hechos.map(f => [U.fechaCorta(f.fecha), nomU(f.usuario_id) || '(desconocido)', { t: ACCIONES[f.accion] || nomCampo(String(f.accion).toLowerCase()), c: f.accion === 'ANULAR' ? 'amarilla' : '' }, nombreTabla(f.tabla),
+          { t: enQue(f), sub: f.accion === 'EDITAR' ? cambiosTexto(f.antes, f.despues, cat) : f.accion === 'ANULAR' ? 'Motivo: ' + (f.detalle || '—') : '' }, al.nomSuc(f.sucursal_id)]) },
+      { titulo: 'Resumen: en qué trabajó cada usuario', cols: [{ t: 'Usuario', k: 'txt' }, { t: 'Lo que más registró', k: 'txt' }],
         filas: l.filter(u => u.tablas.length).map(u => [(usuarios.get(String(u.usuario_id)) || {}).nombre || '(desconocido)', u.tablas.map(t => nombreTabla(t[0]) + ' (' + t[1] + ')').join(' · ')]), plegada: true }],
       nombreArchivo: 'Actividad por usuario ' + r.join(' ') };
   }
@@ -601,7 +643,7 @@
     roles: GER, fn: repControl, filtros: ['empresa', 'sucursal', 'periodo'] });
   F10.registrar({ id: 'bitacora', grupo: 'Control', t: 'Bitácora de auditoría', d: 'Quién creó, modificó o anuló cada dato, y los inicios de sesión. Necesita internet.',
     roles: GER, fn: repBitacora, filtros: ['empresa', 'sucursal', 'periodo'], extras: [{ k: 'usuario', t: 'Usuario', ops: opcUsuarios, def: '' }, { k: 'accion', t: 'Acción', ops: OPC_ACCION, def: '' }] });
-  F10.registrar({ id: 'actividad', grupo: 'Control', t: 'Actividad por usuario', d: 'Acciones, inicios de sesión, días trabajados y sincronizaciones de cada usuario. Necesita internet.',
+  F10.registrar({ id: 'actividad', grupo: 'Control', t: 'Actividad por usuario', d: 'Qué hizo cada usuario, en qué producto o documento, y sus inicios de sesión y sincronizaciones. Necesita internet.',
     roles: GER, fn: repActividad, filtros: ['empresa', 'sucursal', 'periodo'], extras: [{ k: 'usuario', t: 'Usuario', ops: opcUsuarios, def: '' }] });
 
   // 10.2.1: el menú "Bitácora de auditoría" (antes decía "Próximamente") abre el reporte Bitácora

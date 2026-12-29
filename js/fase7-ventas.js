@@ -3103,15 +3103,15 @@
           '</tbody></table></div></div>' : '') +
         '<div class="filtros">' + selectorHtml(fPag, a, { todas: true }) +
         '<div class="campo corto"><label for="pgVen">Vendedor</label>' + lista('pgVen', [['', 'Todos']].concat(vendedores), fPag.vendedor) + '</div>' +
-        '<div class="campo corto"><label for="pgCli">Cliente</label>' + lista('pgCli', [['', 'Todos']].concat(clientes.map(x => [x.id, x.razon_social])), fPag.cliente) + '</div>' +
-        '<div class="campo corto"><label for="pgVista">Mostrar</label>' + lista('pgVista', [['PENDIENTES', 'Con saldo'], ['VENCIDAS', 'Vencidas'], ['PAGADAS', 'Pagadas'],
+        '<div class="campo corto" style="position:relative;min-width:250px"><label for="pgCli">Cliente</label>' + '<input class="entrada" type="text" id="pgCli" autocomplete="off" placeholder="Todos · escriba para buscar" value="' + esc(fPag.cliente ? nomCli(fPag.cliente) : '') + '">' +
+          '<div class="dv-sug" id="pgCliSug" style="top:100%;max-height:340px;overflow:auto"></div></div>' +
+        '<div class="campo corto"><label for="pgVista">Mostrar</label>' + lista('pgVista', [['TODO', 'Mostrar todos'], ['PENDIENTES', 'Con saldo'], ['VENCIDAS', 'Vencidas'], ['PAGADAS', 'Pagadas'],
           ['TODAS', 'Todas las ventas a crédito'], ['PAGOS', 'Pagos registrados']], fPag.vista) + '</div></div>' +
         '<div id="pgLista"></div>';
 
-      const pintar = () => {
-        const cont = $('#pgLista', raiz);
+      const pintarLista = (cont, vistaL) => {
         const okCli = id => !fPag.cliente || mismo(id, fPag.cliente);
-        if (fPag.vista === 'PAGOS') {
+        if (vistaL === 'PAGOS') {
           const vista = pagos.filter(p => okCli(p.cliente_id));
           if (!vista.length) { cont.innerHTML = vacio('wallet', 'No hay pagos registrados.'); return; }
           const mostrar = vista.slice(0, fPag.limite);
@@ -3131,9 +3131,9 @@
               '<p class="nota" style="margin-top:10px">' + vista.length + ' pago(s) · ' + bs(vista.filter(p => !anulado(p)).reduce((s, p) => s + n0(p.monto), 0)) + ' cobrado.</p>');
           return;
         }
-        const filtro = { PENDIENTES: o => o.saldo > 0.005, VENCIDAS: o => o.saldo > 0.005 && o.dias < 0, PAGADAS: o => o.saldo <= 0.005, TODAS: () => true }[fPag.vista] || (o => o.saldo > 0.005);
+        const filtro = { PENDIENTES: o => o.saldo > 0.005, VENCIDAS: o => o.saldo > 0.005 && o.dias < 0, PAGADAS: o => o.saldo <= 0.005, TODAS: () => true, TODO: () => true }[vistaL] || (o => o.saldo > 0.005);
         const vista = creditos.filter(o => filtro(o) && okCli(o.x.cliente_id));
-        if (!vista.length) { cont.innerHTML = vacio('check', fPag.vista === 'PENDIENTES' ? 'No hay deudas pendientes. ✔' : 'No hay ventas en esta vista.'); return; }
+        if (!vista.length) { cont.innerHTML = vacio('check', vistaL === 'PENDIENTES' ? 'No hay deudas pendientes. ✔' : 'No hay ventas en esta vista.'); return; }
         const mostrar = vista.slice(0, fPag.limite);
         cont.innerHTML = '<div class="tabla-env"><table class="tabla"><thead><tr><th>Venta</th><th>Cliente</th>' + (sucs.length > 1 ? '<th>Sucursal</th>' : '') +
           '<th>Vendió</th><th>Vence</th><th class="num">Total</th><th class="num">Pagado</th><th class="num">Saldo</th><th></th></tr></thead><tbody>' +
@@ -3151,8 +3151,34 @@
           (vista.length > mostrar.length ? '<div class="mas-centro"><button class="btn btn-borde" data-acc="mas">Mostrar más</button></div>'
             : '<p class="nota" style="margin-top:10px">' + vista.length + ' venta(s) · saldo ' + bs(vista.reduce((s, o) => s + Math.max(o.saldo, 0), 0)) + '.</p>');
       };
+      const pintar = () => {
+        const cont = $('#pgLista', raiz);
+        if (fPag.vista !== 'TODO') return pintarLista(cont, fPag.vista);
+        cont.innerHTML = '<h3>Ventas a crédito</h3><div></div><h3 style="margin-top:22px">Pagos registrados</h3><div></div>';   // Fase 12.5.12
+        pintarLista(cont.children[1], 'TODO');
+        pintarLista(cont.children[3], 'PAGOS');
+      };
       pintar();
-      $('#pgCli', raiz).onchange = e => { fPag.cliente = e.target.value; fPag.limite = 50; pintar(); };
+      // Fase 12.5.12: buscador de cliente (vacío = todos). Primero los que deben.
+      const iCli = $('#pgCli', raiz), sug = $('#pgCliSug', raiz);
+      const elegirCli = id => { fPag.cliente = id; fPag.limite = 50; iCli.value = id ? nomCli(id) : ''; sug.innerHTML = ''; pintar(); };
+      const sugerir = todos => {
+        const pal = todos ? [] : norm(iCli.value).split(/\s+/).filter(Boolean);
+        const deuda = x => (porCli.get(String(x.id)) || {}).saldo || 0;
+        const r = clientes.filter(x => pal.every(w => norm([x.razon_social, x.nit_ci, x.telefono].join(' ')).indexOf(w) >= 0))
+          .sort((p, q) => deuda(q) - deuda(p) || txt(p.razon_social).localeCompare(txt(q.razon_social), 'es'));
+        sug.innerHTML = '<button type="button" data-cli=""><b>Todos los clientes</b></button>' + r.slice(0, 8).map(x => '<button type="button" data-cli="' + esc(x.id) + '"><b>' + esc(x.razon_social) + '</b><small>' +
+          esc([deuda(x) ? 'Debe ' + bs(deuda(x)) : 'Sin deuda', x.nit_ci ? 'NIT/CI ' + x.nit_ci : ''].filter(Boolean).join(' · ')) + '</small></button>').join('') +
+          (r.length > 8 ? '<small class="suave" style="padding:6px 10px">' + (r.length - 8) + ' más: siga escribiendo</small>' : !r.length ? '<small class="suave" style="padding:6px 10px">No hay clientes con ese nombre</small>' : '');
+      };
+      iCli.onfocus = () => { iCli.select(); sugerir(true); };
+      iCli.oninput = () => { if (!iCli.value && fPag.cliente) { fPag.cliente = ''; pintar(); } sugerir(false); };
+      iCli.onblur = () => setTimeout(() => { sug.innerHTML = ''; iCli.value = fPag.cliente ? nomCli(fPag.cliente) : ''; }, 180);
+      iCli.onkeydown = ev => {
+        if (ev.key === 'Escape') sug.innerHTML = '';
+        if (ev.key === 'Enter') { ev.preventDefault(); const op = $$('[data-cli]', sug), b = iCli.value ? op[1] : op[0]; if (b) { elegirCli(b.dataset.cli); iCli.blur(); } }
+      };
+      sug.onmousedown = ev => { const b = ev.target.closest('[data-cli]'); if (b) { ev.preventDefault(); elegirCli(b.dataset.cli); iCli.blur(); } };
       $('#pgVen', raiz).onchange = e => { fPag.vendedor = e.target.value; fPag.limite = 50; App.refrescarContexto(); };
       $('#pgVista', raiz).onchange = e => { fPag.vista = e.target.value; fPag.limite = 50; App.refrescarContexto(); };
       enlazarSelector(raiz, fPag, () => App.refrescarContexto());
