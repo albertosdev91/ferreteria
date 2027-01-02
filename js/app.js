@@ -819,15 +819,19 @@
       const lista = (await Datos.listar('ALERTAS', a => a.estado === 'PENDIENTE' &&
         (!ctx.empresa || !a.empresa_id || a.empresa_id === ctx.empresa.id)))
         .sort((a, b) => String(b.creado_en).localeCompare(String(a.creado_en)));
-      const color = { STOCK_NEGATIVO: 'roja', CONFLICTO_SYNC: 'amarilla', DESCUENTO_EXCEDIDO: 'amarilla' };
-      el.innerHTML = '<div class="titulo"><div><h1>Alertas</h1><p>Avisos del sistema: stock negativo, conflictos de sincronización, descuentos excedidos.</p></div></div>' +
+      const color = { STOCK_NEGATIVO: 'roja', CONFLICTO_SYNC: 'amarilla', DESCUENTO_EXCEDIDO: 'amarilla', PRODUCTO_NUEVO: 'naranja' };
+      el.innerHTML = '<div class="titulo"><div><h1>Alertas</h1><p>Avisos del sistema: stock negativo, conflictos de sincronización, descuentos excedidos, productos nuevos creados por Almacén.</p></div></div>' +
         (lista.length ? '<div class="tabla-env"><table class="tabla"><thead><tr><th>Fecha</th><th>Tipo</th><th>Sucursal</th><th>Mensaje</th><th></th></tr></thead><tbody>' +
           lista.map(a => '<tr><td style="white-space:nowrap">' + esc(U.fechaCorta(a.creado_en)) + '</td>' +
             '<td><span class="etiqueta ' + (color[a.tipo] || '') + '">' + esc(String(a.tipo).replace(/_/g, ' ')) + '</span></td>' +
             '<td>' + esc(nomSuc(a.sucursal_id) || '—') + '</td><td>' + esc(a.mensaje) + '</td>' +
-            '<td><button class="btn btn-chico btn-borde" data-id="' + esc(a.id) + '">' + ico('check') + 'Resuelta</button></td></tr>').join('') +
+            '<td>' + (a.tipo === 'PRODUCTO_NUEVO' ? '<button class="btn btn-chico btn-borde" data-ver-prod="' + esc(a.referencia_id) + '">Ver producto</button> ' : '') + '<button class="btn btn-chico btn-borde" data-id="' + esc(a.id) + '">' + ico('check') + 'Resuelta</button></td></tr>').join('') +
           '</tbody></table></div>'
           : '<div class="tarjeta vacio">' + ico('check') + '<p>No hay alertas pendientes.</p></div>');
+      el.querySelectorAll('[data-ver-prod]').forEach(b => { b.onclick = async () => {   // Fase 12.5.15
+        const p = (await Catalogo.cargar()).porId.get(String(b.dataset.verProd));
+        if (p) Catalogo.ver(p); else aviso('Ese producto todavía no llegó a este equipo. Sincronice e intente de nuevo.', 'info');
+      }; });
       el.querySelectorAll('[data-id]').forEach(b => { b.onclick = async () => {
         await Datos.guardar('ALERTAS', { id: b.dataset.id, estado: 'RESUELTA', resuelto_por: Sesion.actual.usuario_id, resuelto_en: U.ahoraISO() });
         aviso('Alerta marcada como resuelta', 'ok');

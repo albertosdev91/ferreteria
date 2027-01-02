@@ -608,11 +608,13 @@
         '<button type="button" class="btn btn-borde" id="dLibre" title="Producto que no está en el catálogo">' + ic('libre') + '<span>No registrado</span></button></div>' +
         '<div id="dRes"></div></div>' +
         '<div class="dv-lineas" id="dLineas"></div>' +
-        '<div class="dv-pie"><details class="dv-notas"' + (base && (txt(base.comentario) || txt(base.observacion)) ? ' open' : '') + '><summary>Comentario, observación y opciones del PDF</summary>' +
-        campo('dCom', 'Comentario (sale en el PDF)', base ? txt(base.comentario) : '', { area: true, attrs: ' maxlength="500"', ph: 'Ej. Precios incluyen entrega en obra.' }) +
-        campo('dObs', 'Observación interna (NO sale en el PDF)', base ? txt(base.observacion) : '', { area: true, attrs: ' maxlength="500"', ph: 'Solo la ve el personal.' }) +
-        '<label class="check chico"><input type="checkbox" id="dImg"' + (prefImagenes() ? ' checked' : '') + '><span>Incluir las imágenes de los productos en el PDF</span></label>' +
-        '</details>' +
+        // Fase 12.5.15: el comentario (con las opciones del PDF) y la observación van separados y abiertos
+        '<div class="dv-pie"><div class="dv-dosnotas"><details class="dv-notas" open><summary>Comentario · <b class="dv-sale">SALE</b> en el PDF</summary>' +
+        '<textarea class="entrada" id="dCom" rows="2" maxlength="500" aria-label="Comentario: SALE en el PDF" placeholder="Ej. Precios incluyen entrega en obra.">' + esc(base ? txt(base.comentario) : '') + '</textarea>' +
+        '<details class="dv-opcpdf"><summary>Opciones del PDF</summary>' +
+        '<label class="check chico"><input type="checkbox" id="dImg"' + (prefImagenes() ? ' checked' : '') + '><span>Incluir las imágenes de los productos en el PDF</span></label></details></details>' +
+        '<details class="dv-notas" open><summary>Observación interna · <b class="dv-nosale">NO SALE</b> en el PDF</summary>' +
+        '<textarea class="entrada" id="dObs" rows="2" maxlength="500" aria-label="Observación interna: NO SALE en el PDF" placeholder="Solo la ve el personal.">' + esc(base ? txt(base.observacion) : '') + '</textarea></details></div>' +
         '<div class="dv-totales"><div class="fila"><span>Subtotal <small class="suave" id="tItems"></small></span><b id="tSub"></b></div>' +
         '<div class="fila"><span>Descuento</span><span class="dv-desc"><input class="entrada" id="dDesc" inputmode="decimal" placeholder="0" value="' +
         esc(descIni) + '">' + lista('dDescTipo', [['BS', 'Bs'], ['PCT', '%']], descTipoIni) + '</span></div>' +
@@ -692,7 +694,6 @@
       iNit.value = pr.nit || '';
       $('#dCom', f).value = pr.com || '';
       $('#dObs', f).value = pr.obs || '';
-      if (pr.com || pr.obs) $('.dv-notas', f).open = true;
       if (pr.dias != null && $('#dDias', f)) $('#dDias', f).value = pr.dias;
       infoCli();
     }
@@ -1291,7 +1292,9 @@
           '<div id="cbCredito" class="oculto">' + (soloContado(op.cliente) ? '<div class="msg msg-aviso"><b>Este cliente solo paga al contado.</b> ' +
             (esAdmin() ? 'Usted es administrador: puede darle crédito en esta venta.' : 'Al guardar a crédito se pedirá la autorización de un administrador.') + '</div>' : '') +
           (vencida ? '<div class="msg msg-error">⚠ <b>El cliente tiene deuda vencida: ' + bs(vencida.monto) + '</b> (hace ' + vencida.dias + ' día(s)). Se puede vender igual.</div>' : '') + '<div class="form-2">' + campo('cbVence', 'Vence el', sumarDias(hoy(), diasCred), { tipo: 'date', ayuda: 'Plazo: ' + diasCred + ' día(s).' }) + '</div><div id="cbLimite"></div></div>' +
-          '<h3 class="sub-titulo" id="cbTit">Pagos</h3><div id="cbPagos"></div>' +
+          '<h3 class="sub-titulo" id="cbTit">Pagos</h3>' +
+          '<div class="cb-modo" id="cbModo"><button type="button" class="btn btn-borde" data-modo="1">Un solo método</button>' +
+          '<button type="button" class="btn btn-borde" data-modo="2">Dos métodos <small>(ej. Efectivo + QR)</small></button></div><div id="cbPagos"></div>' +
           '<button type="button" class="btn btn-chico btn-borde" id="cbMas">' + ic('mas') + '<span>Otro método (pago mixto)</span></button>' +
           '<div class="form-2 cb-recibido" id="cbRecCampo">' + campoNum('cbRecibido', 'Efectivo recibido (para calcular el cambio)', '', { idAyuda: 'cbCambio', ayuda: '&nbsp;' }) + '</div>' +
           '<div id="cbResumen"></div>' + campoComprobante('cbComp') +
@@ -1303,7 +1306,11 @@
       const suma = () => red(pagos.reduce((s, p) => s + n0(p.monto), 0), 2);
       const pintarPagos = () => {
         $('#cbTit', f).textContent = tipo === 'CREDITO' ? 'Pago inicial (opcional)' : 'Pagos';
-        $('#cbMas', f).lastChild.textContent = tipo === 'CREDITO' && !pagos.length ? 'Agregar pago inicial' : 'Otro método (pago mixto)';
+        $('#cbMas', f).lastChild.textContent = tipo === 'CREDITO' && !pagos.length ? 'Agregar pago inicial' : tipo === 'CREDITO' ? 'Otro método (pago mixto)' : 'Agregar otro método más';
+        // Fase 12.5.15: uno o dos métodos, a la vista
+        $('#cbModo', f).classList.toggle('oculto', tipo === 'CREDITO');
+        $('#cbMas', f).classList.toggle('oculto', tipo === 'CONTADO' && pagos.length < 2);
+        $$('#cbModo [data-modo]', f).forEach(b => { const si = (b.dataset.modo === '2') === (pagos.length > 1); b.classList.toggle('btn-azul', si); b.classList.toggle('btn-borde', !si); b.setAttribute('aria-pressed', si); });
         $('#cbPagos', f).innerHTML = pagos.map((p, i) => '<div class="cb-pago" data-i="' + i + '">' + lista('', metodos, p.metodo, ' data-k="metodo" aria-label="Método"') +
           '<input class="entrada num-in" data-k="monto" inputmode="decimal" placeholder="Bs" value="' + esc(fmtNum(p.monto)) + '" aria-label="Monto">' +
           '<input class="entrada cb-ref" data-k="ref" maxlength="60" placeholder="Referencia (opcional)" value="' + esc(p.ref) + '">' +
@@ -1350,14 +1357,34 @@
         const fila = ev.target.closest('.cb-pago');
         if (fila && ev.target.dataset.k) {
           const p = pagos[Number(fila.dataset.i)];
-          if (ev.target.dataset.k === 'monto') p.monto = ev.target.value; else if (ev.target.dataset.k === 'ref') p.ref = ev.target.value;
+          if (ev.target.dataset.k === 'monto') {
+            p.monto = ev.target.value;
+            if (tipo === 'CONTADO' && pagos.length === 2) {   // Fase 12.5.15: el otro método se calcula solo
+              const k = 1 - Number(fila.dataset.i), v = num(p.monto);
+              pagos[k].monto = v > 0 && v < op.total - 0.005 ? red(op.total - v, 2) : '';
+              $('.cb-pago[data-i="' + k + '"] [data-k="monto"]', f).value = fmtNum(pagos[k].monto);
+            }
+          } else if (ev.target.dataset.k === 'ref') p.ref = ev.target.value;
         }
         resumen();
       });
       f.addEventListener('click', ev => {
+        const mo = ev.target.closest('[data-modo]');   // Fase 12.5.15
+        if (mo) {
+          if (mo.dataset.modo === '1') { if (pagos.length !== 1) pagos = [{ metodo: pagos.length ? pagos[0].metodo : 'EFECTIVO', monto: op.total, ref: pagos.length ? pagos[0].ref : '' }]; pintarPagos(); return; }
+          if (pagos.length < 2) {
+            const m1 = pagos.length ? pagos[0].metodo : 'EFECTIVO';
+            const m2 = m1 !== 'QR' && metodos.some(x => x[0] === 'QR') ? 'QR' : (metodos.find(x => x[0] !== m1) || metodos[0])[0];
+            pagos = [{ metodo: m1, monto: '', ref: pagos.length ? pagos[0].ref : '' }, { metodo: m2, monto: '', ref: '' }];
+          }
+          pintarPagos();
+          $('#cbPagos [data-k="monto"]', f).focus();
+          return;
+        }
         const q = ev.target.closest('[data-quitar-pago]');
         if (!q) return;
         pagos.splice(Number(q.dataset.quitarPago), 1);
+        if (tipo === 'CONTADO' && pagos.length === 1) pagos[0].monto = op.total;
         pintarPagos();
       });
       $('#cbMas', f).onclick = () => {
@@ -1513,8 +1540,8 @@
         (n0(x.factor) > 1 ? '<span class="sub">= ' + fmt(x.cantidad_unidades) + ' ' + esc(x.unidad || '') + '</span>' : '') + '</td>' +
         '<td class="num">' + bs(x.precio_unitario) + (window.F122 ? F122.cuHtml(x) : '') + '</td><td class="num">' + (n0(x.precio_extra) ? bs(x.precio_extra) : '—') + '</td><td class="num"><b>' + bs(x.subtotal) + '</b></td></tr>').join('') +
       '</tbody></table></div>' +
-      (doc.comentario ? '<p class="nota" style="margin-top:10px"><b>Comentario (sale en el PDF):</b> ' + esc(doc.comentario) + '</p>' : '') +
-      (doc.observacion ? '<p class="nota"><b>Observación interna:</b> ' + esc(doc.observacion) + '</p>' : '') +
+      (doc.comentario ? '<p class="nota" style="margin-top:10px"><b>Comentario (<span class="dv-sale">SALE</span> en el PDF):</b> ' + esc(doc.comentario) + '</p>' : '') +
+      (doc.observacion ? '<p class="nota"><b>Observación interna (<span class="dv-nosale">NO SALE</span> en el PDF):</b> ' + esc(doc.observacion) + '</p>' : '') +
       (!esCot && d.pagos.length ? '<h3 class="sub-titulo">Pagos al vender</h3><div class="tabla-env"><table class="tabla compacta"><tbody>' +
         d.pagos.map(p => '<tr><td>' + esc(nombreMetodo(d.metodos, p.metodo_pago)) + (p.referencia ? '<span class="sub">' + esc(p.referencia) + '</span>' : '') + '</td><td class="num">' + bs(p.monto) + '</td></tr>').join('') +
         '</tbody></table></div>' : '') +

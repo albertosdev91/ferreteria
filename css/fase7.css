@@ -335,3 +335,19 @@ body.f7-rol-editor [data-acc="categorias"], body.f7-rol-editor [data-acc="marcas
 body.f7-rol-editor [data-nueva="MARCAS"], body.f7-rol-editor [data-nueva="CATEGORIAS"], body.f7-rol-editor [data-exportar],
 body.f7-rol-editor [data-acc="excel"] { display: none !important; }
 .ed-nota-marca { margin: -6px 0 8px; font-size: 12.5px; }
+
+/* ---------- Fase 12.5.15: comentario / observación separados y cobro con dos métodos ---------- */
+.dv-dosnotas { display: grid; gap: 10px; min-width: 0; }
+.dv-notas textarea.entrada { width: 100%; min-height: 62px; }
+.dv-sale { color: #c62828; font-weight: 800; }
+.dv-nosale { color: #1565c0; font-weight: 800; }
+.dv-opcpdf { margin-top: 6px; }
+.dv-opcpdf summary { font-size: 14px; }
+.cb-modo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.cb-modo .btn { min-height: 54px; padding: 6px 8px; flex-direction: column; gap: 2px; justify-content: center; white-space: normal; line-height: 1.2; }
+.cb-modo small { font-weight: 400; font-size: 12px; }
+.compras-sin { margin-bottom: 14px; border: 1px solid var(--naranja); border-radius: 12px; padding: 10px 14px; background: #fff8ee; }
+.compras-sin h3 { margin: 0 0 4px; }
+.modal.extra-ancho .form-2 > * { min-width: 0; }   /* en el celular, la ventana de compra ya no se sale de la pantalla */
+.compras-sin .cs-fila { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 8px 12px; margin-top: 6px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
+.compras-sin .sub { display: block; color: var(--suave); font-size: 13px; }

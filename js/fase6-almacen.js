@@ -269,7 +269,7 @@
         (todos.length > lista2.length ? '<button type="button" class="btn btn-chico btn-borde" data-bp-mas="1">Mostrar ' + Math.min(PASO, todos.length - lista2.length) + ' más</button>' +
           '<button type="button" class="btn btn-chico btn-borde" data-bp-mas="todos">Mostrar todos (' + todos.length + ')</button>' : '') +
         '<button type="button" class="btn btn-chico btn-borde" data-bp-limpiar="1">Cerrar búsqueda</button></div>'
-        : '<p class="nota" style="margin:6px 0 0">Ningún producto coincide.</p>';
+        : '<p class="nota" style="margin:6px 0 0">Ningún producto coincide.' + (op.alCrear ? ' <button type="button" class="btn btn-chico btn-azul" data-bp-crear>Crear producto nuevo</button>' : '') + '</p>';
     };
     let espera = null;
     i.oninput = () => { limite = PASO; agregados.clear(); clearTimeout(espera); espera = setTimeout(pintar, 60); };
@@ -288,6 +288,7 @@
       const m = ev.target.closest('[data-bp-mas]');
       if (m) { limite = m.dataset.bpMas === 'todos' ? 100000 : limite + PASO; const t = $('.bp-tarjetas', sug); const y = t ? t.scrollTop : 0; await pintar(); const t2 = $('.bp-tarjetas', sug); if (t2) t2.scrollTop = y; return; }
       if (ev.target.closest('[data-bp-limpiar]')) { limpiar(); return; }
+      if (ev.target.closest('[data-bp-crear]')) { op.alCrear(txt(i.value)); return; }   // Fase 12.5.15
       const b = ev.target.closest('[data-agregar]');
       if (!b) return;
       const c = await Catalogo.cargar();
@@ -301,7 +302,7 @@
       if (em) em.textContent = '✓';
       App.aviso('Agregado: ' + p.nombre, 'ok', 2);
     });
-    return { foco: () => i.focus(), reiniciar: () => { sucCache = null; } };
+    return { foco: () => i.focus(), limpiar: () => { sucCache = null; limpiar(); }, reiniciar: () => { sucCache = null; } };
   }
 
   /** Opciones de presentación de un producto: [[UNIDAD, 'Unidad'], [CAJA, 'Caja de 100']] */
@@ -796,7 +797,7 @@
    */
   async function registrosCompra(op) {
     const suc = op.suc;
-    const id = U.uuid();
+    const id = op.borradorId || U.uuid();   // Fase 12.5.15: la compra terminada usa el id del borrador (terminarla dos veces no duplica el stock)
     const numero = await Datos.numero('CMP', suc.id);
     const total = red(op.calc.subtotal + (op.enDeuda ? op.calc.gasto : 0), 2);
     const ahora = U.ahoraISO();
@@ -804,19 +805,19 @@
     cuerpo.push({ tabla: 'COMPRAS', fila: { id: id, numero: numero, empresa_id: suc.empresa_id, sucursal_id: suc.id, proveedor_id: op.proveedor ? op.proveedor.id : '',
       fecha: op.fecha, nro_doc_proveedor: op.nroDoc || '', tipo_pago: op.tipoPago, fecha_vencimiento: op.tipoPago === 'CREDITO' ? op.vence : '',
       subtotal: op.calc.subtotal, gasto_transporte: op.calc.gasto, metodo_prorrateo: op.calc.metodo, total: total,
-      observacion: op.observacion || '', estado: 'ACTIVO' } });
+      observacion: op.observacion || '', estado: 'ACTIVO', responsable: op.responsable || '' } });
     const psSuc = new Map((await Datos.listar('PRODUCTOS_SUCURSAL', x => mismo(x.sucursal_id, suc.id))).map(x => [String(x.producto_id), x]));
     const pp = op.proveedor ? new Map((await Datos.listar('PROVEEDOR_PRODUCTOS', x => mismo(x.proveedor_id, op.proveedor.id))).map(x => [String(x.producto_id), x])) : new Map();
     const vistos = new Set();
     const obs = (op.origen === 'IMPORTACION' ? 'Importación · ' : '') + (op.proveedor ? op.proveedor.razon_social : 'Compra sin proveedor');
     const nombreMixta = id2 => ((op.calc.mixtas || []).find(m => m.id === id2) || {}).nombre || '';
-    op.calc.lineas.forEach(x => {
+    op.calc.lineas.forEach((x, iL) => {
       if (!(x.unidades > 0)) return;
-      const detId = U.uuid();
+      const detId = op.borradorId ? id + '-d' + iL : U.uuid();
       cuerpo.push({ tabla: 'COMPRAS_DETALLE', fila: { id: detId, compra_id: id, producto_id: x.p.id, presentacion: x.presentacion, cantidad: x.cant,
         factor: x.fac, cantidad_unidades: x.unidades, costo_presentacion: x.costoPres, subtotal: x.subtotal, cajas_equivalentes: x.cajas,
         volumen_m3: x.vol, transporte_asignado: x.transporte, costo_final_unidad: x.costoFinal } });
-      cuerpo.push({ tabla: 'MOVIMIENTOS', fila: { id: U.uuid(), fecha: ahora, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: x.p.id,
+      cuerpo.push({ tabla: 'MOVIMIENTOS', fila: { id: op.borradorId ? id + '-m' + iL : U.uuid(), fecha: ahora, empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: x.p.id,
         tipo: 'COMPRA', cantidad: x.unidades, costo_unitario: x.costoFinal > 0 ? x.costoFinal : '', precio_unitario: '', documento_tipo: 'COMPRA',
         documento_id: id, documento_numero: numero, detalle_id: detId, anula_movimiento_id: '',
         observacion: obs + (x.mixta ? ' · ' + nombreMixta(x.mixta) : '') } });
@@ -854,7 +855,7 @@
   // ============================================================
   //  PANTALLA: COMPRAS / INGRESOS
   // ============================================================
-  const fCmp = { empresaId: '', sucursalId: '', proveedor: '', estado: 'ACTIVO', pago: '', buscar: '', desde: '', hasta: '', limite: 50 };
+  const fCmp = { empresaId: '', sucursalId: '', proveedor: '', responsable: '', estado: 'ACTIVO', pago: '', buscar: '', desde: '', hasta: '', limite: 50 };
 
   App.pantalla('compras', {
     refrescar: true,
@@ -870,6 +871,11 @@
       const nomProv = id => (provs.find(p => mismo(p.id, id)) || {}).razon_social || '';
       const pagado = await pagosPorCompra();
       const pend = await pendientesDe('COMPRAS');
+      // Fase 12.5.15: compras guardadas sin terminar (pestaña aparte: no cuentan en stock, deudas ni reportes)
+      const sinTerminar = (await Datos.listar('COMPRAS_BORRADOR', x => ids.has(String(x.sucursal_id)) && x.estado === 'BORRADOR')).sort((x, y) => String(y.actualizado_en || y.creado_en).localeCompare(String(x.actualizado_en || x.creado_en)));
+      const pendB = await pendientesDe('COMPRAS_BORRADOR');
+      const nomUsuB = await nombresUsuarios();
+      const respUsados = compras.map(x => txt(x.responsable)).filter((v, i, l) => v && l.indexOf(v) === i).sort((x, y) => x.localeCompare(y, 'es'));
       const nomSuc = id => (a.sucursales.find(s => mismo(s.id, id)) || {}).nombre || '';
       // Texto de los productos de cada compra (para buscar por código o nombre de producto)
       const cat = await Catalogo.cargar();
@@ -898,19 +904,27 @@
         '<div class="campo corto"><label for="cmPeriodo">Periodo</label>' + lista('cmPeriodo', [['', 'Elegir…'], ['HOY', 'Hoy'], ['SEMANA', 'Últimos 7 días'], ['MES', 'Este mes'],
           ['MES_ANT', 'Mes pasado'], ['TODO', 'Todas las fechas']], '') + '</div>' +
         '<div class="campo corto"><label for="cmProv">Proveedor</label>' + lista('cmProv', [['', 'Todos']].concat(provs.map(p => [p.id, p.razon_social])), fCmp.proveedor) + '</div>' +
+        (respUsados.length ? '<div class="campo corto"><label for="cmResp">Responsable</label>' + lista('cmResp', [['', 'Todos']].concat(respUsados.map(v => [v, v])), fCmp.responsable) + '</div>' : '') +
         '<div class="campo corto"><label for="cmPago">Pago</label>' + lista('cmPago', [['', 'Todos'], ['CONTADO', 'Contado'], ['CREDITO', 'Crédito']], fCmp.pago) + '</div>' +
         '<div class="campo corto"><label for="cmEstado">Estado</label>' + lista('cmEstado', [['ACTIVO', 'Vigentes'], ['ANULADO', 'Anuladas'], ['TODOS', 'Todas']], fCmp.estado) + '</div>' +
         '<div class="campo corto"><label for="cmDesde">Desde</label><input class="entrada" type="date" id="cmDesde" value="' + esc(fCmp.desde) + '"></div>' +
         '<div class="campo corto"><label for="cmHasta">Hasta</label><input class="entrada" type="date" id="cmHasta" value="' + esc(fCmp.hasta) + '"></div></div>' +
+        (sinTerminar.length ? '<div class="compras-sin"><h3>Compras sin terminar (' + sinTerminar.length + ')</h3><p class="nota" style="margin:0 0 8px">Están guardadas, pero <b>todavía no aumentan el stock</b> ni cambian costos, pagos o deudas.</p>' +
+          '<div id="cmSin">' + sinTerminar.map(x => '<div class="cs-fila"><div><b>' + esc(nomProv(x.proveedor_id) || 'Sin proveedor') + '</b> · ' + bs(x.total) + etiquetaEnvio(pendB[x.id]) +
+            '<span class="sub">' + fechaCorta(x.fecha) + ' · ' + fmt(x.productos) + ' producto(s)' + (sucs.length > 1 ? ' · ' + esc(nomSuc(x.sucursal_id)) : '') + ' · guardó ' + esc(nomUsuB(x.creado_por)) +
+            (x.responsable ? ' · Responsable: ' + esc(x.responsable) : '') + '</span></div>' +
+            (editaBorrador(x) ? '<div class="acciones-fila"><button class="btn btn-chico btn-azul" data-acc="seguir" data-id="' + esc(x.id) + '">Continuar</button>' +
+              '<button class="btn btn-chico btn-borde" data-acc="descartar" data-id="' + esc(x.id) + '">Descartar</button></div>' : '<span class="nota">Solo quien la guardó o un administrador</span>') + '</div>').join('') +
+          '</div></div>' : '') +
         '<div id="cmLista"></div>';
 
       let vista = [];
       const pintar = () => {
         const b = norm(fCmp.buscar);
         vista = compras.filter(x => (fCmp.estado === 'TODOS' || (fCmp.estado === 'ANULADO') === anulado(x)) &&
-          (!fCmp.proveedor || mismo(x.proveedor_id, fCmp.proveedor)) && (!fCmp.pago || x.tipo_pago === fCmp.pago) &&
+          (!fCmp.proveedor || mismo(x.proveedor_id, fCmp.proveedor)) && (!fCmp.pago || x.tipo_pago === fCmp.pago) && (!fCmp.responsable || txt(x.responsable) === fCmp.responsable) &&
           (!fCmp.desde || String(x.fecha).slice(0, 10) >= fCmp.desde) && (!fCmp.hasta || String(x.fecha).slice(0, 10) <= fCmp.hasta) &&
-          (!b || b.split(/\s+/).every(w => norm([x.numero, x.nro_doc_proveedor, nomProv(x.proveedor_id), x.observacion, textoProd.get(String(x.id))].join(' ')).indexOf(w) >= 0)));
+          (!b || b.split(/\s+/).every(w => norm([x.numero, x.nro_doc_proveedor, nomProv(x.proveedor_id), x.responsable, x.observacion, textoProd.get(String(x.id))].join(' ')).indexOf(w) >= 0)));
         const cont = $('#cmLista', raiz);
         if (!compras.length) { cont.innerHTML = vacio('download', '<b>Todavía no hay compras.</b><br>Registre la mercadería que llega con <b>Nueva compra</b>.', '<button class="btn btn-principal" data-acc="nueva" style="margin-top:12px">' + icoX('mas') + 'Nueva compra</button>'); return; }
         if (!vista.length) { cont.innerHTML = vacio('search', 'Ninguna compra coincide.'); return; }
@@ -922,7 +936,7 @@
             const venc = x.tipo_pago === 'CREDITO' && saldo > 0.005 && x.fecha_vencimiento && diasHasta(x.fecha_vencimiento) < 0;
             return '<tr class="clic' + (anulado(x) ? ' inactivo' : '') + '" data-acc="ver" data-id="' + esc(x.id) + '"><td><b class="mono">' + esc(x.numero) + '</b>' + etiquetaEnvio(pend[x.id]) +
               (x.nro_doc_proveedor ? '<span class="sub">Factura ' + esc(x.nro_doc_proveedor) + '</span>' : '') + '</td>' +
-              '<td>' + fechaCorta(x.fecha) + '</td><td>' + esc(nomProv(x.proveedor_id) || '—') + '</td>' + (sucs.length > 1 ? '<td>' + esc(nomSuc(x.sucursal_id)) + '</td>' : '') +
+              '<td>' + fechaCorta(x.fecha) + '</td><td>' + esc(nomProv(x.proveedor_id) || '—') + (x.responsable ? '<span class="sub">Responsable: ' + esc(x.responsable) + '</span>' : '') + '</td>' + (sucs.length > 1 ? '<td>' + esc(nomSuc(x.sucursal_id)) + '</td>' : '') +
               '<td>' + (x.tipo_pago === 'CREDITO' ? '<span class="etiqueta amarilla">Crédito</span>' + (x.fecha_vencimiento ? '<span class="sub' + (venc ? ' txt-rojo' : '') + '">Vence ' + fechaCorta(x.fecha_vencimiento) + '</span>' : '') : 'Contado') + '</td>' +
               '<td class="num">' + bs(x.subtotal) + '</td><td class="num">' + (n0(x.gasto_transporte) ? bs(x.gasto_transporte) + '<span class="sub">' + (NOMBRE_METODO[x.metodo_prorrateo] || 'por cajas') + '</span>' : '—') + '</td>' +
               '<td class="num">' + (x.tipo_pago === 'CREDITO' && !anulado(x) ? (saldo > 0.005 ? '<b class="' + (venc ? 'txt-rojo' : 'txt-amarillo') + '">' + bs(saldo) + '</b>' : '<span class="etiqueta verde">Pagada</span>') : '—') + '</td>' +
@@ -934,7 +948,9 @@
       pintar();
       const iB = $('#cmBuscar', raiz);
       iB.oninput = () => { fCmp.buscar = iB.value; fCmp.limite = 50; pintar(); };
-      [['cmProv', 'proveedor'], ['cmPago', 'pago'], ['cmEstado', 'estado'], ['cmDesde', 'desde'], ['cmHasta', 'hasta']].forEach(([id, k]) => {
+      if (!respUsados.some(v => v === fCmp.responsable)) { if (fCmp.responsable) { fCmp.responsable = ''; pintar(); } }
+      [['cmProv', 'proveedor'], ['cmResp', 'responsable'], ['cmPago', 'pago'], ['cmEstado', 'estado'], ['cmDesde', 'desde'], ['cmHasta', 'hasta']].forEach(([id, k]) => {
+        if (!$('#' + id, raiz)) return;
         $('#' + id, raiz).onchange = e => { fCmp[k] = e.target.value; fCmp.limite = 50; pintar(); };
       });
       $('#cmPeriodo', raiz).onchange = e => {
@@ -953,6 +969,14 @@
         if (!b) return;
         switch (b.dataset.acc) {
           case 'nueva': return formCompra({ sucursalId: fCmp.sucursalId });
+          case 'seguir': { const x = await Datos.obtener('COMPRAS_BORRADOR', b.dataset.id); return x ? formCompra({ borrador: x }) : null; }
+          case 'descartar': {
+            const x = sinTerminar.find(y => mismo(y.id, b.dataset.id));
+            if (!x || !(await App.confirmar('Descartar compra sin terminar', 'Se quita de la lista la compra' + (nomProv(x.proveedor_id) ? ' de ' + nomProv(x.proveedor_id) : '') + ' con ' + fmt(x.productos) + ' producto(s). No cambia el stock, porque nunca se terminó.', 'Descartar', 'btn-peligro'))) return;
+            await Datos.guardar('COMPRAS_BORRADOR', { id: x.id, estado: 'DESCARTADA' });
+            App.aviso('Compra sin terminar descartada', 'ok');
+            return App.refrescarContexto();
+          }
           case 'ver': { const x = compras.find(y => mismo(y.id, b.dataset.id)); return x ? verCompra(x) : null; }
           case 'mas': fCmp.limite += 100; return pintar();
           case 'exportar': return exportarCompras(vista, nomProv, nomSuc, pagado);
@@ -966,12 +990,21 @@
     }
   });
 
-  /** Formulario de compra. op: { sucursalId, productos: [p] } */
+  /** Fase 12.5.15: quién cambia o termina una compra guardada: quien la creó y los administradores. */
+  const editaBorrador = x => editaPrecios() || mismo(x.creado_por, Sesion.actual.usuario_id);
+
+  /** Formulario de compra. op: { sucursalId, productos: [p], borrador: fila de COMPRAS_BORRADOR } */
   async function formCompra(op) {
     op = op || {};
     const a = await alcance();
     if (!a.sucursales.length) { App.aviso('No tiene sucursales donde registrar compras.', 'error'); return; }
-    let suc = a.sucursales.find(s => mismo(s.id, op.sucursalId)) ||
+    let borr = op.borrador || null, dat = null;
+    if (borr) {
+      if (borr.estado !== 'BORRADOR') { App.aviso('Esa compra ya fue terminada o descartada.', 'info'); return; }
+      try { dat = JSON.parse(borr.datos); } catch (e) { App.aviso('No se pudo leer la compra guardada. Sincronice e intente de nuevo.', 'error'); return; }
+      if (!a.sucursales.some(s => mismo(s.id, borr.sucursal_id))) { App.aviso('No tiene acceso a la sucursal de esa compra.', 'error'); return; }
+    }
+    let suc = a.sucursales.find(s => mismo(s.id, borr ? borr.sucursal_id : op.sucursalId)) ||
       (App.contexto.sucursal && a.sucursales.find(s => mismo(s.id, App.contexto.sucursal.id))) || a.sucursales[0];
     const diasCredito = parseInt(await Datos.config('dias_credito_compra', '30'), 10) || 30;
     const est = { lineas: [], mixtas: [], nMixta: 0, stock: new Map(), ps: new Map(), pp: new Map(), provs: [] };
@@ -984,8 +1017,20 @@
     const nombreSuc = s => (esAG() && a.empresas.length > 1 ? ((a.empresas.find(e => mismo(e.id, s.empresa_id)) || {}).nombre || '') + ' · ' : '') + s.nombre;
     const opcProv = () => [['', '— Sin proveedor —']].concat(est.provs.map(p => [p.id, p.razon_social]));
 
+    // Fase 12.5.15: responsable de la compra: usuarios de la empresa, nombres usados antes u otro escrito a mano
+    const OTRO = '__OTRO__';
+    const opcResp = async () => {
+      const us = (await Datos.listar('USUARIOS', u => u.estado !== 'INACTIVO' && (mismo(u.empresa_id, suc.empresa_id) || u.rol === AG))).map(u => txt(u.nombre));
+      const antes = (await Datos.listar('COMPRAS', x => mismo(x.empresa_id, suc.empresa_id) && txt(x.responsable))).map(x => txt(x.responsable));
+      const vistos = new Set();
+      const nombres = us.concat(antes).filter(v => v && !vistos.has(norm(v)) && vistos.add(norm(v))).sort((x, y) => x.localeCompare(y, 'es'));
+      return [['', '— Sin indicar —']].concat(nombres.map(v => [v, v]), [[OTRO, 'Otra persona (escribir el nombre)…']]);
+    };
+    let respOpc = await opcResp();
+    const tituloC = () => (borr ? 'Compra sin terminar · ' : 'Nueva compra / ingreso · ') + nombreSuc(suc);
+
     const f = modalAncho({
-      titulo: 'Nueva compra / ingreso · ' + nombreSuc(suc),
+      titulo: tituloC(),
       cerrable: false,
       html: '<div class="form-2">' +
         '<div class="seccion-form">Datos de la compra</div>' +
@@ -997,9 +1042,13 @@
         campoLista('cTipo', 'Pago', [['CONTADO', 'Contado (ya pagado)'], ['CREDITO', 'Crédito (queda como deuda)']], 'CONTADO',
           { ayuda: 'Crédito: la deuda queda en <b>Almacén → Cuentas por pagar</b>; ahí se registran los pagos.' }) +
         campo('cVence', 'Vence el', sumarDias(hoy(), diasCredito), { tipo: 'date', idCampo: 'cVenceCampo', ayuda: 'Fecha límite para pagar al proveedor.' }) +
-        campo('cObs', 'Observación', '', { clase: 'todo', attrs: ' maxlength="200"' }) +
+        '<div class="campo"><label for="cResp">Responsable de la compra</label>' + lista('cResp', respOpc, '') +
+        '<input class="entrada oculto" id="cRespOtro" maxlength="60" autocomplete="off" placeholder="Escriba el nombre" aria-label="Nombre del responsable" style="margin-top:6px"></div>' +
+        campo('cObs', 'Observación', '', { attrs: ' maxlength="200"' }) +
         '<div class="seccion-form">Productos</div>' +
         '<div class="todo" id="cBuscador"></div>' +
+        (Catalogo.puedeCrear() ? '<div class="todo mixtas-barra"><button type="button" class="btn btn-chico btn-azul" id="cCrearProd">' + icoX('mas') + 'Crear producto nuevo</button>' +
+          '<span class="ayuda">Si el producto no está en el catálogo general, créelo aquí. La compra no se cierra.</span></div>' : '') +
         '<div class="todo" id="cLineas"></div>' +
         '<div class="todo mixtas-barra"><button type="button" class="btn btn-chico btn-borde" id="cMixta">' + icoX('paquete') + 'Caja mixta</button>' +
         '<span class="ayuda">Si en una misma caja llegaron varios productos, márquelos aquí para repartir esa caja entre ellos.</span><div id="cMixtas"></div></div>' +
@@ -1010,8 +1059,9 @@
         '<small>Marque si el flete viene en la misma factura: se suma a lo que se paga al proveedor.</small></span></label></div>' +
         '<div class="todo" id="cTotales"></div>' +
         '</div><div class="f-msg"></div>',
-      botones: [{ t: 'Cancelar', accion: async () => !est.lineas.length || await App.confirmar('Salir sin guardar', 'Se perderán los productos cargados en esta compra.', 'Salir', 'btn-peligro') },
-        { t: 'Guardar compra', clase: 'btn-principal', accion: m => guardar(m) }]
+      botones: [{ t: 'Cancelar', accion: async () => !est.lineas.length || await App.confirmar('Salir sin guardar', (borr ? 'Se perderá lo que cambió desde la última vez que la guardó.' : 'Se perderán los productos cargados en esta compra.'), 'Salir', 'btn-peligro') },
+        { t: 'Guardar sin terminar', clase: 'btn-azul', accion: m => guardarBorrador(m) },
+        { t: 'Terminar compra', clase: 'btn-principal', accion: m => guardar(m) }]
     });
     $('.modal', f).classList.add('extra-ancho');
 
@@ -1117,7 +1167,19 @@
       const fila = $('tr[data-i="' + (ya ? est.lineas.indexOf(ya) : 0) + '"] [data-campo="cantidad"]', f);
       if (fila && !ya) { fila.focus(); fila.select(); }
     };
-    const bus = buscadorProductos($('#cBuscador', f), { sucursalId: () => suc.id, alElegir: elegir, etiqueta: 'Agregar producto' });
+    // Fase 12.5.15: crear el producto sin salir de la compra (lo que se buscó queda escrito)
+    const crearProducto = q => {
+      q = txt(q);
+      const esCod = /^[0-9]{6,}$/.test(q);
+      return Catalogo.crear({ sucursal: suc, codigoBarras: esCod ? q : '', nombre: esCod ? '' : q, alCrear: async p => {
+        if (!p) return;
+        await cargarSucursal();
+        bus.limpiar();
+        elegir(p);
+      } });
+    };
+    const bus = buscadorProductos($('#cBuscador', f), { sucursalId: () => suc.id, alElegir: elegir, etiqueta: 'Agregar producto', alCrear: Catalogo.puedeCrear() ? crearProducto : null });
+    if ($('#cCrearProd', f)) $('#cCrearProd', f).onclick = () => crearProducto($('#cBuscador input', f).value);
 
     // Caja mixta: varios productos que vinieron en la(s) misma(s) caja(s)
     const formMixta = m => {
@@ -1231,9 +1293,9 @@
       const nueva = a.sucursales.find(s => mismo(s.id, e.target.value));
       const cambiaEmpresa = !mismo(nueva.empresa_id, suc.empresa_id);
       suc = nueva;
-      $('header h2', f).textContent = 'Nueva compra / ingreso · ' + nombreSuc(suc);
+      $('header h2', f).textContent = tituloC();
       await cargarSucursal();
-      if (cambiaEmpresa) { $('#cProv', f).innerHTML = opcProv().map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join(''); await cargarProveedorProductos(); }
+      if (cambiaEmpresa) { const rAntes = responsable(); respOpc = await opcResp(); ponerResponsable(rAntes); $('#cProv', f).innerHTML = opcProv().map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join(''); await cargarProveedorProductos(); }
       pintarLineas();
     };
     $('#cProv', f).onchange = async () => {
@@ -1260,12 +1322,71 @@
       $('#cProv', f).value = id;
       $('#cProv', f).dispatchEvent(new Event('change'));
     };
+    // Fase 12.5.15: responsable
+    const responsable = () => $('#cResp', f).value === OTRO ? txt($('#cRespOtro', f).value) : $('#cResp', f).value;
+    const ponerResponsable = v => {
+      v = txt(v);
+      if (v && !respOpc.some(o => o[0] === v)) respOpc.splice(1, 0, [v, v]);
+      $('#cResp', f).innerHTML = respOpc.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
+      $('#cResp', f).value = v;
+      $('#cRespOtro', f).classList.add('oculto');
+    };
+    $('#cResp', f).onchange = () => {
+      const otro = $('#cResp', f).value === OTRO;
+      $('#cRespOtro', f).classList.toggle('oculto', !otro);
+      if (otro) $('#cRespOtro', f).focus();
+    };
+    // Fase 12.5.15: continuar una compra guardada
+    if (dat) {
+      const v = (id, x) => { $('#' + id, f).value = x == null ? '' : x; };
+      v('cProv', est.provs.some(p => mismo(p.id, dat.prov)) ? dat.prov : ''); v('cFecha', dat.fecha); v('cDoc', dat.doc); v('cTipo', dat.tipo || 'CONTADO'); v('cVence', dat.vence); v('cObs', dat.obs);
+      v('cMetodo', dat.metodo || 'NINGUNO'); v('cMonto', dat.monto); $('#cEnDeuda', f).checked = !!dat.enDeuda;
+      ponerResponsable(dat.resp);
+      await cargarProveedorProductos();
+      const cat = await Catalogo.cargar();
+      let faltan = 0;
+      est.mixtas = dat.mixtas || []; est.nMixta = dat.nMixta || est.mixtas.length;
+      (dat.lineas || []).forEach(l => {
+        const p = cat.porId.get(String(l[0]));
+        if (!p) { faltan++; return; }
+        est.lineas.push({ p: p, presentacion: opcionesPres(p).some(o => o[0] === l[1]) ? l[1] : 'UNIDAD', cantidad: l[2], costoPor: l[3], costoIn: l[4], cajas: '', mixta: l[5] || '', auto: !!l[6] });
+      });
+      if (faltan) App.aviso(faltan + ' producto(s) de esta compra todavía no están en este equipo. Sincronice antes de continuar.', 'error', 9);
+    }
     ponerVence();
     for (const p of (op.productos || [])) elegir(p, 'UNIDAD');
     pintarLineas();
 
+    /** ¿Otro equipo u otra persona ya terminó o descartó esta compra? */
+    async function yaCerrada() {
+      const x = borr && await Datos.obtener('COMPRAS_BORRADOR', borr.id);
+      return !!x && x.estado !== 'BORRADOR';
+    }
+    /** Fase 12.5.15: guarda la compra sin tocar stock, costos, pagos ni deudas. */
+    async function guardarBorrador(m) {
+      try {
+        if (!est.lineas.length) return mensaje(m, 'Agregue al menos un producto.');
+        if ($('#cResp', m).value === OTRO && !responsable()) return mensaje(m, 'Escriba el nombre del responsable de la compra.');
+        if (await yaCerrada()) return mensaje(m, 'Esta compra ya fue terminada o descartada en otro equipo.');
+        const calc = recalcular();
+        const val = id => $('#' + id, m).value;
+        const datos = JSON.stringify({ prov: val('cProv'), fecha: val('cFecha'), doc: txt(val('cDoc')), tipo: val('cTipo'), vence: val('cVence'), obs: txt(val('cObs')), resp: responsable(),
+          metodo: val('cMetodo'), monto: val('cMonto'), enDeuda: $('#cEnDeuda', m).checked, mixtas: est.mixtas, nMixta: est.nMixta,
+          lineas: est.lineas.map(l => [l.p.id, l.presentacion, l.cantidad, l.costoPor, l.costoIn, l.mixta || '', l.auto ? 1 : 0]) });
+        if (datos.length > 45000) return mensaje(m, 'Son demasiados productos para guardar sin terminar (máximo unos 500). Termine la compra o divídala en dos.');
+        const fila = { id: borr ? borr.id : U.uuid(), empresa_id: suc.empresa_id, sucursal_id: suc.id, proveedor_id: val('cProv'), fecha: val('cFecha') ? fechaISO(val('cFecha')) : '',
+          responsable: responsable(), productos: est.lineas.length, total: red(n0(calc.total), 2), observacion: txt(val('cObs')), datos: datos, estado: 'BORRADOR', compra_numero: '' };
+        await Datos.guardar('COMPRAS_BORRADOR', fila);
+        App.aviso('Compra guardada sin terminar. El stock no cambió. Para seguir: Compras → Continuar.', 'ok', 7);
+        await App.refrescarContexto();
+        return true;
+      } catch (e) { console.error(e); return mensaje(m, e.message || String(e)); }
+    }
+
     async function guardar(m) {
       try {
+        if (await yaCerrada()) return mensaje(m, 'Esta compra ya fue terminada o descartada en otro equipo.');
+        if ($('#cResp', m).value === OTRO && !responsable()) return mensaje(m, 'Escriba el nombre del responsable de la compra.');
         const calc = recalcular();
         if (!calc.lineas.length) return mensaje(m, 'Agregue al menos un producto.');
         for (let i = 0; i < calc.lineas.length; i++) {
@@ -1288,20 +1409,21 @@
         if (tipoPago === 'CREDITO' && (!vence || vence < fechaD)) return mensaje(m, 'La fecha de vencimiento debe ser igual o posterior a la fecha de la compra.');
         const sinCosto = calc.lineas.filter(x => !(x.costoPres > 0));
         if (sinCosto.length && !(await App.confirmar('Productos sin costo', sinCosto.length + ' producto(s) no tienen costo (' + sinCosto.slice(0, 4).map(x => x.p.codigo).join(', ') +
-          (sinCosto.length > 4 ? '…' : '') + '). Su precio de adquisición no cambiará. ¿Guardar igual?', 'Guardar'))) return false;
+          (sinCosto.length > 4 ? '…' : '') + '). Su precio de adquisición no cambiará. ¿Terminar igual?', 'Terminar'))) return false;
         const enDeuda = calc.gasto > 0 && $('#cEnDeuda', m).checked;
         const unidades = calc.lineas.reduce((s, x) => s + x.unidades, 0);
         const nuevosEnSuc = calc.lineas.filter(x => { const ps = est.ps.get(String(x.p.id)); return !ps || ps.estado === 'INACTIVO'; })
           .map(x => x.p.codigo).filter((c, i, arr) => arr.indexOf(c) === i);
-        if (!(await App.confirmar('Guardar compra', (nuevosEnSuc.length ? 'Se asignarán a ' + suc.nombre + ' (no estaban): ' + nuevosEnSuc.slice(0, 8).join(', ') + (nuevosEnSuc.length > 8 ? '…' : '') + '. ' : '') +
+        if (!(await App.confirmar('Terminar compra', 'El stock aumentará ahora y la compra ya no se podrá editar. ' + (nuevosEnSuc.length ? 'Se asignarán a ' + suc.nombre + ' (no estaban): ' + nuevosEnSuc.slice(0, 8).join(', ') + (nuevosEnSuc.length > 8 ? '…' : '') + '. ' : '') +
           'Entran ' + fmt(unidades) + ' unidades de ' + calc.lineas.length + ' producto(s) a ' + suc.nombre +
           '. Mercadería ' + bs(calc.subtotal) + ' + transporte ' + bs(calc.gasto) + ' = ' + bs(calc.total) +
-          (tipoPago === 'CREDITO' ? '. Deuda con ' + prov.razon_social + ': ' + bs(red(calc.subtotal + (enDeuda ? calc.gasto : 0), 2)) : '') + '.', 'Guardar'))) return false;
+          (tipoPago === 'CREDITO' ? '. Deuda con ' + prov.razon_social + ': ' + bs(red(calc.subtotal + (enDeuda ? calc.gasto : 0), 2)) : '') + '.', 'Terminar'))) return false;
         const r = await registrosCompra({ suc: suc, proveedor: prov, fecha: fechaISO(fechaD), nroDoc: txt($('#cDoc', m).value), tipoPago: tipoPago,
-          vence: vence, observacion: txt($('#cObs', m).value), calc: calc, enDeuda: enDeuda, origen: 'MANUAL' });
+          vence: vence, observacion: txt($('#cObs', m).value), calc: calc, enDeuda: enDeuda, origen: 'MANUAL', responsable: responsable(), borradorId: borr ? borr.id : '' });
+        if (borr) r.regs.push({ tabla: 'COMPRAS_BORRADOR', fila: { id: borr.id, estado: 'TERMINADA', compra_numero: r.numero } });
         const cambios = cambiosPorCompra(calc, est.stock, est.ps, r.id, r.numero);
         await Datos.guardarVarios(r.regs);
-        App.aviso('Compra ' + r.numero + ' guardada.' + (tipoPago === 'CREDITO' ? ' La deuda está en Cuentas por pagar.' : ''), 'ok', 6);
+        App.aviso('Compra ' + r.numero + ' terminada. El stock ya aumentó.' + (tipoPago === 'CREDITO' ? ' La deuda está en Cuentas por pagar.' : ''), 'ok', 6);
         await App.refrescarContexto();
         if (cambios.length) {
           const emp = (a.empresas.find(e => mismo(e.id, suc.empresa_id)) || App.contexto.empresa || {}).nombre || '';
@@ -1338,6 +1460,7 @@
       '<div class="dato"><span>Sucursal</span><b>' + esc(suc.nombre || '') + '</b></div>' +
       '<div class="dato"><span>Proveedor</span><b>' + esc(prov ? prov.razon_social : '—') + '</b></div>' +
       (x.nro_doc_proveedor ? '<div class="dato"><span>Factura / nota</span><b>' + esc(x.nro_doc_proveedor) + '</b></div>' : '') +
+      (x.responsable ? '<div class="dato"><span>Responsable de la compra</span><b>' + esc(x.responsable) + '</b></div>' : '') +
       '<div class="dato"><span>Registró</span><b>' + esc(nomUsu(x.creado_por)) + '</b></div></div>' +
       '<div class="tarjeta"><div class="dato"><span>Mercadería</span><b>' + bs(x.subtotal) + '</b></div>' +
       '<div class="dato"><span>Transporte</span><b>' + (n0(x.gasto_transporte) ? bs(x.gasto_transporte) + ' (' + (NOMBRE_METODO[x.metodo_prorrateo] || 'por cajas') + ')' : '—') + '</b></div>' +
@@ -1394,10 +1517,10 @@
       nombre: 'Compras', titulo: 'Compras / ingresos', subtitulo: fechaCorta(hoy()) + ' · ' + vista.length + ' compra(s) (con los filtros de la pantalla)',
       columnas: [{ t: 'Número', w: 22 }, { t: 'Fecha', w: 11 }, { t: 'Sucursal', w: 16 }, { t: 'Proveedor', w: 26 }, { t: 'Factura / nota', w: 14 },
         { t: 'Pago', w: 9 }, { t: 'Vence', w: 11 }, { t: 'Mercadería', w: 13, tipo: 'bs' }, { t: 'Transporte', w: 12, tipo: 'bs' }, { t: 'Transporte cobrado', w: 16 },
-        { t: 'A pagar al proveedor', w: 14, tipo: 'bs' }, { t: 'Saldo', w: 12, tipo: 'bs' }, { t: 'Estado', w: 10 }, { t: 'Motivo anulación', w: 26 }],
+        { t: 'A pagar al proveedor', w: 14, tipo: 'bs' }, { t: 'Saldo', w: 12, tipo: 'bs' }, { t: 'Estado', w: 10 }, { t: 'Motivo anulación', w: 26 }, { t: 'Responsable', w: 22 }],
       filas: vista.map(x => [txt(x.numero), fechaCorta(x.fecha), nomSuc(x.sucursal_id), nomProv(x.proveedor_id), txt(x.nro_doc_proveedor), x.tipo_pago,
         x.fecha_vencimiento ? fechaCorta(x.fecha_vencimiento) : '', n0(x.subtotal), n0(x.gasto_transporte), x.metodo_prorrateo === 'NINGUNO' ? '' : (NOMBRE_METODO[x.metodo_prorrateo] || txt(x.metodo_prorrateo)),
-        n0(x.total), saldoDe(x, pagado) || '', anulado(x) ? 'ANULADA' : 'VIGENTE', txt(x.motivo_anulacion)]),
+        n0(x.total), saldoDe(x, pagado) || '', anulado(x) ? 'ANULADA' : 'VIGENTE', txt(x.motivo_anulacion), txt(x.responsable)]),
       totales: ['TOTAL', null, null, null, null, null, null, red(vista.filter(x => !anulado(x)).reduce((s, x) => s + n0(x.subtotal), 0), 2),
         red(vista.filter(x => !anulado(x)).reduce((s, x) => s + n0(x.gasto_transporte), 0), 2), null, null,
         red(vista.reduce((s, x) => s + Math.max(saldoDe(x, pagado), 0), 0), 2), null, null]

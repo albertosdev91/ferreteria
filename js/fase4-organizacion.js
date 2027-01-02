@@ -949,6 +949,10 @@
       // Fase 12.5.11: permiso para ver el precio de adquisición
       '<div class="campo todo" id="uCostoCampo"><label class="check"><input type="checkbox" id="uCosto"' + (yo ? ' disabled' : '') + '>' +
         '<span><b>Puede ver el precio de adquisición</b><small id="uCostoAyuda"></small></span></label></div>' +
+      // Fase 12.5.15: Almacén puede crear productos del catálogo general
+      '<div class="campo todo" id="uCreaCampo"><label class="check"><input type="checkbox" id="uCrea"' + (x.crea_producto === 'SI' ? ' checked' : '') + (yo ? ' disabled' : '') + '>' +
+        '<span><b>Puede crear productos nuevos</b><small>Dentro de «Nueva compra» verá el botón <b>Crear producto nuevo</b>. El producto queda en el catálogo general (de todas las empresas) ' +
+        'y los administradores reciben una alerta con sus datos. No puede modificar los productos que ya existen.</small></span></label></div>' +
       // Fase 7.11: horario de trabajo (fuera de horario puede trabajar, pero el administrador recibe una alerta)
       '<div class="campo todo" id="uHorCampo"><label>Horario de trabajo</label>' + htmlHorario(x.horario, yo) +
         '<span class="ayuda">Si usa la app fuera de este horario, puede seguir trabajando pero el administrador recibe una alerta. Sin marcar = sin horario.</span></div>' +
@@ -989,6 +993,7 @@
         (rol !== AG ? ' Descuento máximo: ' + (Number(info.descuento_max_pct) || 0) + '%.' : '');
       if (sEmp) $('#uEmpCampo', f).classList.toggle('oculto', rol === AG);
       $('#uCobraCampo', f).classList.toggle('oculto', rol !== VEN);
+      $('#uCreaCampo', f).classList.toggle('oculto', rol !== ALM);
       const conPermiso = [VEN, CAJ, ALM].indexOf(rol) >= 0;
       $('#uCostoCampo', f).classList.toggle('oculto', !conPermiso);
       if (conPermiso && !costoTocado) $('#uCosto', f).checked = rol === x.rol && txt(x.ve_costo) ? x.ve_costo === 'SI' : rol === ALM;
@@ -1057,6 +1062,7 @@
       // Fase 7.7: vendedor que cobra y descuento máximo propio
       if (!yo) {
         d.puede_cobrar = rol === VEN && $('#uCobra', f).checked ? 'SI' : 'NO';
+        d.crea_producto = rol === ALM && $('#uCrea', f).checked ? 'SI' : 'NO';   // Fase 12.5.15
         d.ve_costo = [VEN, CAJ, ALM].indexOf(rol) < 0 ? '' : $('#uCosto', f).checked ? 'SI' : 'NO';
         const dm = v('uDesc').replace(',', '.');
         if (dm && (!isFinite(Number(dm)) || Number(dm) < 0 || Number(dm) > 100)) return mensaje(f, 'El descuento máximo debe ser un número de 0 a 100 (o vacío para usar el del rol).');

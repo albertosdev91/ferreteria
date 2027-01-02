@@ -69,6 +69,8 @@
   const adminCatalogo = () => rol() === AG || rol() === ADM;
   const editaCatalogo = () => adminCatalogo() || esEditor();      // Catálogo general: AG, ADMINISTRADOR y EDITOR (con aprobación)
   const puedeModificar = () => editaCatalogo();
+  /** Fase 12.5.15: crear productos desde una compra. Almacén, solo con permiso (USUARIOS.crea_producto). */
+  const puedeCrear = () => adminCatalogo() || (rol() === ALM && Sesion.actual.crea_producto === true);
   const porNombre = (a, b) => txt(a.nombre).localeCompare(txt(b.nombre), 'es');
   const precio = v => n0(v) > 0 ? U.bs(v) : '<span class="suave">—</span>';
   /** Usos / profesiones de un producto (columna "usos": códigos separados por coma). */
@@ -620,7 +622,8 @@
   // El ADMINISTRADOR también entra al Catálogo general (agrega productos y modifica los de su empresa)
   (function () { const it = App.itemMenu('catalogo'); if (it && it.roles.indexOf(ADM) < 0) it.roles.push(ADM); })();
 
-  window.Catalogo = { veCostos: veCostos,
+  window.Catalogo = { veCostos: veCostos, puedeCrear: puedeCrear, crear: op => formProducto(null, op), ver: p => verProducto(p),   // Fase 12.5.15
+   
     cargar: cargar, porCodigo: porCodigo, buscar: buscar, stocks: stocks, ingresos: ingresos, diasNuevoStock: diasNuevoStock, factor: factor, textoStock: textoStock,
     opcionesPres: opcionesPres, textoEmpaque: textoEmpaque, plural: plural, ubicHtml: ubicHtml,   // Fase 12.5
     piezas: piezas, textoPiezas: textoPiezas, precioPieza: precioPieza, otrosPrecios: otrosPrecios, nombrePrecio: nombrePrecio,
@@ -846,6 +849,7 @@
     const alcanceNuevo = nuevo ? await alcanceSucursales() : { empresas: [], sucursales: [] };
 
     const html = (esEditor() ? '<div class="msg msg-info">Lo que guarde aquí queda <b>pendiente</b> hasta que un administrador lo apruebe.</div>' : '') +
+      (nuevo && rol() === ALM ? '<div class="msg msg-info">El producto queda en el <b>catálogo general</b>, que usan todas las empresas. Los administradores reciben un aviso con sus datos. Después no podrá modificarlo.</div>' : '') +
       (!nuevo && rol() === ADM ? '<div class="msg msg-aviso"><b>Atención:</b> este es el catálogo <b>general</b>. Lo que cambie aquí se aplica a este producto en <b>todas las empresas y sucursales</b> donde esté asignado.</div>' : '') +
       '<div class="form-2">' +
       '<div class="seccion-form">Identificación</div>' +
@@ -853,12 +857,12 @@
         attrs: ' maxlength="30" autocapitalize="characters" spellcheck="false" autocomplete="off"',
         ayuda: 'Único. Letras, números, punto o guion. Se sugiere uno automático.' }) +
       campoLista('pUnidad', 'Unidad de medida', unidades, unidadIni, { ayuda: 'El stock siempre se cuenta en esta unidad. Para agregar más: botón <b>Unidades</b> del catálogo.' }) +
-      campo('pNombre', 'Nombre del producto', p.nombre, { req: true, clase: 'todo', ph: 'Ej. Martillo carpintero 16 oz mango de fibra',
+      campo('pNombre', 'Nombre del producto', nuevo && op.nombre ? op.nombre : p.nombre, { req: true, clase: 'todo', ph: 'Ej. Martillo carpintero 16 oz mango de fibra',
         attrs: ' maxlength="120" autocomplete="off"' }) +
       '<div class="campo"><label for="pMarca">Marca</label><div class="con-mas">' + lista('pMarca', opcionesMarcas(c, p.marca_id), p.marca_id || '') +
-      '<button type="button" class="btn btn-borde" data-nueva="MARCAS" title="Crear marca" aria-label="Crear marca">' + icoX('mas') + '</button></div></div>' +
+      (rol() === ALM ? '' : '<button type="button" class="btn btn-borde" data-nueva="MARCAS" title="Crear marca" aria-label="Crear marca">' + icoX('mas') + '</button>') + '</div></div>' +
       '<div class="campo"><label for="pCategoria">Categoría</label><div class="con-mas">' + lista('pCategoria', opcionesCategorias(c, p.categoria_id), p.categoria_id || '') +
-      '<button type="button" class="btn btn-borde" data-nueva="CATEGORIAS" title="Crear categoría" aria-label="Crear categoría">' + icoX('mas') + '</button></div></div>' +
+      (rol() === ALM ? '' : '<button type="button" class="btn btn-borde" data-nueva="CATEGORIAS" title="Crear categoría" aria-label="Crear categoría">' + icoX('mas') + '</button>') + '</div></div>' +
 
       '<div class="campo todo"><label>Usos / profesiones <small class="suave">(puede marcar varios)</small></label>' +
       '<div class="usos-checks" id="pUsos">' + checksUsos(c, usosDe(p)) + '</div></div>' +
@@ -907,13 +911,13 @@
       (!nuevo ? '<div class="seccion-form">Estado</div>' + campoLista('pEstado', 'Estado', [['ACTIVO', 'Activo'], ['INACTIVO', 'Inactivo']], p.estado || 'ACTIVO') : '') +
       (nuevo && alcanceNuevo.sucursales.length && !esEditor() ? '<div class="seccion-form">Asignar a sucursales</div>' +
         '<p class="nota todo">Marque dónde se venderá o guardará. Los precios se cargan después en Productos de la sucursal.</p>' +
-        '<div class="todo">' + destinosHtml(ctx.sucursal, alcanceNuevo, { libre: true }) + '</div>' : '') +
+        '<div class="todo">' + destinosHtml(op.sucursal || ctx.sucursal, alcanceNuevo, { libre: true }) + '</div>' : '') +
       '</div><div class="f-msg"></div>';
 
     const f = modalAncho({
       titulo: nuevo ? 'Nuevo producto' : 'Editar producto · ' + p.codigo,
       html: html,
-      botones: [{ t: 'Cancelar' }, { t: esEditor() ? 'Enviar para aprobación' : nuevo ? 'Crear producto' : 'Guardar', clase: 'btn-principal', accion: m => guardarProducto(m, nuevo ? null : p, extras) }]
+      botones: [{ t: 'Cancelar' }, { t: esEditor() ? 'Enviar para aprobación' : nuevo ? 'Crear producto' : 'Guardar', clase: 'btn-principal', accion: m => guardarProducto(m, nuevo ? null : p, extras, op) }]
     });
 
     // Código en mayúsculas
@@ -1024,7 +1028,7 @@
     });
   }
 
-  async function guardarProducto(f, p, extrasPrevias) {
+  async function guardarProducto(f, p, extrasPrevias, op) {
     try {
       const nuevo = !p;
       const c = await cargar();
@@ -1124,6 +1128,7 @@
       await Datos.guardarVarios(registros);
       App.aviso(nuevo ? 'Producto creado' + (asignar ? ' y asignado a ' + asignar + ' sucursal(es)' : '') : 'Producto guardado', 'ok');
       await App.refrescarContexto();
+      if (op && op.alCrear) { const c3 = await cargar(); const creado = c3.porId.get(String(id)); setTimeout(() => op.alCrear(creado), 30); }   // Fase 12.5.15: vuelve a la compra
       return true;
     } catch (err) {
       console.error(err);

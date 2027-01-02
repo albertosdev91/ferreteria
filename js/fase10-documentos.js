@@ -83,7 +83,7 @@
       await M.cabecera(H, { empresa: e, suc: suc, logo: M.logoDe(e), titulo: 'COMPRA / INGRESO', lineas: ['N.º ' + n, 'Fecha: ' + fechaCorta(x.fecha)].concat(x.nro_doc_proveedor ? ['Factura: ' + x.nro_doc_proveedor] : []) });
       if (anulado(x)) M.anulado(H, 'COMPRA ANULADA: ' + (x.motivo_anulacion || ''));
       M.datos(H, [['Proveedor', prov ? prov.razon_social : 'Sin proveedor'], ['NIT', (prov && prov.nit) || '—'], ['Sucursal', suc.nombre || ''], ['Registró', nomU(x.creado_por)],
-        ['Pago', credito ? 'Crédito · vence ' + fechaCorta(x.fecha_vencimiento) : 'Contado'], ['Factura / nota', x.nro_doc_proveedor || '—']]);
+        ['Pago', credito ? 'Crédito · vence ' + fechaCorta(x.fecha_vencimiento) : 'Contado'], ['Factura / nota', x.nro_doc_proveedor || '—']].concat(x.responsable ? [['Responsable', x.responsable]] : []));
       let unid = 0;
       M.tabla(H, [{ t: '#', w: 18, a: 'r' }, { t: 'Código', w: 56 }, { t: 'Producto', w: 0 }, { t: 'Cantidad', w: 64, a: 'r' }, { t: 'Costo', w: 58, a: 'r' },
         { t: 'Subtotal', w: 62, a: 'r' }, { t: 'Transporte', w: 54, a: 'r' }, { t: 'Costo final c/u', w: 62, a: 'r' }],
@@ -488,7 +488,7 @@
   // ============================================================
   const ACCIONES = { CREAR: 'Creó', EDITAR: 'Modificó', ANULAR: 'Anuló', LOGIN: 'Inició sesión', LOGOUT: 'Cerró sesión', LOGIN_FALLIDO: 'Clave incorrecta', CAMBIAR_CLAVE: 'Cambió su clave' };
   const TABLAS = { VENTAS: 'Nota de venta', VENTAS_DETALLE: 'Línea de venta', VENTAS_PAGOS: 'Pago de venta', COTIZACIONES: 'Cotización', COTIZACIONES_DETALLE: 'Línea de cotización',
-    PAGOS_CLIENTES: 'Pago de cliente', PAGOS_CLIENTES_DETALLE: 'Pago aplicado', COMPRAS: 'Compra', COMPRAS_DETALLE: 'Línea de compra', PAGOS_PROVEEDORES: 'Pago a proveedor',
+    PAGOS_CLIENTES: 'Pago de cliente', PAGOS_CLIENTES_DETALLE: 'Pago aplicado', COMPRAS: 'Compra', COMPRAS_BORRADOR: 'Compra sin terminar', COMPRAS_DETALLE: 'Línea de compra', PAGOS_PROVEEDORES: 'Pago a proveedor',
     AJUSTES: 'Ajuste', AJUSTES_DETALLE: 'Línea de ajuste', MOVIMIENTOS: 'Movimiento de stock', PRODUCTOS: 'Producto (catálogo)', PRODUCTOS_SUCURSAL: 'Producto de sucursal',
     CLIENTES: 'Cliente', PROVEEDORES: 'Proveedor', USUARIOS: 'Usuario', EMPRESAS: 'Empresa', SUCURSALES: 'Sucursal', CAJAS: 'Caja', CAJA_MOVIMIENTOS: 'Movimiento de caja',
     PEDIDOS: 'Pedido', PEDIDOS_DETALLE: 'Línea de pedido', TRASPASOS: 'Envío', TRASPASOS_DETALLE: 'Línea de envío', DEVOLUCIONES: 'Devolución', DEVOLUCIONES_DETALLE: 'Línea de devolución',
@@ -526,8 +526,8 @@
     nombre: 'Nombre', codigo: 'Código', razon_social: 'Nombre', nit_ci: 'NIT/CI', telefono: 'Teléfono', direccion: 'Dirección', limite_credito: 'Límite de crédito', plazo_pago_dias: 'Plazo (días)',
     marcas: 'Marcas', marca_id: 'Marca', categoria_id: 'Categoría', unidades_por_caja: 'Unid. por caja', unidades_por_paquete: 'Unid. por paquete', imagen_principal_url: 'Imagen', descripcion: 'Descripción',
     caracteristicas: 'Características', peso_caja_kg: 'Peso caja (kg)', motivo_anulacion: 'Motivo', aprobacion: 'Aprobación', total: 'Total', solo_contado: 'Solo al contado', cuenta_semanal: 'Cuenta semanal',
-    responsable_nombre: 'Responsable', responsable_telefono: 'Tel. responsable', ve_costo: 'Ve costo', puede_cobrar: 'Puede cobrar', fecha_vencimiento: 'Vence' };
-  const OCULTOS = ['id', 'sincronizado_en', 'actualizado_en', 'actualizado_por', 'creado_en', 'creado_por', 'dispositivo_id', 'empresa_id', 'anulado_en', 'anulado_por', 'aprobado_en', 'aprobado_por', 'credito_permiso'];
+    responsable_nombre: 'Responsable', responsable_telefono: 'Tel. responsable', ve_costo: 'Ve costo', crea_producto: 'Crea productos', responsable: 'Responsable', productos: 'N.º de productos', compra_numero: 'Compra', puede_cobrar: 'Puede cobrar', fecha_vencimiento: 'Vence' };
+  const OCULTOS = ['id', 'datos', 'sincronizado_en', 'actualizado_en', 'actualizado_por', 'creado_en', 'creado_por', 'dispositivo_id', 'empresa_id', 'anulado_en', 'anulado_por', 'aprobado_en', 'aprobado_por', 'credito_permiso'];
   const nomCampo = k => CAMPOS[k] || String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
   /** "Campo: antes → ahora" a partir de los JSON de AUDITORIA (si vienen cortados, solo los nombres de los campos). */
   function cambiosTexto(a, d, cat) {
