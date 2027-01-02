@@ -351,3 +351,4 @@ body.f7-rol-editor [data-acc="excel"] { display: none !important; }
 .modal.extra-ancho .form-2 > * { min-width: 0; }   /* en el celular, la ventana de compra ya no se sale de la pantalla */
 .compras-sin .cs-fila { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 8px 12px; margin-top: 6px; border: 1px solid var(--borde); border-radius: 10px; background: #fff; }
 .compras-sin .sub { display: block; color: var(--suave); font-size: 13px; }
+#cCrearProd { flex: none; white-space: nowrap; padding-left: 12px; padding-right: 14px; }

@@ -1047,8 +1047,6 @@
         campo('cObs', 'Observación', '', { attrs: ' maxlength="200"' }) +
         '<div class="seccion-form">Productos</div>' +
         '<div class="todo" id="cBuscador"></div>' +
-        (Catalogo.puedeCrear() ? '<div class="todo mixtas-barra"><button type="button" class="btn btn-chico btn-azul" id="cCrearProd">' + icoX('mas') + 'Crear producto nuevo</button>' +
-          '<span class="ayuda">Si el producto no está en el catálogo general, créelo aquí. La compra no se cierra.</span></div>' : '') +
         '<div class="todo" id="cLineas"></div>' +
         '<div class="todo mixtas-barra"><button type="button" class="btn btn-chico btn-borde" id="cMixta">' + icoX('paquete') + 'Caja mixta</button>' +
         '<span class="ayuda">Si en una misma caja llegaron varios productos, márquelos aquí para repartir esa caja entre ellos.</span><div id="cMixtas"></div></div>' +
@@ -1179,7 +1177,12 @@
       } });
     };
     const bus = buscadorProductos($('#cBuscador', f), { sucursalId: () => suc.id, alElegir: elegir, etiqueta: 'Agregar producto', alCrear: Catalogo.puedeCrear() ? crearProducto : null });
-    if ($('#cCrearProd', f)) $('#cCrearProd', f).onclick = () => crearProducto($('#cBuscador input', f).value);
+    // Fase 12.5.16: «+ Crear» va en la misma fila, entre el buscador y la cámara (no ocupa espacio aparte)
+    if (Catalogo.puedeCrear()) {
+      const iBus = $('#cBuscador input', f);
+      iBus.insertAdjacentHTML('afterend', '<button type="button" class="btn btn-azul" id="cCrearProd" title="Crear un producto nuevo en el catálogo general, sin cerrar la compra">' + icoX('mas') + 'Crear</button>');
+      $('#cCrearProd', f).onclick = () => crearProducto(iBus.value);
+    }
 
     // Caja mixta: varios productos que vinieron en la(s) misma(s) caja(s)
     const formMixta = m => {
