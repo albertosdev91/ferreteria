@@ -260,7 +260,7 @@
       desc: 'Nuevas adquisiciones: código, presentación, cantidad y costo por unidad. Proveedor, pago y transporte (opcional) se eligen en la app, como en Compras / ingresos.',
       campos: ['codigo', 'presentacion', 'cantidad', 'costoPres', 'costo', 'cajas', 'mixta'] },
     AJUSTE: { titulo: 'Ajustar stock (conteo físico)', icono: 'sliders', porSucursal: true,
-      desc: 'Código, presentación (unidad o caja) y lo que contó. Solo productos de la sucursal; se registra un ajuste con la diferencia.',
+      desc: 'Código, presentación (pieza, unidad o caja) y lo que contó. Solo productos de la sucursal; se registra un ajuste con la diferencia.',
       campos: ['codigo', 'presentacion', 'contado', 'observacion'] },
     PRECIOS: { titulo: 'Precios', icono: 'cash', porSucursal: true,
       desc: 'Código y los precios: unidad, por mayor (+ desde), caja cerrada y los otros precios (con factura, de lista…). Solo productos de la sucursal.',
@@ -687,22 +687,24 @@
       const cant = num(contadoTxt);
       if (cant === null) { item.errores.push('Stock contado: «' + contadoTxt + '» no es un número'); return item; }
       if (cant < 0) { item.errores.push('Stock contado no puede ser negativo'); return item; }
-      const pres = presentacionDe(g('presentacion'));
-      if (!pres) { item.errores.push('Presentación «' + g('presentacion') + '» no válida (UNIDAD o CAJA)'); return item; }
+      const pres = presentacionDe(g('presentacion'), p, ps);
+      if (!pres) { item.errores.push('Presentación «' + g('presentacion') + '» no válida (PIEZA, UNIDAD o CAJA)'); return item; }
+      if (pres === 'SIN_PIEZA') { item.errores.push('La unidad es ' + (p.unidad || 'UNIDAD') + ' y no está marcado «Se vende también por pieza»: márquelo primero en Productos de la sucursal → Editar'); return item; }
       if (pres === 'CAJA' && !(n0(p.unidades_por_caja) > 1)) { item.errores.push('El producto no tiene "unidades por caja" en el catálogo: cuente en UNIDAD'); return item; }
       if (pres === 'PAQUETE' && !(n0(p.unidades_por_paquete) > 1)) { item.errores.push('El producto no tiene "unidades por paquete" en el catálogo'); return item; }
-      const contado = red(cant * Catalogo.factor(p, pres), 3);
+      const contado = red(cant * Catalogo.factor(p, pres, ps), 6);
       const stock = ctx.stock.get(String(p.id)) || 0;
       item.stock = stock;
-      item.contado = red(contado, 3);
+      item.contado = contado;
       if (pres !== 'UNIDAD') item.obs = fmt(cant) + ' ' + pres.toLowerCase() + '(s)';
-      item.diferencia = red(contado - stock, 3);
+      item.diferencia = red(contado - stock, 6);
+      const enPz = v => Catalogo.textoPiezas(v, ps, p) || fmt(v);   // Fase 12.5.17: "7 docenas + 3 piezas"
       item.costo = ps ? n0(ps.costo_promedio) : 0;
       item.obs = [item.obs, g('observacion')].filter(Boolean).join(' · ').slice(0, 150);
       item.ps = ps;
-      if (Math.abs(item.diferencia) < 0.0005) { item.accion = 'IGUAL'; item.textos.push('Sistema ' + fmt(stock) + ' = contado'); return item; }
+      if (Math.abs(item.diferencia) < 0.0005) { item.accion = 'IGUAL'; item.textos.push('Sistema ' + enPz(stock) + ' = contado'); return item; }
       item.accion = 'CAMBIA';
-      item.textos.push('Sistema ' + fmt(stock) + ' → contado ' + fmt(item.contado) + ' (' + (item.diferencia > 0 ? '+' : '') + fmt(item.diferencia) + ' ' + ((p.unidad) || 'UND') + ')' +
+      item.textos.push('Sistema ' + enPz(stock) + ' → contado ' + enPz(item.contado) + ' (' + (item.diferencia > 0 ? '+' : '') + (Catalogo.piezas(ps, p) ? enPz(item.diferencia) : fmt(item.diferencia) + ' ' + ((p.unidad) || 'UND')) + ')' +
         (item.costo ? ' · ' + bs(red(item.diferencia * item.costo, 2)) : ''));
       return item;
     });
@@ -729,9 +731,14 @@
   }
 
   // ---------- Entrada de stock y compra con transporte ----------
-  function presentacionDe(v) {
+  /** Fase 12.5.17: «pieza» es 1/12 (o lo que traiga) si el producto se vende por pieza. Si su unidad es DOC, KIT… y no está marcado, no se adivina: error. */
+  function presentacionDe(v, p, ps) {
     const x = norm(v).replace(/[^a-z]/g, '');
-    if (!x || ['u', 'un', 'und', 'unid', 'unidad', 'unidades', 'pza', 'pieza'].indexOf(x) >= 0) return 'UNIDAD';
+    if (['pz', 'pza', 'pzas', 'pieza', 'piezas'].indexOf(x) >= 0) {
+      if (Catalogo.piezas(ps, p)) return 'PIEZA';
+      return ['', 'u', 'und', 'unid', 'unidad', 'pza', 'pieza'].indexOf(norm(p && p.unidad).replace(/[^a-z]/g, '')) >= 0 ? 'UNIDAD' : 'SIN_PIEZA';
+    }
+    if (!x || ['u', 'un', 'und', 'unid', 'unidad', 'unidades'].indexOf(x) >= 0) return 'UNIDAD';
     if (['paq', 'pq', 'pqt', 'paquete', 'paquetes'].indexOf(x) >= 0) return 'PAQUETE';
     if (['cj', 'cja', 'caja', 'cajas'].indexOf(x) >= 0) return 'CAJA';
     return null;
@@ -750,8 +757,13 @@
       if (!p) { item.errores.push('El código no está en el catálogo general'); return item; }
       item.p = p;
       if (!activo(p)) { item.errores.push('Producto inactivo en el catálogo'); return item; }
-      const pres = presentacionDe(g('presentacion'));
+      const pres = presentacionDe(g('presentacion'), p, ctx.ps.get(String(p.id)));
       if (!pres) { item.errores.push('Presentación «' + g('presentacion') + '» no válida (UNIDAD, PAQUETE o CAJA)'); return item; }
+      if (pres === 'SIN_PIEZA') { item.errores.push('La unidad es ' + (p.unidad || 'UNIDAD') + ' y no está marcado «Se vende también por pieza»: márquelo primero en Productos de la sucursal → Editar'); return item; }
+      if (pres === 'PIEZA') {   // en compras el costo es por la unidad: se pide la cantidad en esa unidad para no confundir
+        const pzC = Catalogo.piezas(ctx.ps.get(String(p.id)), p), cP = num(cantTxt);
+        item.errores.push('En compras escriba la cantidad en ' + (p.unidad || 'UNIDAD') + (cP > 0 ? ': ' + fmt(cP) + ' piezas = ' + fmt(red(cP / pzC, 3)) : '') + ' (Presentación UNIDAD)'); return item;
+      }
       if (pres === 'PAQUETE' && !(n0(p.unidades_por_paquete) > 1)) { item.errores.push('El producto no tiene "unidades por paquete" en el catálogo'); return item; }
       if (pres === 'CAJA' && !(n0(p.unidades_por_caja) > 1)) { item.errores.push('El producto no tiene "unidades por caja" en el catálogo'); return item; }
       const cant = num(cantTxt);
@@ -872,6 +884,7 @@
       'Ejemplo: en una caja vienen 20 tornillos, 5 taladros y 10 brocas → escriba M1 en las 3 filas. La caja se reparte entre ellos por unidades o por valor (se elige en la app).'],
     AJUSTE: ['AJUSTAR STOCK (CONTEO): escriba en "Stock contado" lo que contó y en "Presentación" si contó en UNIDAD o en CAJA (vacío = UNIDAD). Las filas sin conteo se ignoran.',
       'Ejemplo: contó 12 cajas → Presentación CAJA, Stock contado 12. Contó 7 unidades sueltas → UNIDAD, 7. (Si tiene cajas y sueltas, sume todo en unidades.)',
+      'Productos que se venden también por pieza: puede contar en piezas. Ejemplo: 87 piezas de un producto por docena → Presentación PIEZA, Stock contado 87 (el sistema guarda 7,25 docenas).',
       'Solo productos asignados a esta sucursal. Se compara con el stock del sistema al importar y se registra un ajuste con la diferencia.',
       'La columna "Nombre" es solo de referencia.'],
     PRECIOS: ['PRECIOS: Código y los precios. Precio unidad · Precio mayor (por unidad) + "Mayor desde" (opcional: desde cuántas unidades vale) · Caja cerrada (precio de UNA unidad al vender la caja completa).',

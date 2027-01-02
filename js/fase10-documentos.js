@@ -143,10 +143,10 @@
         .concat(conteo ? [{ t: 'Contado', w: 50, a: 'r' }] : [], [{ t: 'Diferencia', w: 56, a: 'r' }, { t: 'Costo c/u', w: 56, a: 'r' }, { t: 'Valor', w: 62, a: 'r' }]);
       const filas = det.map((d, k) => {
         const p = c.porId.get(String(d.producto_id)) || { nombre: '(producto)', codigo: '' };
-        const q = n0(d.diferencia);
+        const q = n0(d.diferencia), cz = v => Catalogo.textoPiezas(v, ps.get(String(d.producto_id)), p) || fmt(v);   // Fase 12.5.17
         return [String(k + 1), [{ t: p.codigo, s: 7.5 }], [{ t: p.nombre, b: true }].concat(d.observacion ? [{ t: d.observacion, s: 7, c: H.gris }] : []),
-          (ps.get(String(d.producto_id)) || {}).ubicacion || '', fmt(d.stock_sistema)].concat(conteo ? [fmt(d.cantidad_contada)] : [],
-          [[{ t: (q > 0 ? '+' : '') + fmt(q), b: true, c: q < 0 ? H.rojo : undefined }], n0(d.costo_unitario) ? bs(d.costo_unitario) : '—', q && n0(d.costo_unitario) ? bs(red(q * n0(d.costo_unitario), 2)) : '—']);
+          (ps.get(String(d.producto_id)) || {}).ubicacion || '', cz(d.stock_sistema)].concat(conteo ? [cz(d.cantidad_contada)] : [],
+          [[{ t: (q > 0 ? '+' : '') + cz(q), b: true, c: q < 0 ? H.rojo : undefined }], n0(d.costo_unitario) ? bs(d.costo_unitario) : '—', q && n0(d.costo_unitario) ? bs(red(q * n0(d.costo_unitario), 2)) : '—']);
       });
       filas.push(['', '', [{ t: 'TOTAL', b: true }], '', ''].concat(conteo ? [''] : [], [[{ t: '+' + fmt(mas) + ' / ' + fmt(menos), b: true }], '', [{ t: bs(red(valor, 2)), b: true, c: valor < 0 ? H.rojo : undefined }]]));
       M.tabla(H, cols, filas, { cebra: true, s: 8 });

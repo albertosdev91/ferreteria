@@ -1787,16 +1787,25 @@
 
     if (puedeInicial) {
       const chk = $('#iIni', f);
+      // Fase 12.5.17: inventario inicial también por pieza (según la casilla «Se vende también por pieza»)
+      const pzIn = () => $('#sPzOn', f).checked ? pzAhora() : 0;
+      const ponerPres = () => {
+        const sel = $('#iPres', f), pz = pzIn(), o = $('option[value="PIEZA"]', sel);
+        if (pz && !o) sel.insertAdjacentHTML('afterbegin', '<option value="PIEZA">Pieza</option>');
+        if (!pz && o) { const era = sel.value === 'PIEZA'; o.remove(); if (era) sel.value = 'UNIDAD'; }
+      };
       chk.onchange = () => { $('#iCampos', f).classList.toggle('oculto', !chk.checked); if (chk.checked) $('#iCant', f).focus(); };
       const ayudaIni = () => {
         const pres = $('#iPres', f).value;
-        const fac = factor(p, pres);
+        const fac = pres === 'PIEZA' ? 1 / pzIn() : factor(p, pres);
         const cant = num($('#iCant', f).value) || 0;
         const costo = num($('#iCosto', f).value);
-        $('#iAyuda', f).innerHTML = cant > 0 ? 'Entran ' + fmt(cant * fac) + ' ' + esc(p.unidad || 'UND') +
-          (costo > 0 ? ' · valor ' + U.bs(cant * fac * costo) : '') + '.' : 'Costo de UNA unidad, aunque cuente en cajas.';
+        $('#iAyuda', f).innerHTML = cant > 0 ? 'Entran ' + (pzIn() ? esc(textoPiezas(cant * fac, { piezas_por_unidad: pzIn() }, p)) + ' (' + fmt(redondear(cant * fac, 3)) + ' ' + esc(p.unidad || 'UND') + ')' : fmt(cant * fac) + ' ' + esc(p.unidad || 'UND')) +
+          (costo > 0 ? ' · valor ' + U.bs(cant * fac * costo) : '') + '.' : 'Costo de ' + (pzIn() ? '1 ' + esc(nomU1) + ', aunque cuente por piezas.' : 'UNA unidad, aunque cuente en cajas.');
       };
       ['iCant', 'iPres', 'iCosto'].forEach(id => { $('#' + id, f).addEventListener('input', ayudaIni); $('#' + id, f).addEventListener('change', ayudaIni); });
+      ['sPzOn', 'sPz'].forEach(id => ['input', 'change'].forEach(t => $('#' + id, f).addEventListener(t, () => setTimeout(() => { ponerPres(); ayudaIni(); }, 0))));
+      ponerPres();
       ayudaIni();
     }
   }
@@ -2039,13 +2048,13 @@
         const cant = leerNumero(f, 'iCant', 'la cantidad del inventario inicial', { dec: 3, req: true, mayorCero: true });
         const costoIni = leerNumero(f, 'iCosto', 'el costo del inventario inicial', { dec: 4 });
         const pres = $('#iPres', f).value;
-        const fac = factor(p, pres);
-        const unidades = redondear(cant * fac, 3);
+        const fac = pres === 'PIEZA' ? 1 / n0(nuevo.piezas_por_unidad) : factor(p, pres);
+        const unidades = redondear(cant * fac, 6);
         if (costoIni === '' && !(await App.confirmar('Sin costo', 'No escribió el costo. Sin costo no se pueden calcular las ganancias. ¿Continuar?', 'Continuar'))) return false;
         movimiento = { id: U.uuid(), fecha: U.ahoraISO(), empresa_id: suc.empresa_id, sucursal_id: suc.id, producto_id: p.id,
           tipo: 'INVENTARIO_INICIAL', cantidad: unidades, costo_unitario: costoIni === '' ? '' : costoIni, precio_unitario: '',
           documento_tipo: 'INVENTARIO_INICIAL', documento_id: '', documento_numero: '', detalle_id: '', anula_movimiento_id: '',
-          observacion: 'Inventario inicial: ' + fmt(cant) + ' ' + (pres === 'UNIDAD' ? (p.unidad || 'UND') : NOMBRE_PRES[pres] + '(s) de ' + fmt(fac)) };
+          observacion: 'Inventario inicial: ' + fmt(cant) + ' ' + (pres === 'UNIDAD' ? (p.unidad || 'UND') : pres === 'PIEZA' ? 'pieza(s)' : NOMBRE_PRES[pres] + '(s) de ' + fmt(fac)) };
         if (costoIni !== '' && costoIni !== n0(ps.costo_promedio)) cambios.costo_promedio = costoIni;
       }
 

@@ -1923,7 +1923,7 @@
       if (txt(l.paquetes)) partes.push(fmt(n0(l.paquetes)) + ' paq.');
       if (txt(l.unid)) partes.push(fmt(n0(l.unid)) + ' ' + textoUnid(l.p));
       if (txt(l.piezas)) partes.push(fmt(n0(l.piezas)) + ' pieza(s)');
-      return { p: l.p, l: l, u: u, stockSistema: stockSistema, contada: contada, diferencia: diferencia, costo: costo, obs: partes.length > 1 ? partes.join(' + ') : '' };
+      return { p: l.p, l: l, u: u, stockSistema: stockSistema, contada: contada, diferencia: diferencia, costo: costo, obs: partes.length > 1 || txt(l.piezas) ? partes.join(' + ') : '' };
     });
 
     const pintarLineas = () => {
@@ -1940,8 +1940,12 @@
             (!ps || ps.estado === 'INACTIVO' ? ' · <span class="txt-amarillo">no asignado a la sucursal</span>' : '') + '</span>' + (ps ? Catalogo.ubicHtml(ps.ubicacion) : '') + '</td>' +
             '<td class="num" data-sis></td>' +
             (conteo ? '' : '<td>' + lista('', [['+', '+ Entra'], ['-', '− Sale']], l.signo, ' data-campo="signo"') + '</td>') +
-            '<td><div class="cant-pres">' + (upc > 1 ? ent('cajas', '0', esc(Catalogo.textoEmpaque('Caja', upc, p))) : '') + (upp > 1 ? ent('paquetes', '0', esc(Catalogo.textoEmpaque('Paquete', upp, p))) : '') +
-            ent('unid', '0', esc(textoUnid(p)).toLowerCase()) + (Catalogo.piezas(ps, p) ? ent('piezas', '0', 'piezas sueltas') : '') + '</div></td>' +
+            '<td><div class="cant-pres">' + (() => {
+              const pz = Catalogo.piezas(ps, p), caja = upc > 1 ? ent('cajas', '0', esc(Catalogo.textoEmpaque('Caja', upc, p))) : '', paq = upp > 1 ? ent('paquetes', '0', esc(Catalogo.textoEmpaque('Paquete', upp, p))) : '';
+              // Fase 12.5.17: si se vende por pieza, primero PIEZAS y la unidad del producto
+              return pz ? ent('piezas', '0', 'Por pieza').replace('cant-in', 'cant-in pieza') + ent('unid', '0', 'Por ' + esc(textoUnid(p)) + ' (' + fmt(pz) + ' piezas)').replace('cant-in', 'cant-in pieza') + paq + caja
+                : caja + paq + ent('unid', '0', esc(textoUnid(p)).toLowerCase());
+            })() + '</div><span class="sub" data-eq></span></td>' +
             '<td class="num" data-dif></td><td class="num" data-val></td>' +
             '<td class="acc"><button type="button" class="btn btn-icono" data-quitar="' + i + '" title="Quitar" aria-label="Quitar">' + icoX('quitar') + '</button></td></tr>';
         }).join('') + '</tbody></table></div>';
@@ -1956,6 +1960,8 @@
         $('[data-sis]', tr).innerHTML = '<b>' + pzT(x.stockSistema) + '</b><span class="sub">' + esc(textoUnid(x.p)) + '</span>';
         $('[data-dif]', tr).innerHTML = x.u === null ? '<span class="suave">—</span>' : '<b class="' + (x.diferencia > 0 ? 'txt-verde' : x.diferencia < 0 ? 'txt-rojo' : '') + '">' +
           (x.diferencia > 0 ? '+' : '') + pzT(x.diferencia) + '</b><span class="sub">queda ' + pzT(x.stockSistema + x.diferencia) + '</span>';
+        const pzE = Catalogo.piezas(est.ps.get(String(x.p.id)), x.p);   // Fase 12.5.17: cuánto es lo escrito
+        $('[data-eq]', tr).innerHTML = pzE && x.u ? '= <b>' + fmt(Math.round(x.u * pzE * 1000) / 1000) + ' piezas</b> · ' + esc(pzT(x.u)) + ' · ' + fmt(red(x.u, 3)) + ' ' + esc(textoUnid(x.p)) : '';
         $('[data-val]', tr).textContent = x.u !== null && x.costo > 0 && x.diferencia ? bs(red(x.diferencia * x.costo, 2)) : '—';
       });
       const mas = calc.reduce((s, x) => s + Math.max(x.diferencia, 0), 0), menos = calc.reduce((s, x) => s + Math.min(x.diferencia, 0), 0);
@@ -1967,7 +1973,7 @@
     };
     const elegir = (p, presentacion, escaneado) => {
       let l = est.lineas.find(x => mismo(x.p.id, p.id));
-      const campoP = presentacion === 'CAJA' ? 'cajas' : presentacion === 'PAQUETE' ? 'paquetes' : 'unid';
+      const campoP = presentacion === 'CAJA' ? 'cajas' : presentacion === 'PAQUETE' ? 'paquetes' : !escaneado && Catalogo.piezas(est.ps.get(String(p.id)), p) ? 'piezas' : 'unid';
       // Escanear varias veces el mismo producto va sumando (útil para contar)
       if (l) { if (escaneado) { l[campoP] = n0(l[campoP]) + 1; App.aviso(p.nombre + ': +1 ' + NOMBRE_PRES[presentacion || 'UNIDAD'], 'ok', 2); } }
       else {
@@ -2060,6 +2066,7 @@
     const nomUsu = await nombresUsuarios();
     const valor = det.reduce((s, d) => s + n0(d.diferencia) * n0(d.costo_unitario), 0);
     const conteo = x.tipo === 'CONTEO';
+    const psV = new Map((await Datos.listar('PRODUCTOS_SUCURSAL', y => mismo(y.sucursal_id, x.sucursal_id))).map(y => [String(y.producto_id), y]));   // Fase 12.5.17: en docenas + piezas
     const html = (anulado(x) ? '<div class="msg msg-error"><b>Anulado</b> el ' + fechaCorta(x.anulado_en) + ' por ' + esc(nomUsu(x.anulado_por)) + ': ' + esc(x.motivo_anulacion) + '</div>' : '') +
       '<div class="tarjeta" style="margin-bottom:14px"><div class="dato"><span>Número</span><b class="mono">' + esc(x.numero) + '</b></div>' +
       '<div class="dato"><span>Fecha</span><b>' + esc(U.fechaCorta(x.fecha)) + '</b></div><div class="dato"><span>Sucursal</span><b>' + esc(suc.nombre || '') + '</b></div>' +
@@ -2072,10 +2079,10 @@
       '<th class="num">Diferencia</th><th class="num">Valor</th></tr></thead><tbody>' +
       det.map(d => {
         const p = c.porId.get(String(d.producto_id)) || { nombre: '(producto)', codigo: '' };
-        const dif = n0(d.diferencia);
+        const dif = n0(d.diferencia), cz = v => Catalogo.textoPiezas(v, psV.get(String(d.producto_id)), p) || fmt(v);
         return '<tr><td><b>' + esc(p.nombre) + '</b><span class="sub">' + esc(p.codigo) + (d.observacion ? ' · ' + esc(d.observacion) : '') + '</span></td>' +
-          '<td class="num">' + fmt(d.stock_sistema) + '</td>' + (conteo ? '<td class="num">' + fmt(d.cantidad_contada) + '</td>' : '') +
-          '<td class="num"><b class="' + (dif > 0 ? 'txt-verde' : dif < 0 ? 'txt-rojo' : '') + '">' + (dif > 0 ? '+' : '') + fmt(dif) + '</b></td>' +
+          '<td class="num">' + cz(d.stock_sistema) + '</td>' + (conteo ? '<td class="num">' + cz(d.cantidad_contada) + '</td>' : '') +
+          '<td class="num"><b class="' + (dif > 0 ? 'txt-verde' : dif < 0 ? 'txt-rojo' : '') + '">' + (dif > 0 ? '+' : '') + cz(dif) + '</b></td>' +
           '<td class="num">' + (dif && n0(d.costo_unitario) ? bs(red(dif * n0(d.costo_unitario), 2)) : '—') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     const botones = [];
